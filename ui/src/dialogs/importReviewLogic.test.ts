@@ -17,6 +17,7 @@ import {
   importsAlone,
   folderRequests,
   isUnder,
+  mergePairSelection,
   nextDetailChunk,
   pairPartnersOutside,
   percent,
@@ -109,6 +110,16 @@ describe("並べる単位と選択", () => {
     expect([...off].sort()).toEqual([2, 3, 4, 5]);
     expect([...setItems(off, [items[0]], true)].sort()).toEqual([0, 1, 2, 3, 4, 5]);
     expect([...setFiles(ALL, [4, 5], false)].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it("組をまとめて並べるときは、片方だけを選んだ状態を両方にそろえる", () => {
+    // JPEG（1）だけを外した状態・RAW（0）だけを外した状態は、どちらも両方を選んだ状態になる。
+    expect([...mergePairSelection(FILES, new Set([0, 2]))].sort()).toEqual([0, 1, 2]);
+    expect([...mergePairSelection(FILES, new Set([1, 5]))].sort()).toEqual([0, 1, 5]);
+    // 両方を外している・両方を選んでいる・組でないファイルは、そのまま（同じ集合を返す）。
+    const none = new Set([2, 3]);
+    expect(mergePairSelection(FILES, none)).toBe(none);
+    expect(mergePairSelection(FILES, ALL)).toBe(ALL);
   });
 });
 

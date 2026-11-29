@@ -306,7 +306,15 @@ impl StoredImportScan {
         let Some(pair) = f.file.pair.map(|p| p as usize) else {
             return Some(own);
         };
-        let Some(other) = self.files.get(pair).and_then(|p| p.detail.as_ref()) else {
+        // 読めなかったファイル（日時がない）は、基準にしない: 取り込みは読めないファイルを落として、残りの
+        // ファイルだけで組を作る。自分が読めなかったときは、自分の詳細のまま（見込みは出さない）。相手が
+        // 読めなかった・まだ読んでいないときは、自分が基準。
+        let other = self
+            .files
+            .get(pair)
+            .and_then(|p| p.detail.as_ref())
+            .filter(|d| d.when.is_some());
+        let (Some(other), true) = (other, own.when.is_some()) else {
             return Some(own);
         };
         // 主は RAW（組の最初）。
@@ -973,6 +981,24 @@ mod tests {
                 .as_deref(),
             Some("2026/2026-11-21")
         );
+        // 読めなかった相手（日時がない）は、組の基準にしない: 読めたほうの日時で決める。
+        let mut broken = StoredImportScan {
+            id: 3,
+            roots: vec![PathBuf::from("/card")],
+            truncated: false,
+            files: vec![stored(0, 0, "DCIM/DSC1.ARW"), stored(1, 0, "DCIM/DSC1.JPG")],
+        };
+        mark_pairs(&mut broken.files);
+        let mut unreadable = detail(0, "2026-11-23T09:00:00", false);
+        unreadable.when = None;
+        unreadable.error = Some("読めません".to_owned());
+        broken.files[0].detail = Some(unreadable);
+        broken.files[1].detail = Some(detail(1, "2026-11-22T08:00:00", true));
+        assert_eq!(
+            broken.folder_for(1, &by_date, false).as_deref(),
+            Some("2026/2026-11-22")
+        );
+        assert_eq!(broken.folder_for(0, &by_date, false), None);
         // 組の相手を取り込まないときは、自分の日時（RAW は更新日時の 11-23）。
         assert_eq!(
             scan.folder_for(0, &by_date, true).as_deref(),

@@ -79,6 +79,24 @@ export function selectEverything(files: readonly ImportSourceFile[]): Set<number
   return new Set(files.map((f) => f.index));
 }
 
+/**
+ * RAW と JPEG の組を 1 つにまとめて並べるときの選択にそろえる: 組の片方だけを選んでいたら、両方を選ぶ（まとめた
+ * 表示は「どれかを選んでいれば選ばれている」なので、表示と取り込むファイルを合わせる。別々に扱う設定で片方を
+ * 外してから、まとめる設定に戻したとき）。変わらなければ、渡した集合をそのまま返す。
+ */
+export function mergePairSelection(files: readonly ImportSourceFile[], selection: ReviewSelection): ReviewSelection {
+  let next: Set<number> | null = null;
+  for (const f of files) {
+    const pair = f.pair;
+    if (pair === null || files[pair]?.pair !== f.index) continue;
+    if (selection.has(f.index) && !selection.has(pair)) {
+      next ??= new Set(selection);
+      next.add(pair);
+    }
+  }
+  return next ?? selection;
+}
+
 /** 並べる単位が選ばれているか（含むファイルのどれかを選んでいれば選ばれている）。 */
 export function itemSelected(selection: ReviewSelection, item: ReviewItem): boolean {
   return item.members.some((m) => selection.has(m));
@@ -655,7 +673,9 @@ export function sequenceRank(
       (m) => (g === mine && m === index) || countsAsImport(data, selection, m, skipDuplicates),
     );
     const members = live.length > 0 ? live : g.members;
-    const basis = members.find((m) => data.details[m]?.by_file_time === false) ?? members[0];
+    // 読めなかったファイル（日時がない）は基準にしない。
+    const basis =
+      members.find((m) => data.details[m]?.by_file_time === false && data.details[m]?.when != null) ?? members[0];
     const f = data.files[members[0]];
     return [f.source, whenOf(data.files[basis], data.details[basis]), f.rel_path];
   };

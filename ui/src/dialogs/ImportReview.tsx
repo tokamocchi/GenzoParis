@@ -83,6 +83,7 @@ import {
   importsAlone,
   isFiltered,
   itemSelected,
+  mergePairSelection,
   nextDetailChunk,
   pairPartnersOutside,
   percent,
@@ -676,6 +677,15 @@ export function ImportReview() {
   );
   const mergePairs = !choice.separateRawJpeg;
   const items = useMemo(() => reviewItems(data.files, mergePairs), [data.files, mergePairs]);
+  // 組を 1 つにまとめて並べるときは、組の片方だけを選んだ状態を残さない（まとめた表示は選ばれて見えるのに、
+  // 片方しか取り込まれない、ということがないように。別々に扱う設定で片方を外してから戻したとき）。
+  useEffect(() => {
+    if (!mergePairs) return;
+    setSelection((prev) => {
+      const next = mergePairSelection(data.files, prev);
+      return next === prev ? prev : new Set(next);
+    });
+  }, [mergePairs, data.files]);
   const visible = useMemo(
     () => visibleItems(data, items, selection, filter, sort, choice.skipDuplicates),
     [data, items, selection, filter, sort, choice.skipDuplicates],
