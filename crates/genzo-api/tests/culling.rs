@@ -1,5 +1,6 @@
 //! 選別支援（ORG-06。[`genzo_api::Core::culling_assist`]）の結合テスト: 似た写真のグループと、その中でピントの
-//! 甘い見込みの写真。何も変えない。
+//! 甘い見込みの写真。何も変えない。取り込む前の、取り込み元の連写のまとまり
+//! （[`genzo_api::Core::import_source_groups`]）も、同じ画像で確かめる。
 
 mod common;
 
@@ -138,6 +139,81 @@ fn similar_photos_are_grouped_and_soft_ones_are_found() {
             }
         ),
         Err(ApiError::InvalidArgument(_))
+    ));
+    core.close().unwrap();
+}
+
+#[test]
+fn bursts_are_found_in_the_import_source_before_importing() {
+    let env = Env::new();
+    // 同じ構図を 3 枚続けて撮った（2 枚目はぼけている）・別の構図・撮影日時のない写真。
+    write_pattern(&env.photos.join("A1.jpg"), 1, 0, "2024-05-01 10:00:00");
+    write_pattern(&env.photos.join("A2.jpg"), 1, 8, "2024-05-01 10:00:02");
+    write_pattern(&env.photos.join("A3.jpg"), 1, 0, "2024-05-01 10:00:04");
+    write_pattern(&env.photos.join("B1.jpg"), 4, 0, "2024-05-01 10:00:06");
+    write_jpeg(&env.photos.join("N.jpg"), (64, 48), 3, None);
+    let core = env.open();
+    let scan = core
+        .scan_import_sources(std::slice::from_ref(&env.photos), true)
+        .unwrap();
+    assert_eq!(scan.files.len(), 5);
+    let at = |n: &str| scan.files.iter().find(|f| f.name == n).unwrap().index;
+    let options = CullingOptions::default();
+
+    // 何も読んでいない間は、まとまりはない（すべて「まだ」）。
+    let before = core.import_source_groups(scan.scan_id, &options).unwrap();
+    assert!(before.groups.is_empty());
+    assert_eq!((before.analyzed, before.pending, before.skipped), (0, 5, 0));
+
+    // 画面に出したサムネイルの分は、ついでに特徴を覚える（残りを、まとめて読む）。
+    core.import_source_details(scan.scan_id, 0, 10).unwrap();
+    core.import_source_thumbnail(scan.scan_id, at("A1.jpg"))
+        .unwrap();
+    assert_eq!(core.import_source_features(scan.scan_id, 0, 10).unwrap(), 4);
+    assert_eq!(core.import_source_features(scan.scan_id, 0, 10).unwrap(), 0);
+
+    let got = core.import_source_groups(scan.scan_id, &options).unwrap();
+    assert_eq!(got.groups.len(), 1, "{got:?}");
+    let g = &got.groups[0];
+    assert_eq!(g.indexes, vec![at("A1.jpg"), at("A2.jpg"), at("A3.jpg")]);
+    assert_eq!(g.soft, vec![at("A2.jpg")]);
+    assert!(g.sharpest == at("A1.jpg") || g.sharpest == at("A3.jpg"));
+    // 撮影日時のない写真は調べない。
+    assert_eq!((got.analyzed, got.pending, got.skipped), (4, 0, 1));
+    // 何も登録していない。
+    assert!(all_items(&core).is_empty());
+
+    // JSON のコマンド。範囲外の設定・古い走査の番号は断る。
+    let v: serde_json::Value = serde_json::from_str(&core.execute_json(
+        &serde_json::json!({"type": "import_source_groups", "scan_id": scan.scan_id, "options": options})
+            .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(v["ok"]["type"], "import_source_groups", "{v}");
+    assert_eq!(v["ok"]["groups"].as_array().unwrap().len(), 1, "{v}");
+    let v: serde_json::Value = serde_json::from_str(&core.execute_json(
+        &serde_json::json!({"type": "import_source_features", "scan_id": scan.scan_id, "offset": 0, "limit": 10})
+            .to_string(),
+    ))
+    .unwrap();
+    assert_eq!(v["ok"]["read"], 0, "{v}");
+    assert!(matches!(
+        core.import_source_groups(
+            scan.scan_id,
+            &CullingOptions {
+                soft_ratio: 1.5,
+                ..options
+            }
+        ),
+        Err(ApiError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        core.import_source_groups(scan.scan_id + 1, &options),
+        Err(ApiError::NotFound(_))
+    ));
+    assert!(matches!(
+        core.import_source_features(scan.scan_id + 1, 0, 10),
+        Err(ApiError::NotFound(_))
     ));
     core.close().unwrap();
 }

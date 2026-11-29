@@ -1040,6 +1040,30 @@ export interface ImportSourceScan {
   skipped_links: number;
 }
 
+/** 取り込み元の、連写のまとまりの 1 つ（genzo-api の ImportSourceGroup）。 */
+export interface ImportSourceGroup {
+  /** まとまりのファイルの、一覧の中の番号（撮影日時の順。RAW と JPEG の組は、調べた側（RAW）のすぐ後に相手）。 */
+  indexes: number[];
+  /** いちばんシャープな見込みのファイルの番号（調べた側）。 */
+  sharpest: number;
+  /** ピントの甘い見込みのファイルの番号（調べた側）。 */
+  soft: number[];
+}
+
+/**
+ * 取り込み元の、連写のまとまり（取り込みの選別画面。genzo-api の ImportSourceGroups。何も変えていない）。撮影情報と
+ * 画像の特徴を読み終えた写真だけから作るので、読み進むと変わる。
+ */
+export interface ImportSourceGroups {
+  groups: ImportSourceGroup[];
+  /** 調べ終えた写真の数（RAW と JPEG の組は 1 枚）。 */
+  analyzed: number;
+  /** まだ調べていない写真の数。 */
+  pending: number;
+  /** 調べられなかった写真の数（撮影日時が分からない・サムネイルを作れない）。 */
+  skipped: number;
+}
+
 /**
  * 取り込み元のファイルの詳細（取り込みの選別画面。genzo-api の ImportSourceDetail）。撮影情報と、取り込み済みの
  * 見込み。
@@ -2280,6 +2304,8 @@ export type Command =
   | { type: "scan_import_sources"; paths: string[]; recursive: boolean }
   | { type: "import_source_files"; scan_id: number; offset: number; limit: number }
   | { type: "import_source_details"; scan_id: number; offset: number; limit: number }
+  | { type: "import_source_features"; scan_id: number; offset: number; limit: number }
+  | { type: "import_source_groups"; scan_id: number; options: CullingOptions }
   | { type: "import_destination_plan"; scan_id: number; copy: CopySettings; offset: number; limit: number }
   | {
       type: "import_destination_name";
@@ -2593,6 +2619,8 @@ export type Response =
   | ({ type: "import_source" } & ImportSourceScan)
   | { type: "import_source_files"; files: ImportSourceFile[] }
   | { type: "import_source_details"; details: ImportSourceDetail[] }
+  | { type: "import_source_features"; read: number }
+  | ({ type: "import_source_groups" } & ImportSourceGroups)
   | ({ type: "import_destination_plan" } & ImportDestinationPlan)
   | ({ type: "import_destination_name" } & ImportDestinationName)
   | ({ type: "import_destination_status" } & ImportDestinationStatus)

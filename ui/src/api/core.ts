@@ -63,6 +63,7 @@ import type {
   ImportDestinationPlan,
   ImportDestinationStatus,
   ImportSourceDetail,
+  ImportSourceGroups,
   ImportSourceFile,
   ImportSourceScan,
   IndexOf,
@@ -231,6 +232,15 @@ export const importSourceDetails = async (
   limit: number,
 ): Promise<ImportSourceDetail[]> =>
   (await execute({ type: "import_source_details", scan_id, offset, limit }, "import_source_details")).details;
+/**
+ * 走査の結果の、写真の画像の特徴（連写のまとまりに使う）を読んで覚えさせる（offset 番目から最大 limit 件。
+ * サムネイルを作るので、詳細より重い）。この呼び出しで読んだ数を返す。
+ */
+export const importSourceFeatures = async (scan_id: number, offset: number, limit: number): Promise<number> =>
+  (await execute({ type: "import_source_features", scan_id, offset, limit }, "import_source_features")).read;
+/** 走査の結果の、連写のまとまり（撮影情報と画像の特徴を読み終えた写真だけから作る。何も変えない）。 */
+export const importSourceGroups = async (scan_id: number, options: CullingOptions): Promise<ImportSourceGroups> =>
+  strip(await execute({ type: "import_source_groups", scan_id, options }, "import_source_groups"));
 /** コピー先のフォルダの見込み（詳細を読んだファイルの分だけ）。 */
 export const importDestinationPlan = async (
   scan_id: number,

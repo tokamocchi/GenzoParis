@@ -23,6 +23,12 @@
 //!   [`crate::naming::FolderRule::folder_for`] で決める。RAW と JPEG の組は、取り込みと同じく組の基準の日時を
 //!   使う）。[`Core::import_destination_name`] は 1 件の名前の見込み（連番は画面が数えて渡す。名前の衝突の回避は
 //!   しない）。[`Core::import_destination_status`] は、コピー先の空きと、見込みのフォルダがすでにあるか。
+//! - [`Core::import_source_features`] は、一覧の範囲の写真の画像の特徴（似た写真を見分ける dHash と、シャープさ。
+//!   `culling` と同じ計算）を、サムネイル（長辺 320）を作って求め、覚える。[`Core::import_source_thumbnail`] で
+//!   作ったサムネイルからも、ついでに求めて覚える。[`Core::import_source_groups`] は、撮影情報と特徴を読み終えた
+//!   写真から、**連写のまとまり**（同じカメラで、撮影日時の順に続く、時刻が近くて見た目の近い写真）と、その中で
+//!   いちばんシャープな見込みの写真・ピントの甘い見込みの写真を返す（`docs/burst_and_focus_design.md`。選別支援
+//!   （ORG-06）と同じ規則に、同じカメラの条件を足したもの）。RAW と JPEG の組は RAW の側だけを調べる。
 //! - 選んだファイルだけを取り込むには、取り込みの設定の [`crate::ImportOptions::only`] に一覧の
 //!   [`ImportSourceFile::rel_path`] を渡すか、[`crate::ImportOptions::only_scan`] に走査の番号と一覧の番号を渡す
 //!   （走査し直した結果のうち、渡したものだけを取り込む。なくなっていたファイルは、結果の「登録しなかった
@@ -42,14 +48,15 @@ use genzo_worker::{Lane, WorkerClientError};
 
 use crate::copy_import::{camera_of, date_for, is_inside};
 use crate::core::{Core, Inner};
+use crate::culling::{Features, check_options, features_of_jpeg, group_similar, sharpest_and_soft};
 use crate::error::ApiError;
 use crate::import::{ProbeTarget, excluded_dirs, parallel_map, probe_request, scan};
 use crate::naming::{NameInput, join_extension, render_stem, split_extension};
 use crate::paths::absolute_lexical;
 use crate::types::{
-    CopySettings, ImportDestinationEntry, ImportDestinationName, ImportDestinationPlan,
-    ImportDestinationStatus, ImportScanSelection, ImportSourceDetail, ImportSourceFile,
-    ImportSourceScan,
+    CopySettings, CullingOptions, ImportDestinationEntry, ImportDestinationName,
+    ImportDestinationPlan, ImportDestinationStatus, ImportScanSelection, ImportSourceDetail,
+    ImportSourceFile, ImportSourceGroup, ImportSourceGroups, ImportSourceScan,
 };
 
 /// 一覧に入れるファイルの数の上限（**仮置き**: 50,000。コアが覚える一覧と、画面の一覧の重さを抑える。取り込みの
@@ -62,6 +69,9 @@ pub const IMPORT_SCAN_PAGE: usize = 2_000;
 
 /// 詳細を 1 回に読む数の上限（**仮置き**: 256 件。1 回の呼び出しが長くかかりすぎないように）。
 pub const MAX_IMPORT_DETAIL_BATCH: usize = 256;
+
+/// 画像の特徴を 1 回に読む数の上限（**仮置き**: 64 件。1 件ごとにサムネイル（長辺 320）を作るので、詳細より重い）。
+pub const MAX_IMPORT_FEATURE_BATCH: usize = 64;
 
 /// コピー先の状態を確かめるフォルダの数の上限（**仮置き**: 10,000）。
 pub const MAX_IMPORT_STATUS_FOLDERS: usize = 10_000;
@@ -113,6 +123,25 @@ struct StoredFile {
     file: ImportSourceFile,
     /// 読んだ詳細（[`Core::import_source_details`]）。
     detail: Option<ImportSourceDetail>,
+    /// 画像の特徴（[`Core::import_source_features`]）。
+    features: FeatureState,
+}
+
+/// 画像の特徴を読んだか。
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum FeatureState {
+    /// まだ読んでいない。
+    Unread,
+    /// 読んだ。
+    Known(Features),
+    /// 読めなかった（サムネイルを作れない・小さすぎる）。
+    Failed,
+}
+
+/// 連写のまとまりで調べるファイルか: 写真で、RAW と JPEG の組なら RAW の側（組の JPEG は、RAW と同じ場面なので
+/// 調べない。作るサムネイルの数も減る）。
+fn analyzed_for_groups(f: &ImportSourceFile) -> bool {
+    f.kind == AssetKind::Photo && !(f.pair.is_some() && pair_class(&f.name) == PairClass::Jpeg)
 }
 
 /// 覚えている走査の結果（サムネイル・詳細を番号で引くため）。
@@ -462,6 +491,7 @@ impl Core {
                     },
                     path: c.path,
                     detail: None,
+                    features: FeatureState::Unread,
                 });
             }
         }
@@ -844,7 +874,187 @@ impl Core {
             AssetKind::Photo => pool.thumbnail(lane, &path, spec, &token)?,
             AssetKind::Video => pool.video_thumbnail(lane, &path, spec, &token)?,
         };
+        // 長辺 320 のサムネイルを作ったら、ついでに画像の特徴を求めて覚える（連写のまとまりのために、同じ画像を
+        // もう 1 回作らない）。走査が新しいものに変わっていたら、覚えない。
+        if kind == AssetKind::Photo && spec == CacheSpec::L0_THUMBNAIL {
+            let unread = self
+                .with_import_scan(scan_id, |scan| {
+                    Ok(scan.files.get(index as usize).is_some_and(|f| {
+                        f.features == FeatureState::Unread && analyzed_for_groups(&f.file)
+                    }))
+                })
+                .unwrap_or(false);
+            if unread {
+                let state =
+                    features_of_jpeg(&thumb.jpeg).map_or(FeatureState::Failed, FeatureState::Known);
+                let _ = self.with_import_scan(scan_id, |scan| {
+                    if let Some(f) = scan.files.get_mut(index as usize) {
+                        f.features = state;
+                    }
+                    Ok(())
+                });
+            }
+        }
         Ok(thumb.jpeg)
+    }
+
+    /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`MAX_IMPORT_FEATURE_BATCH`] 件まで）の写真の画像の
+    /// 特徴を読んで覚える（モジュールの doc。サムネイル（長辺 320）を作って求める）。すでに読んだもの・動画・
+    /// RAW と JPEG の組の JPEG は飛ばす。戻り値は、この呼び出しで読んだ数（読めなかったものを含む）。
+    ///
+    /// エラー: 走査の結果が新しいものに変わっていれば [`ApiError::NotFound`]。ワーカーを起動できなければ、その
+    /// エラー（1 件ごとの失敗は「読めなかった」と覚える。ワーカーが落ちた・取り消しは覚えず、頼み直せば読み直す）。
+    pub fn import_source_features(
+        &self,
+        scan_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<u32, ApiError> {
+        let inner = &self.inner;
+        inner.check_open()?;
+        let limit = (limit as usize).min(MAX_IMPORT_FEATURE_BATCH);
+        let tasks: Vec<(u32, PathBuf)> = self.with_import_scan(scan_id, |scan| {
+            Ok(scan
+                .files
+                .iter()
+                .skip(offset as usize)
+                .take(limit)
+                .filter(|f| f.features == FeatureState::Unread && analyzed_for_groups(&f.file))
+                .map(|f| (f.file.index, f.path.clone()))
+                .collect())
+        })?;
+        if tasks.is_empty() {
+            return Ok(0);
+        }
+        let pool = inner.pool()?;
+        // 詳細と同じく、軽い処理用のワーカーの半分まで使う（残りは、画面に見えるサムネイルのために空けておく）。
+        let threads = (pool.worker_count(Lane::Light) / 2).max(1);
+        let read = parallel_map(&tasks, threads, |(_, path)| {
+            // 画面に見えるサムネイルを作っている間は、そちらにワーカーを譲る。
+            yield_to_images(inner);
+            match pool.thumbnail(
+                Lane::Light,
+                path,
+                CacheSpec::L0_THUMBNAIL,
+                &CancellationToken::new(),
+            ) {
+                Ok(thumb) => Some(
+                    features_of_jpeg(&thumb.jpeg).map_or(FeatureState::Failed, FeatureState::Known),
+                ),
+                Err(e) => feature_failure(&e),
+            }
+        });
+        let mut done = 0u32;
+        self.with_import_scan(scan_id, |scan| {
+            for ((index, _), state) in tasks.iter().zip(read) {
+                let (Some(state), Some(f)) = (state, scan.files.get_mut(*index as usize)) else {
+                    continue;
+                };
+                // 待っている間に、画面のサムネイルの側で読めていたら、そちらを残す。
+                if f.features == FeatureState::Unread {
+                    f.features = state;
+                }
+                done += 1;
+            }
+            Ok(())
+        })?;
+        Ok(done)
+    }
+
+    /// 覚えている一覧の、連写のまとまり（モジュールの doc。何も変えない）。撮影情報（[`Core::import_source_details`]）と
+    /// 画像の特徴（[`Core::import_source_features`]）を読み終えた写真だけから作る。
+    ///
+    /// エラー: 走査の結果が新しいものに変わっていれば [`ApiError::NotFound`]、設定が範囲外なら
+    /// [`ApiError::InvalidArgument`]。
+    pub fn import_source_groups(
+        &self,
+        scan_id: u64,
+        options: &CullingOptions,
+    ) -> Result<ImportSourceGroups, ApiError> {
+        self.inner.check_open()?;
+        check_options(options)?;
+        self.with_import_scan(scan_id, |scan| Ok(scan.groups(options)))
+    }
+}
+
+/// サムネイルを作れなかったときの、特徴の扱い: ファイルの側の理由（壊れている・対応していない形式・続けて
+/// 失敗したのでスキップした・受け取った画像が不正）は「読めなかった」と覚える。それ以外（ワーカーが落ちた・
+/// 起動できない・取り消し・時間切れ）は覚えない（頼み直せば読み直す）。
+fn feature_failure(e: &WorkerClientError) -> Option<FeatureState> {
+    matches!(
+        e,
+        WorkerClientError::Job(_)
+            | WorkerClientError::Skipped { .. }
+            | WorkerClientError::InvalidBuffer(_)
+    )
+    .then_some(FeatureState::Failed)
+}
+
+impl StoredImportScan {
+    /// 連写のまとまり（[`Core::import_source_groups`]）。
+    fn groups(&self, options: &CullingOptions) -> ImportSourceGroups {
+        let mut out = ImportSourceGroups::default();
+        // カメラごとに、(撮影日時（現地の時刻のミリ秒）, 一覧の番号, 特徴)。別のカメラの写真を挟んでも、まとまりが
+        // 切れない・混ざらないように分ける。
+        let mut by_camera: HashMap<Option<&str>, Vec<(i64, u32, Features)>> = HashMap::new();
+        for f in self.files.iter().filter(|f| analyzed_for_groups(&f.file)) {
+            let Some(detail) = &f.detail else {
+                out.pending += 1;
+                continue;
+            };
+            // 撮影日時が分からない（更新日時で代えた・読めなかった）写真は、まとまりにしない。
+            let Some(when) = detail.when.filter(|_| !detail.by_file_time) else {
+                out.skipped += 1;
+                continue;
+            };
+            match f.features {
+                FeatureState::Unread => out.pending += 1,
+                FeatureState::Failed => out.skipped += 1,
+                FeatureState::Known(features) => {
+                    out.analyzed += 1;
+                    by_camera
+                        .entry(detail.camera.as_deref())
+                        .or_default()
+                        .push((when.and_utc().timestamp_millis(), f.file.index, features));
+                }
+            }
+        }
+        // (先頭の写真の撮影日時, 先頭の番号, まとまり)
+        let mut found: Vec<(i64, u32, ImportSourceGroup)> = Vec::new();
+        for mut photos in by_camera.into_values() {
+            // 撮影日時の順（同じ時刻は一覧の番号の順）。
+            photos.sort_by_key(|(t, i, _)| (*t, *i));
+            let items: Vec<(i64, Features)> = photos.iter().map(|(t, _, f)| (*t, *f)).collect();
+            let groups = group_similar(
+                &items,
+                i64::from(options.max_gap_seconds) * 1000,
+                options.max_distance,
+            );
+            for g in groups {
+                let (best_at, soft_at) = sharpest_and_soft(&items, &g, options.soft_ratio);
+                let mut indexes = Vec::with_capacity(g.len());
+                for &i in &g {
+                    let index = photos[i].1;
+                    indexes.push(index);
+                    // 組の相手（JPEG）を、RAW のすぐ後に入れる。
+                    if let Some(pair) = self.files[index as usize].file.pair {
+                        indexes.push(pair);
+                    }
+                }
+                found.push((
+                    photos[g[0]].0,
+                    photos[g[0]].1,
+                    ImportSourceGroup {
+                        indexes,
+                        sharpest: photos[best_at].1,
+                        soft: soft_at.iter().map(|&i| photos[i].1).collect(),
+                    },
+                ));
+            }
+        }
+        found.sort_by_key(|(t, i, _)| (*t, *i));
+        out.groups = found.into_iter().map(|(_, _, g)| g).collect();
+        out
     }
 }
 
@@ -906,6 +1116,7 @@ mod tests {
                 pair: None,
             },
             detail: None,
+            features: FeatureState::Unread,
         }
     }
 
@@ -1029,5 +1240,104 @@ mod tests {
                 .as_deref(),
             Some("DCIM")
         );
+    }
+
+    /// 撮影情報（時刻・カメラ）と特徴（dHash・シャープさ）を読んだ写真。
+    fn shot(
+        index: u32,
+        name: &str,
+        time: &str,
+        camera: &str,
+        hash: u64,
+        sharpness: f32,
+    ) -> StoredFile {
+        let mut f = stored(index, 0, name);
+        f.detail = Some(ImportSourceDetail {
+            camera: Some(camera.to_owned()),
+            ..detail(index, &format!("2026-11-21T{time}"), false)
+        });
+        f.features = FeatureState::Known(Features { hash, sharpness });
+        f
+    }
+
+    fn scan_of(mut files: Vec<StoredFile>) -> StoredImportScan {
+        mark_pairs(&mut files);
+        StoredImportScan {
+            id: 1,
+            roots: vec![PathBuf::from("/card")],
+            truncated: false,
+            files,
+        }
+    }
+
+    #[test]
+    fn bursts_are_grouped_per_camera_and_the_soft_ones_are_found() {
+        let scan = scan_of(vec![
+            // カメラ A の連写 3 枚（2 枚目が甘い）。間に、カメラ B の写真が挟まる。
+            shot(0, "A1.JPG", "10:00:00", "A", 0b1111, 10.0),
+            shot(1, "B1.JPG", "10:00:01", "B", 0b1111, 10.0),
+            shot(2, "A2.JPG", "10:00:02", "A", 0b1110, 4.0),
+            shot(3, "A3.JPG", "10:00:04", "A", 0b1111, 12.0),
+            // 同じカメラ・近い時刻でも、見た目が違う。
+            shot(4, "A4.JPG", "10:00:06", "A", u64::MAX, 10.0),
+            // 時刻が離れている。
+            shot(5, "A5.JPG", "11:00:00", "A", 0b1111, 10.0),
+        ]);
+        let got = scan.groups(&CullingOptions::default());
+        assert_eq!(
+            got.groups,
+            vec![ImportSourceGroup {
+                indexes: vec![0, 2, 3],
+                sharpest: 3,
+                soft: vec![2],
+            }]
+        );
+        assert_eq!((got.analyzed, got.pending, got.skipped), (6, 0, 0));
+    }
+
+    #[test]
+    fn pairs_are_analyzed_by_the_raw_side_and_unread_photos_are_pending() {
+        let mut files = vec![
+            // RAW と JPEG の組が 2 つ続く（JPEG の側は調べない。まとまりには、RAW のすぐ後に入る）。
+            shot(0, "DSC1.ARW", "10:00:00", "A", 7, 10.0),
+            stored(1, 0, "DSC1.JPG"),
+            shot(2, "DSC2.ARW", "10:00:01", "A", 7, 9.0),
+            stored(3, 0, "DSC2.JPG"),
+            // 撮影情報をまだ読んでいない・特徴をまだ読んでいない。
+            stored(4, 0, "DSC3.ARW"),
+            shot(5, "DSC4.ARW", "10:00:03", "A", 7, 10.0),
+            // 撮影日時が分からない（更新日時で代えた）・サムネイルを作れなかった・動画。
+            shot(6, "DSC5.ARW", "10:00:04", "A", 7, 10.0),
+            shot(7, "DSC6.ARW", "10:00:05", "A", 7, 10.0),
+            shot(8, "C0001.MP4", "10:00:06", "A", 7, 10.0),
+        ];
+        files[5].features = FeatureState::Unread;
+        files[6].detail.as_mut().unwrap().by_file_time = true;
+        files[7].features = FeatureState::Failed;
+        files[8].file.kind = AssetKind::Video;
+        let mut scan = scan_of(files);
+        let got = scan.groups(&CullingOptions::default());
+        assert_eq!(
+            got.groups,
+            vec![ImportSourceGroup {
+                indexes: vec![0, 1, 2, 3],
+                sharpest: 0,
+                soft: vec![],
+            }]
+        );
+        assert_eq!((got.analyzed, got.pending, got.skipped), (2, 2, 2));
+
+        // 読み進むと、まとまりが伸びる。
+        scan.files[5].features = FeatureState::Known(Features {
+            hash: 7,
+            sharpness: 20.0,
+        });
+        let got = scan.groups(&CullingOptions::default());
+        assert_eq!(got.groups.len(), 1);
+        assert_eq!(got.groups[0].indexes, vec![0, 1, 2, 3, 5]);
+        assert_eq!(got.groups[0].sharpest, 5);
+        // 20 の 0.7 倍（14）に満たない 2 枚が、甘い見込み。
+        assert_eq!(got.groups[0].soft, vec![0, 2]);
+        assert_eq!((got.analyzed, got.pending, got.skipped), (3, 1, 2));
     }
 }

@@ -11,6 +11,7 @@ import type {
   ImportOptions,
   ImportSourceDetail,
   ImportSourceFile,
+  ImportSourceGroup,
   ImportSourceScan,
 } from "../api/types";
 
@@ -35,12 +36,26 @@ export interface ReviewData {
   foldersEstimated?: readonly (boolean | undefined)[];
 }
 
-/** 一覧に並べる 1 つ（1 ファイルか、RAW と JPEG の組）。 */
+/** 一覧に並べる 1 つ（1 ファイルか、RAW と JPEG の組か、畳んだ連写のまとまり）。 */
 export interface ReviewItem {
-  /** 代表のファイル（組なら RAW）の番号。サムネイル・注目に使う。 */
+  /** 代表のファイル（組なら RAW、畳んだ連写ならいちばんシャープな見込みの写真）の番号。サムネイル・注目に使う。 */
   primary: number;
   /** 含むファイルの番号（代表が先頭）。 */
   members: number[];
+  /** 連写のまとまりの印（まとまりに入っていて、まとまりの写真が一覧に 2 つ以上あるとき。withBursts が付ける）。 */
+  burst?: BurstMark;
+}
+
+/** 連写のまとまりの印。 */
+export interface BurstMark {
+  /** まとまりの鍵（まとまりの最初のファイルの番号）。 */
+  key: number;
+  /** 一覧にある、まとまりの並べる単位の数。 */
+  size: number;
+  /** 畳んでいるか（まとまりを 1 つの並べる単位にしている）。 */
+  folded: boolean;
+  /** ピントの甘い見込みか（畳んでいないときだけ）。 */
+  soft: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -101,6 +116,103 @@ export function mergePairSelection(files: readonly ImportSourceFile[], selection
     }
   }
   return next ?? selection;
+}
+
+// ---------------------------------------------------------------------------
+// 連写のまとまり（docs/burst_and_focus_design.md）
+// ---------------------------------------------------------------------------
+
+/** 連写のまとまりを、ファイルの番号で引く表。 */
+export interface BurstIndex {
+  /** ファイルの番号 → まとまりの鍵（まとまりの最初のファイルの番号）。 */
+  keyOf: ReadonlyMap<number, number>;
+  /** まとまりの鍵 → いちばんシャープな見込みのファイルの番号。 */
+  sharpest: ReadonlyMap<number, number>;
+  /** ピントの甘い見込みのファイルの番号（調べた側）。 */
+  soft: ReadonlySet<number>;
+}
+
+/** まとまりなし。 */
+export const NO_BURSTS: BurstIndex = { keyOf: new Map(), sharpest: new Map(), soft: new Set() };
+
+/** コアの返したまとまりから、表を作る。 */
+export function burstIndex(groups: readonly ImportSourceGroup[]): BurstIndex {
+  const keyOf = new Map<number, number>();
+  const sharpest = new Map<number, number>();
+  const soft = new Set<number>();
+  for (const g of groups) {
+    if (g.indexes.length === 0) continue;
+    const key = g.indexes[0];
+    for (const i of g.indexes) keyOf.set(i, key);
+    sharpest.set(key, g.sharpest);
+    for (const i of g.soft) soft.add(i);
+  }
+  return { keyOf, sharpest, soft };
+}
+
+/**
+ * 並べた順の並べる単位に、連写のまとまりの印を付ける。`fold` なら、開いている（`open` に鍵がある）もの以外の
+ * まとまりを、1 つの並べる単位に畳む（まとまりの最初の位置に置く。代表は、いちばんシャープな見込みの写真を含む
+ * もの。それが一覧になければ最初のもの）。絞り込みの後の一覧に使うので、畳むのは一覧にあるものだけ。まとまりの
+ * 写真が一覧に 1 つしかなければ、印を付けない。
+ */
+export function withBursts(
+  visible: readonly ReviewItem[],
+  bursts: BurstIndex,
+  fold: boolean,
+  open: ReadonlySet<number> = new Set(),
+): ReviewItem[] {
+  if (bursts.keyOf.size === 0) return visible as ReviewItem[];
+  const byKey = new Map<number, ReviewItem[]>();
+  for (const it of visible) {
+    const key = bursts.keyOf.get(it.primary);
+    if (key === undefined) continue;
+    const list = byKey.get(key);
+    if (list) list.push(it);
+    else byKey.set(key, [it]);
+  }
+  const out: ReviewItem[] = [];
+  const placed = new Set<number>();
+  for (const it of visible) {
+    const key = bursts.keyOf.get(it.primary);
+    const list = key === undefined ? undefined : byKey.get(key);
+    if (key === undefined || !list || list.length < 2) {
+      out.push(it);
+      continue;
+    }
+    if (!fold || open.has(key)) {
+      const soft = it.members.some((m) => bursts.soft.has(m));
+      out.push({ ...it, burst: { key, size: list.length, folded: false, soft } });
+      continue;
+    }
+    if (placed.has(key)) continue;
+    placed.add(key);
+    const best = bursts.sharpest.get(key);
+    const lead = list.find((x) => best !== undefined && x.members.includes(best)) ?? list[0];
+    const members = [...lead.members, ...list.filter((x) => x !== lead).flatMap((x) => x.members)];
+    out.push({ primary: lead.primary, members, burst: { key, size: list.length, folded: true, soft: false } });
+  }
+  return out;
+}
+
+/**
+ * ピントの甘い見込みのファイル（RAW と JPEG の組は、相手も含む。組を 1 枚として扱うときに、片方だけを外さない）。
+ */
+export function softFiles(files: readonly ImportSourceFile[], bursts: BurstIndex): number[] {
+  const out = new Set<number>();
+  for (const i of bursts.soft) {
+    out.add(i);
+    const pair = files[i]?.pair ?? null;
+    if (pair !== null && files[pair]?.pair === i) out.add(pair);
+  }
+  return [...out].sort((a, b) => a - b);
+}
+
+/** 並べる単位の選ばれ方（含むファイルの、すべて・一部・なし）。 */
+export function itemState(selection: ReviewSelection, item: ReviewItem): "all" | "some" | "none" {
+  let on = 0;
+  for (const m of item.members) if (selection.has(m)) on++;
+  return on === 0 ? "none" : on === item.members.length ? "all" : "some";
 }
 
 /** 並べる単位が選ばれているか（含むファイルのどれかを選んでいれば選ばれている）。 */

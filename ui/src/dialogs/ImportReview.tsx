@@ -32,6 +32,7 @@ import type {
   ImportDestinationName,
   ImportSourceDetail,
   ImportSourceFile,
+  ImportSourceGroups,
   ImportSourceScan,
   NamePreview,
 } from "../api/types";
@@ -41,6 +42,7 @@ import { formatBytes, formatDuration } from "../format";
 import { isTyping } from "../keyboard";
 import { actions, appStore, useApp } from "../state/app";
 import { reloadPresets, usePresets } from "../state/presets";
+import { DEFAULT_CULLING_OPTIONS } from "./cullingLogic";
 import { baseName } from "./dialogFormat";
 import { onImportFolders, takeImportFolders } from "./importDrop";
 import {
@@ -62,13 +64,16 @@ import "./importReview.css";
 import {
   DETAIL_CHUNK,
   LIST_PAGE,
+  NO_BURSTS,
   NO_FILTER,
+  type BurstMark,
   type ReviewData,
   type ReviewFilter,
   type ReviewItem,
   type ReviewSort,
   type StatusFilter,
   type TreeNode,
+  burstIndex,
   checkState,
   dayCounts,
   dayLabel,
@@ -83,6 +88,7 @@ import {
   importsAlone,
   isFiltered,
   itemSelected,
+  itemState,
   mergePairSelection,
   nextDetailChunk,
   pairPartnersOutside,
@@ -95,10 +101,12 @@ import {
   sequenceRank,
   setFiles,
   setItems,
+  softFiles,
   sourceTree,
   statusCounts,
   visibleItems,
   whenText,
+  withBursts,
   countsAsImport,
 } from "./importReviewLogic";
 import { ImportSettings } from "./ImportSettings";
@@ -108,6 +116,11 @@ import { loadStored, saveStored } from "./storage";
 
 const LAST_FOLDER_KEY = "import.lastFolder";
 const TILE_KEY = "import.tileSize";
+const FOLD_KEY = "import.foldBursts";
+/** 連写のまとまりのために、画像の特徴を 1 回に読ませる数（仮置き。1 件ごとにサムネイルを作るので、小さめにする）。 */
+const FEATURE_CHUNK = 32;
+/** 画像の特徴を続けて読めなかったときに、あきらめる回数。 */
+const FEATURE_MAX_ERRORS = 3;
 
 /** 名前の例・見込みを作り直すまでの待ち（入力の途中で毎回コアに問い合わせない）。 */
 const PREVIEW_DELAY_MS = 150;
@@ -352,7 +365,13 @@ const Tile = memo(function Tile(props: {
   name: string;
   video: boolean;
   paired: boolean;
+  /** 連写のまとまりの印（まとまりでなければ undefined）。 */
+  burst: BurstMark | undefined;
+  /** 連写のまとまりを、開く・畳むことができるか（「連写をまとめる」が入のとき）。 */
+  foldable: boolean;
   selected: boolean;
+  /** 含むファイルの一部だけを選んでいるか（畳んだ連写）。 */
+  partial: boolean;
   focused: boolean;
   imported: boolean;
   unreadable: boolean;
@@ -360,9 +379,10 @@ const Tile = memo(function Tile(props: {
   onFocus: (position: number) => void;
   onToggle: (position: number, shift: boolean) => void;
   onOpen: (position: number) => void;
+  onBurst: (key: number) => void;
 }) {
-  const { item, position } = props;
-  const cls = `imp-tile${props.selected ? " on" : ""}${props.focused ? " focus" : ""}${props.imported ? " imported" : ""}`;
+  const { item, position, burst } = props;
+  const cls = `imp-tile${props.selected ? " on" : ""}${props.focused ? " focus" : ""}${props.imported ? " imported" : ""}${burst?.folded ? " folded" : ""}`;
   return (
     <div
       className={cls}
@@ -378,9 +398,12 @@ const Tile = memo(function Tile(props: {
         <ThumbImage scanId={props.scanId} index={item.primary} />
         <input
           type="checkbox"
-          checked={props.selected}
+          ref={(el) => {
+            if (el) el.indeterminate = props.partial;
+          }}
+          checked={props.selected && !props.partial}
           disabled={props.disabled}
-          aria-label={`${props.name} を取り込む`}
+          aria-label={burst?.folded ? `${props.name} を含む連写の ${burst.size} 件を取り込む` : `${props.name} を取り込む`}
           onClick={(e) => {
             // 選ぶ・外すは onClick で決める（Shift の有無を見るため）。
             e.preventDefault();
@@ -399,6 +422,33 @@ const Tile = memo(function Tile(props: {
           {props.paired && (
             <span className="imp-mark" title="RAW と同時記録の JPEG（1 枚として扱います）">
               ＋JPEG
+            </span>
+          )}
+          {burst && (
+            <button
+              type="button"
+              className="imp-mark burst"
+              disabled={!props.foldable}
+              title={
+                burst.folded
+                  ? `連写のまとまり（${burst.size} 件。代表は、いちばんシャープな見込みの写真）。押すと開きます`
+                  : `連写のまとまり（${burst.size} 件）の 1 つ${props.foldable ? "。押すと畳みます" : ""}`
+              }
+              onClick={(e) => {
+                e.stopPropagation();
+                props.onBurst(burst.key);
+              }}
+              onDoubleClick={(e) => e.stopPropagation()}
+            >
+              {burst.folded ? `連写 ${burst.size}` : "連写"}
+            </button>
+          )}
+          {burst?.soft && (
+            <span
+              className="imp-mark warn"
+              title="同じ連写のいちばんシャープな写真より、ピントが甘い見込みです（サムネイルでの粗い判定。外すかどうかは、大きく表示して確かめてください）"
+            >
+              甘い
             </span>
           )}
           {props.unreadable && (
@@ -473,6 +523,12 @@ export function ImportReview() {
   const [closedDest, setClosedDest] = useState<ReadonlySet<string>>(() => new Set());
   const [confirmClose, setConfirmClose] = useState(false);
   const [zoomed, setZoomed] = useState(false);
+  // 連写のまとまり（docs/burst_and_focus_design.md。コアが、撮影情報と画像の特徴を読み終えた写真から作る）。
+  const [groups, setGroups] = useState<(ImportSourceGroups & { scanId: number }) | null>(null);
+  /** 連写を 1 つに畳んで並べるか。 */
+  const [fold, setFold] = useState<boolean>(() => loadStored(FOLD_KEY) !== false);
+  /** 開いている連写のまとまり（まとまりの鍵）。 */
+  const [openBursts, setOpenBursts] = useState<ReadonlySet<number>>(() => new Set());
 
   const preview = useNamePreview(form);
   const developPresets = usePresets((s) => s.develop);
@@ -516,6 +572,8 @@ export function ImportReview() {
     setFocus(null);
     setView("grid");
     setConfirmClose(false);
+    setGroups(null);
+    setOpenBursts(new Set());
     const [paths, recursive] = JSON.parse(scanKey) as [string[], boolean];
     if (paths.length === 0) {
       setScanBusy(false);
@@ -629,7 +687,7 @@ export function ImportReview() {
         const start = nextDetailChunk(cur.details, cur.files.length, preferRef.current, failed);
         if (start === null) {
           // 一覧をすべて読んでいれば終わり。まだなら、続きが届くまで少し待つ。
-          if (cur.files.length >= cur.scan.listed || !scanBusyRef.current) return;
+          if (cur.files.length >= cur.scan.listed || !scanBusyRef.current) break;
           await new Promise((r) => setTimeout(r, DETAIL_WAIT_MS));
           continue;
         }
@@ -657,6 +715,32 @@ export function ImportReview() {
           failed.add(start);
           setDetailError(toApiError(e).info.message);
         }
+      }
+      // --- 連写のまとまり: 撮影情報を読み終えてから、画像の特徴を裏で読む（撮影情報・画面のサムネイルと、
+      // ワーカーを取り合わないように後にする。画面に出したサムネイルの分は、コアがすでに覚えている）。一覧を
+      // 切り詰めたとき（選んで取り込めない）は調べない。
+      const cur = loadedRef.current;
+      if (!alive || !cur || cur.scan.scan_id !== scanId || cur.scan.truncated) return;
+      const refresh = async () => {
+        const g = await core.importSourceGroups(scanId, DEFAULT_CULLING_OPTIONS);
+        if (alive) setGroups({ ...g, scanId });
+      };
+      let errors = 0;
+      try {
+        await refresh();
+        for (let offset = 0; alive && offset < cur.files.length; offset += FEATURE_CHUNK) {
+          try {
+            const read = await core.importSourceFeatures(scanId, offset, FEATURE_CHUNK);
+            errors = 0;
+            if (alive && read > 0) await refresh();
+          } catch (e) {
+            console.warn("連写のまとまりのための画像を読めません", e);
+            if (++errors >= FEATURE_MAX_ERRORS) break;
+          }
+        }
+        if (alive) await refresh();
+      } catch (e) {
+        console.warn("連写のまとまりを読めません", e);
       }
     })();
     return () => {
@@ -686,10 +770,32 @@ export function ImportReview() {
       return next === prev ? prev : new Set(next);
     });
   }, [mergePairs, data.files]);
-  const visible = useMemo(
+  const filtered = useMemo(
     () => visibleItems(data, items, selection, filter, sort, choice.skipDuplicates),
     [data, items, selection, filter, sort, choice.skipDuplicates],
   );
+  const bursts = useMemo(
+    () => (groups && loaded && groups.scanId === loaded.scan.scan_id ? burstIndex(groups.groups) : NO_BURSTS),
+    [groups, loaded],
+  );
+  // 一覧では連写を畳む（1 枚表示では、まとまりの中も 1 枚ずつ見られるように畳まない）。
+  const visible = useMemo(
+    () => withBursts(filtered, bursts, fold && view === "grid", openBursts),
+    [filtered, bursts, fold, view, openBursts],
+  );
+  const soft = useMemo(() => softFiles(data.files, bursts), [data.files, bursts]);
+  const softSelected = useMemo(() => soft.filter((i) => selection.has(i)).length, [soft, selection]);
+  useEffect(() => {
+    saveStored(FOLD_KEY, fold);
+  }, [fold]);
+  const toggleBurst = useCallback((key: number) => {
+    setOpenBursts((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  }, []);
   const counts = useMemo(() => reviewCounts(data, selection, choice.skipDuplicates), [data, selection, choice.skipDuplicates]);
   const status = useMemo(() => statusCounts(data, selection), [data, selection]);
   const days = useMemo(() => dayCounts(data, selection), [data, selection]);
@@ -737,7 +843,13 @@ export function ImportReview() {
   }, [form.copy, data, selection, choice.skipDuplicates, roots]);
 
   // --- 注目している 1 つ ---
-  const position = useMemo(() => (focus === null ? -1 : visible.findIndex((it) => it.primary === focus)), [visible, focus]);
+  // 畳んだ連写は、含むファイルのどれに注目していても、その並べる単位に注目しているものとする（1 枚表示で
+  // まとまりの中の 1 枚を見てから、一覧へ戻ったとき）。
+  const position = useMemo(() => {
+    if (focus === null) return -1;
+    const at = visible.findIndex((it) => it.primary === focus);
+    return at >= 0 ? at : visible.findIndex((it) => it.members.includes(focus));
+  }, [visible, focus]);
   const focusItem = position >= 0 ? visible[position] : null;
   const focusFile = focusItem ? data.files[focusItem.primary] : null;
   const focusDetail = focusItem ? data.details[focusItem.primary] : undefined;
@@ -801,7 +913,8 @@ export function ImportReview() {
       const item = list[pos];
       if (!item) return;
       setSelection((prev) => {
-        const on = !itemSelected(prev, item);
+        // 一部だけを選んでいる（畳んだ連写）ときは、すべて選ぶ。
+        const on = itemState(prev, item) !== "all";
         if (shift && anchor.current !== null) {
           const lo = Math.max(0, Math.min(anchor.current, pos));
           const hi = Math.min(list.length - 1, Math.max(anchor.current, pos));
@@ -837,6 +950,9 @@ export function ImportReview() {
   };
   const selectOnlyKind = (kind: "photo" | "video") => {
     if (!frozen) setSelection(new Set(data.files.filter((f) => f.kind === kind).map((f) => f.index)));
+  };
+  const dropSoft = () => {
+    if (!frozen) setSelection((prev) => setFiles(prev, soft, false));
   };
   const dropImported = () => {
     if (frozen) return;
@@ -1043,7 +1159,7 @@ export function ImportReview() {
         setFocused(false);
         break;
       case " ":
-        if (focusItem) setFocused(!itemSelected(selection, focusItem));
+        if (focusItem) setFocused(itemState(selection, focusItem) !== "all");
         break;
       case "Enter":
         if (view === "grid" && position >= 0) openAt(position);
@@ -1275,7 +1391,28 @@ export function ImportReview() {
                   取り込み済みの見込みを外す
                 </button>
               )}
+              {softSelected > 0 && (
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  onClick={dropSoft}
+                  disabled={frozen}
+                  title="連写の中で、いちばんシャープな写真よりピントが甘い見込みの写真を、取り込みの対象から外します（サムネイルでの粗い判定です）"
+                >
+                  甘い見込みを外す（{n(softSelected)}）
+                </button>
+              )}
               <span className="imp-grow" />
+              {groups !== null && groups.pending > 0 && <span className="muted">連写を調べています…</span>}
+              {bursts.keyOf.size > 0 && (
+                <label
+                  className="imp-loupe-check"
+                  title="続けて撮った似た写真（同じカメラ・10 秒以内・見た目が近い）を、1 つにまとめて並べます。代表は、いちばんシャープな見込みの写真です"
+                >
+                  <input type="checkbox" checked={fold} onChange={(e) => setFold(e.target.checked)} />
+                  連写をまとめる
+                </label>
+              )}
               <select aria-label="並べ方" value={sort} onChange={(e) => setSort(e.target.value as ReviewSort)}>
                 <option value="time">撮影日時の順</option>
                 <option value="name">フォルダと名前の順</option>
@@ -1355,15 +1492,19 @@ export function ImportReview() {
                               position={row.start + i}
                               name={f.name}
                               video={f.kind === "video"}
-                              paired={it.members.length > 1}
+                              paired={!it.burst?.folded && it.members.length > 1}
+                              burst={it.burst}
+                              foldable={fold}
                               selected={itemSelected(selection, it)}
-                              focused={it.primary === focus}
+                              partial={itemState(selection, it) === "some"}
+                              focused={row.start + i === position}
                               imported={it.members.some((m) => data.details[m]?.imported)}
                               unreadable={d !== undefined && d.error !== null}
                               disabled={frozen}
                               onFocus={focusAt}
                               onToggle={toggleAt}
                               onOpen={openAt}
+                              onBurst={toggleBurst}
                             />
                           );
                         })}
@@ -1452,7 +1593,23 @@ export function ImportReview() {
             <dl className="imp-info">
               <InfoRow
                 label="名前"
-                value={focusItem.members.length > 1 ? `${focusFile.name} ＋ ${data.files[focusItem.members[1]].name}` : focusFile.name}
+                value={
+                  focusItem.burst?.folded
+                    ? `${focusFile.name} ほか ${n(focusItem.burst.size - 1)} 件`
+                    : focusItem.members.length > 1
+                      ? `${focusFile.name} ＋ ${data.files[focusItem.members[1]].name}`
+                      : focusFile.name
+                }
+              />
+              <InfoRow
+                label="連写"
+                value={
+                  !focusItem.burst
+                    ? null
+                    : focusItem.burst.folded
+                      ? `${n(focusItem.burst.size)} 件のまとまり（代表は、いちばんシャープな見込みの写真）`
+                      : `${n(focusItem.burst.size)} 件のまとまりの 1 つ${focusItem.burst.soft ? "（ピントの甘い見込み）" : ""}`
+                }
               />
               <InfoRow label="大きさ" value={formatBytes(focusSize)} />
               <InfoRow
