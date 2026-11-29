@@ -202,10 +202,10 @@ struct DetailTask {
     name: String,
 }
 
-/// 1 件の詳細を読む（撮影情報と、取り込み済みの見込み）。取り消し・ワーカーを起動できない場合は `Err`。
-fn read_detail(inner: &Inner, t: &DetailTask) -> Result<ImportSourceDetail, ApiError> {
-    let mut detail = ImportSourceDetail {
-        index: t.index,
+/// 何も読めていない詳細（日時なし・撮影情報なし）。
+fn blank_detail(index: u32) -> ImportSourceDetail {
+    ImportSourceDetail {
+        index,
         when: None,
         by_file_time: false,
         camera: None,
@@ -219,7 +219,12 @@ fn read_detail(inner: &Inner, t: &DetailTask) -> Result<ImportSourceDetail, ApiE
         duration_s: None,
         imported: false,
         error: None,
-    };
+    }
+}
+
+/// 1 件の詳細を読む（撮影情報と、取り込み済みの見込み）。取り消し・ワーカーを起動できない場合は `Err`。
+fn read_detail(inner: &Inner, t: &DetailTask) -> Result<ImportSourceDetail, ApiError> {
+    let mut detail = blank_detail(t.index);
     let facts = match FileFacts::read(&t.path) {
         Ok(f) => f,
         Err(e) => {
@@ -564,9 +569,19 @@ impl Core {
         // 軽い処理用のワーカーの半分まで使う（残りは、画面に見えるサムネイルのために空けておく）。
         let threads = (inner.pool()?.worker_count(Lane::Light) / 2).max(1);
         let read = parallel_map(&tasks, threads, |t| read_detail(inner, t));
+        // 1 件の失敗（ワーカーが落ちた・起動できなかったなど）で、同じまとまりの読めた結果を捨てない: 読めた分は
+        // 覚えて返し、失敗した分は理由を入れた詳細（日時なし）を返す。失敗した分は覚えないので、同じ範囲を
+        // 頼み直せば読み直す。
         let mut fresh = Vec::with_capacity(read.len());
-        for r in read {
-            fresh.push(r?);
+        let mut failed = Vec::new();
+        for (task, r) in tasks.iter().zip(read) {
+            match r {
+                Ok(detail) => fresh.push(detail),
+                Err(e) => failed.push(ImportSourceDetail {
+                    error: Some(format!("撮影情報を読めません: {e}")),
+                    ..blank_detail(task.index)
+                }),
+            }
         }
         // 走査が新しいものに変わっていたら、覚えない（結果も返さない。番号が別のファイルを指す）。
         self.with_import_scan(scan_id, |scan| {
@@ -578,6 +593,7 @@ impl Core {
             Ok(())
         })?;
         known.extend(fresh);
+        known.extend(failed);
         known.sort_by_key(|d| d.index);
         Ok(known)
     }
