@@ -457,8 +457,19 @@ export function ImportReview() {
 
   // --- 走査（フォルダ・サブフォルダの設定を変えたら、読み直す） ---
   const scanSeq = useRef(0);
+  // 走査は 1 つずつ行う（前の走査の呼び出しが終わってから、次を始める）。コアが覚える走査は最後の 1 回分だけ
+  // なので、同時に走らせると、古い走査が後から終わって新しい走査の結果を置き換え、画面の走査の番号で
+  // サムネイル・撮影情報・選んだファイルを引けなくなる。待っている間に古くなった走査は、始めずに飛ばす。
+  const scanChain = useRef<Promise<void>>(Promise.resolve());
   const loadedRef = useRef<Loaded | null>(null);
   loadedRef.current = loaded;
+  // 画面を閉じたら、読んでいる途中の一覧の続きをやめる。
+  useEffect(
+    () => () => {
+      scanSeq.current++;
+    },
+    [],
+  );
   useEffect(() => {
     const mine = ++scanSeq.current;
     setLoaded(null);
@@ -475,7 +486,9 @@ export function ImportReview() {
       return;
     }
     setScanBusy(true);
-    void (async () => {
+    const run = async () => {
+      // 前の走査を待っている間に、フォルダ・設定が変わっていたら始めない。
+      if (mine !== scanSeq.current) return;
       try {
         const scan = await core.scanImportSources(paths, recursive);
         if (mine !== scanSeq.current) return;
@@ -483,7 +496,8 @@ export function ImportReview() {
         setLoaded({ scan, requested: paths.length, files, details: [], folders: [] });
         setSelection(selectEverything(files));
         setFocus(files.length > 0 ? files[0].index : null);
-        // 一覧の続き（まとまりごと）。読んだ分は、初めの状態（選んでいる）で足す。
+        // 一覧の続き（まとまりごと）。読んだ分は、初めの状態（選んでいる）で足す。読み終えるまでは、選ぶ・外すを
+        // 受け付けない（frozen）ので、利用者の操作を上書きしない。
         while (files.length < scan.listed) {
           const more = await core.importSourceFiles(scan.scan_id, files.length, LIST_PAGE);
           if (mine !== scanSeq.current) return;
@@ -498,13 +512,18 @@ export function ImportReview() {
       } finally {
         if (mine === scanSeq.current) setScanBusy(false);
       }
-    })();
+    };
+    scanChain.current = scanChain.current.then(run, run);
   }, [scanKey]);
 
   const scanId = loaded?.scan.scan_id ?? null;
   const fileCount = loaded?.files.length ?? 0;
   const listing = loaded !== null && fileCount < loaded.scan.listed && scanBusy;
   const truncated = loaded?.scan.truncated ?? false;
+  // 選ぶ・外すを受け付けない間: 一覧を切り詰めている（選んで取り込めない）か、一覧の続きを読んでいる途中。
+  // 読んでいる途中に選ぶ・外すを受け付けると、後から届く分（初めの状態＝選んでいる）が、その操作に従わない
+  // （「すべて外す」の後に届いた分が選ばれたまま取り込まれる）。読み終えるまでは、見るだけにする。
+  const frozen = truncated || listing;
 
   // --- コピー先のフォルダの見込み（フォルダの規則で決まる。名前の規則・コピー先の場所にはよらない） ---
   const planRule = form.copy ? form.folderRule : null;
@@ -690,7 +709,7 @@ export function ImportReview() {
   visibleRef.current = visible;
   const toggleAt = useCallback(
     (pos: number, shift: boolean) => {
-      if (truncated) return;
+      if (frozen) return;
       const list = visibleRef.current;
       const item = list[pos];
       if (!item) return;
@@ -706,7 +725,7 @@ export function ImportReview() {
       anchor.current = pos;
       setFocus(item.primary);
     },
-    [truncated],
+    [frozen],
   );
   const focusAt = useCallback((pos: number) => {
     const item = visibleRef.current[pos];
@@ -723,17 +742,17 @@ export function ImportReview() {
     [focusAt],
   );
   const setFocused = (on: boolean) => {
-    if (truncated || !focusItem) return;
+    if (frozen || !focusItem) return;
     setSelection((prev) => setItems(prev, [focusItem], on));
   };
   const setVisible = (on: boolean) => {
-    if (!truncated) setSelection((prev) => setItems(prev, visible, on));
+    if (!frozen) setSelection((prev) => setItems(prev, visible, on));
   };
   const selectOnlyKind = (kind: "photo" | "video") => {
-    if (!truncated) setSelection(new Set(data.files.filter((f) => f.kind === kind).map((f) => f.index)));
+    if (!frozen) setSelection(new Set(data.files.filter((f) => f.kind === kind).map((f) => f.index)));
   };
   const dropImported = () => {
-    if (truncated) return;
+    if (frozen) return;
     setSelection((prev) =>
       setFiles(
         prev,
@@ -800,8 +819,16 @@ export function ImportReview() {
   );
   const previewError = form.copy ? (preview?.error ?? null) : null;
   const nothingPicked = loaded !== null && !truncated && counts.selected === 0;
+  // 一覧を最後まで読めていること（続きを読めなかったときに、読めた分だけの選択で取り込みを始めない）。
+  const listedAll = loaded !== null && fileCount >= loaded.scan.listed;
   const canStart =
-    loaded !== null && !scanBusy && requests.length > 0 && errors.length === 0 && previewError === null && !nothingPicked;
+    loaded !== null &&
+    !scanBusy &&
+    listedAll &&
+    requests.length > 0 &&
+    errors.length === 0 &&
+    previewError === null &&
+    !nothingPicked;
 
   const start = () => {
     if (!canStart || !loaded) return;
@@ -1019,7 +1046,7 @@ export function ImportReview() {
               marked={sourceMarked}
               count={(node) => ({ text: `${n(node.selected)} / ${n(node.total)}`, bar: percent(node.selected, node.total) })}
               onCheck={(node, on) => setSelection((prev) => setFiles(prev, node.indexes, on))}
-              checkDisabled={truncated}
+              checkDisabled={frozen}
               onRemove={roots.length > 1 ? removeRoot : undefined}
             />
           ) : (
@@ -1067,7 +1094,7 @@ export function ImportReview() {
                     <TriCheck
                       state={checkState(d)}
                       label={`${dayLabel(d.day)} を選ぶ`}
-                      disabled={truncated}
+                      disabled={frozen}
                       onChange={(v) => setSelection((prev) => setFiles(prev, d.indexes, v))}
                     />
                     <span className="imp-tree-name">{dayLabel(d.day)}</span>
@@ -1134,18 +1161,18 @@ export function ImportReview() {
         {view === "grid" ? (
           <>
             <div className="imp-toolbar">
-              <button type="button" className="btn small" onClick={() => setVisible(true)} disabled={truncated || visible.length === 0}>
+              <button type="button" className="btn small" onClick={() => setVisible(true)} disabled={frozen || visible.length === 0}>
                 {isFiltered(filter) ? "表示中を選ぶ" : "すべて選ぶ"}
               </button>
-              <button type="button" className="btn small" onClick={() => setVisible(false)} disabled={truncated || visible.length === 0}>
+              <button type="button" className="btn small" onClick={() => setVisible(false)} disabled={frozen || visible.length === 0}>
                 {isFiltered(filter) ? "表示中を外す" : "すべて外す"}
               </button>
               {counts.videos > 0 && counts.photos > 0 && (
                 <>
-                  <button type="button" className="btn small ghost" onClick={() => selectOnlyKind("photo")} disabled={truncated}>
+                  <button type="button" className="btn small ghost" onClick={() => selectOnlyKind("photo")} disabled={frozen}>
                     写真だけ
                   </button>
-                  <button type="button" className="btn small ghost" onClick={() => selectOnlyKind("video")} disabled={truncated}>
+                  <button type="button" className="btn small ghost" onClick={() => selectOnlyKind("video")} disabled={frozen}>
                     動画だけ
                   </button>
                 </>
@@ -1155,7 +1182,7 @@ export function ImportReview() {
                   type="button"
                   className="btn small ghost"
                   onClick={dropImported}
-                  disabled={truncated}
+                  disabled={frozen}
                   title="取り込み済みの見込みのファイルを、照合せずに取り込みの対象から外します"
                 >
                   取り込み済みの見込みを外す
@@ -1214,7 +1241,7 @@ export function ImportReview() {
                           <TriCheck
                             state={checkState({ total, selected: picked })}
                             label={`${dayLabel(row.day)} を選ぶ`}
-                            disabled={truncated}
+                            disabled={frozen}
                             onChange={(on) => setSelection((prev) => setItems(prev, row.items, on))}
                           />
                           <span className="imp-dayrow-name">{dayLabel(row.day)}</span>
@@ -1246,7 +1273,7 @@ export function ImportReview() {
                               focused={it.primary === focus}
                               imported={it.members.some((m) => data.details[m]?.imported)}
                               unreadable={d !== undefined && d.error !== null}
-                              disabled={truncated}
+                              disabled={frozen}
                               onFocus={focusAt}
                               onToggle={toggleAt}
                               onOpen={openAt}
@@ -1260,7 +1287,9 @@ export function ImportReview() {
               )}
             </div>
             <p className="imp-keys hint">
-              P＝選ぶ　X＝外す　Space＝切り替え　矢印＝移動　Enter・ダブルクリック＝1 枚表示　Shift＋クリック＝範囲をそろえる
+              {listing
+                ? "一覧を読んでいます。読み終えるまでは、選ぶ・外すはできません（見ることはできます）。"
+                : "P＝選ぶ　X＝外す　Space＝切り替え　矢印＝移動　Enter・ダブルクリック＝1 枚表示　Shift＋クリック＝範囲をそろえる"}
             </p>
           </>
         ) : (
@@ -1277,7 +1306,7 @@ export function ImportReview() {
                   <input
                     type="checkbox"
                     checked={itemSelected(selection, focusItem)}
-                    disabled={truncated}
+                    disabled={frozen}
                     onChange={(e) => setFocused(e.target.checked)}
                   />
                   取り込む
