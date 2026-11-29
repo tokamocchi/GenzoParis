@@ -103,6 +103,7 @@ import {
   sequenceRank,
   setFiles,
   setItems,
+  shouldRefreshGroups,
   softFiles,
   sourceTree,
   statusCounts,
@@ -728,7 +729,10 @@ export function ImportReview() {
       // 切り詰めたとき（選んで取り込めない）は調べない。
       const cur = loadedRef.current;
       if (!alive || !cur || cur.scan.scan_id !== scanId || cur.scan.truncated) return;
+      // 求め直しは間隔を空ける（1 まとまり読むたびには行わない。コアは毎回、一覧の全体を見る）。
+      let refreshedAt = 0;
       const refresh = async () => {
+        refreshedAt = Date.now();
         const g = await core.importSourceGroups(scanId, DEFAULT_CULLING_OPTIONS);
         if (alive) setGroups({ ...g, scanId });
       };
@@ -741,7 +745,7 @@ export function ImportReview() {
           try {
             const progress = await core.importSourceFeatures(scanId, offset, FEATURE_CHUNK);
             errors = 0;
-            if (alive && progress.read > 0) await refresh();
+            if (alive && shouldRefreshGroups(progress.read, Date.now(), refreshedAt)) await refresh();
             // ワーカーが落ちた・時間切れなどで読み残しがあれば、少し待って同じ範囲を読み直す（進んでしまうと、
             // その写真はまだ読んでいないままになり、連写のまとまりに入らない）。上限まで読み直しても残れば、進む。
             if (featureChunkStep(progress.unread, attempt) === "retry") {

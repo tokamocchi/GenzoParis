@@ -985,14 +985,13 @@ impl Core {
 }
 
 /// サムネイルを作れなかったときの、特徴の扱い: ファイルの側の理由（壊れている・対応していない形式・続けて
-/// 失敗したのでスキップした・受け取った画像が不正）は「読めなかった」と覚える。それ以外（ワーカーが落ちた・
-/// 起動できない・取り消し・時間切れ）は覚えない（頼み直せば読み直す）。
+/// 失敗したのでスキップした）は「読めなかった」と覚える。それ以外（ワーカーが落ちた・起動できない・取り消し・
+/// 時間切れ・ワーカーの応答や受け取ったバッファが不正）は、ワーカーの側の失敗なので覚えない（ワーカーは
+/// 起動し直されている。頼み直せば読み直す）。
 fn feature_failure(e: &WorkerClientError) -> Option<FeatureState> {
     matches!(
         e,
-        WorkerClientError::Job(_)
-            | WorkerClientError::Skipped { .. }
-            | WorkerClientError::InvalidBuffer(_)
+        WorkerClientError::Job(_) | WorkerClientError::Skipped { .. }
     )
     .then_some(FeatureState::Failed)
 }
@@ -1316,6 +1315,38 @@ mod tests {
             }]
         );
         assert_eq!((got.analyzed, got.pending, got.skipped), (6, 0, 0));
+    }
+
+    #[test]
+    fn only_failures_of_the_file_itself_are_remembered_as_unreadable_features() {
+        use genzo_worker::{WorkerError, WorkerErrorKind};
+        // ファイルの側の理由: 「読めなかった」と覚える。
+        assert_eq!(
+            feature_failure(&WorkerClientError::Job(WorkerError::new(
+                WorkerErrorKind::Decode,
+                "x"
+            ))),
+            Some(FeatureState::Failed)
+        );
+        assert_eq!(
+            feature_failure(&WorkerClientError::Skipped {
+                path: PathBuf::from("a.jpg"),
+                failures: 3,
+            }),
+            Some(FeatureState::Failed)
+        );
+        // ワーカーの側の失敗: 覚えない（頼み直せば読み直す）。
+        for e in [
+            WorkerClientError::Protocol("x".to_owned()),
+            WorkerClientError::Cancelled,
+            WorkerClientError::Spawn("x".to_owned()),
+            WorkerClientError::Crashed {
+                detail: "x".to_owned(),
+                stderr_tail: String::new(),
+            },
+        ] {
+            assert_eq!(feature_failure(&e), None, "{e:?}");
+        }
     }
 
     #[test]

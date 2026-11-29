@@ -34,6 +34,7 @@ import {
   sequenceRank,
   setFiles,
   setItems,
+  shouldRefreshGroups,
   softFiles,
   sourceKey,
   sourceTree,
@@ -517,6 +518,12 @@ describe("連写のまとまり", () => {
     // 組でない相手（片方だけが組と言っている）は、残さない。
     const broken = files.map((f) => (f.index === 7 ? { ...f, pair: null } : f));
     expect(burstExtras(broken, bursts)).toEqual([0, 2, 4, 5, 7]);
+  });
+
+  it("まとまりは、新しく読めた特徴があって、間隔が空いたときだけ求め直す", () => {
+    expect(shouldRefreshGroups(32, 10_000, 8_000)).toBe(true);
+    expect(shouldRefreshGroups(32, 10_000, 8_001)).toBe(false);
+    expect(shouldRefreshGroups(0, 10_000, 0)).toBe(false);
   });
 
   it("特徴の読み残しは、上限まで同じ範囲を読み直してから、次へ進む", () => {

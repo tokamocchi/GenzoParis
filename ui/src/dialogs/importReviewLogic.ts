@@ -225,6 +225,18 @@ export function burstExtras(files: readonly ImportSourceFile[], bursts: BurstInd
   return out.sort((a, b) => a - b);
 }
 
+/**
+ * 連写のまとまりを求め直す間隔（ミリ秒。仮置き）。コアは求め直すたびに一覧の全体を見るので、特徴を 1 まとまり
+ * 読むたびには求め直さない（件数が多いと、求め直しの回数も 1 回の重さも増える）。読み終えたときに、もう 1 回
+ * 求め直す。
+ */
+export const GROUP_REFRESH_MS = 2000;
+
+/** 連写のまとまりを求め直すか（新しく読めた特徴があり、前に求め直してから間隔が空いている）。 */
+export function shouldRefreshGroups(read: number, nowMs: number, lastMs: number): boolean {
+  return read > 0 && nowMs - lastMs >= GROUP_REFRESH_MS;
+}
+
 /** 画像の特徴の、同じ範囲を読み直す回数の上限（ワーカーが落ちた・時間切れなどで、読み残しがあるとき）。 */
 export const FEATURE_RETRIES = 2;
 
