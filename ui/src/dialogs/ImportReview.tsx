@@ -35,7 +35,7 @@ import type {
   ImportSourceScan,
   NamePreview,
 } from "../api/types";
-import { importPreviewUrl, importThumbUrl } from "../api/uri";
+import { importPreviewUrl, importThumbUrl, importTinyUrl } from "../api/uri";
 import { Icon } from "../components/Icon";
 import { formatBytes, formatDuration } from "../format";
 import { isTyping } from "../keyboard";
@@ -109,6 +109,8 @@ const TILE_KEY = "import.tileSize";
 
 /** 名前の例・見込みを作り直すまでの待ち（入力の途中で毎回コアに問い合わせない）。 */
 const PREVIEW_DELAY_MS = 150;
+/** 一覧の続きが届くのを待つ間隔（撮影情報を、手元の分だけ先に読み終えたとき）。 */
+const DETAIL_WAIT_MS = 200;
 /** サムネイルの大きさ（長辺の画素。仮置き）。 */
 const TILE_MIN = 96;
 const TILE_MAX = 260;
@@ -186,6 +188,7 @@ interface Loaded {
   details: (ImportSourceDetail | undefined)[];
   folders: (string | undefined)[];
   foldersAlone: (string | undefined)[];
+  foldersEstimated: (boolean | undefined)[];
 }
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -313,6 +316,32 @@ function FolderTree(props: {
   );
 }
 
+/**
+ * サムネイルの画像。まず小さなサムネイル（カメラが埋め込んだ小さな画像。速い）を出し、出せたら裏で長辺 320 の
+ * ものを読んで差し替える（小さなものは粗く、上下に黒い帯が付いていることがあるため）。小さなものを読めなければ、
+ * 初めから長辺 320 のものを読む。どちらも WebView が覚えるので、スクロールで戻ったときは作り直さない。
+ */
+function ThumbImage(props: { scanId: number; index: number }) {
+  const [stage, setStage] = useState<"tiny" | "upgrading" | "full">("tiny");
+  const full = importThumbUrl(props.scanId, props.index);
+  return (
+    <>
+      <img
+        src={stage === "full" ? full : importTinyUrl(props.scanId, props.index)}
+        alt=""
+        loading="lazy"
+        decoding="async"
+        draggable={false}
+        onLoad={() => setStage((s) => (s === "tiny" ? "upgrading" : s))}
+        onError={() => setStage("full")}
+      />
+      {stage === "upgrading" && (
+        <img className="imp-preload" src={full} alt="" onLoad={() => setStage("full")} onError={() => undefined} />
+      )}
+    </>
+  );
+}
+
 /** サムネイルの 1 つ。 */
 const Tile = memo(function Tile(props: {
   scanId: number;
@@ -344,7 +373,7 @@ const Tile = memo(function Tile(props: {
       onDoubleClick={() => props.onOpen(position)}
     >
       <div className="imp-tile-img">
-        <img src={importThumbUrl(props.scanId, item.primary)} alt="" loading="lazy" decoding="async" draggable={false} />
+        <ThumbImage scanId={props.scanId} index={item.primary} />
         <input
           type="checkbox"
           checked={props.selected}
@@ -460,6 +489,8 @@ export function ImportReview() {
 
   // --- 走査（フォルダ・サブフォルダの設定を変えたら、読み直す） ---
   const scanSeq = useRef(0);
+  // コピー先の見込みを読む関数（下で作る。走査の中から呼ぶ）。
+  const planRef = useRef<(id: number, offset: number, limit: number) => Promise<void>>(async () => undefined);
   // 走査は 1 つずつ行う（前の走査の呼び出しが終わってから、次を始める）。コアが覚える走査は最後の 1 回分だけ
   // なので、同時に走らせると、古い走査が後から終わって新しい走査の結果を置き換え、画面の走査の番号で
   // サムネイル・撮影情報・選んだファイルを引けなくなる。待っている間に古くなった走査は、始めずに飛ばす。
@@ -496,15 +527,20 @@ export function ImportReview() {
         const scan = await core.scanImportSources(paths, recursive);
         if (mine !== scanSeq.current) return;
         let files = scan.files;
-        setLoaded({ scan, requested: paths.length, files, details: [], folders: [], foldersAlone: [] });
+        setLoaded({ scan, requested: paths.length, files, details: [], folders: [], foldersAlone: [], foldersEstimated: [] });
         setSelection(selectEverything(files));
         setFocus(files.length > 0 ? files[0].index : null);
+        // コピー先のフォルダの仮の見込み（ファイルの更新日時から）を、撮影情報を読む前に出す。
+        const estimate = (offset: number) =>
+          planRef.current(scan.scan_id, offset, LIST_PAGE).catch((e) => console.warn("コピー先の見込みを読めません", e));
+        void estimate(0);
         // 一覧の続き（まとまりごと）。読んだ分は、初めの状態（選んでいる）で足す。読み終えるまでは、選ぶ・外すを
         // 受け付けない（frozen）ので、利用者の操作を上書きしない。
         while (files.length < scan.listed) {
           const more = await core.importSourceFiles(scan.scan_id, files.length, LIST_PAGE);
           if (mine !== scanSeq.current) return;
           if (more.length === 0) break;
+          void estimate(files.length);
           files = [...files, ...more];
           const all = files;
           setLoaded((prev) => (prev && prev.scan.scan_id === scan.scan_id ? { ...prev, files: all } : prev));
@@ -541,16 +577,19 @@ export function ImportReview() {
       if (!prev || prev.scan.scan_id !== id) return prev;
       const next = prev.folders.slice();
       const alone = prev.foldersAlone.slice();
+      const estimated = prev.foldersEstimated.slice();
       for (const e of plan.entries) {
         next[e.index] = e.folder;
         alone[e.index] = e.folder_alone ?? undefined;
+        estimated[e.index] = e.estimated === true;
       }
-      return { ...prev, folders: next, foldersAlone: alone };
+      return { ...prev, folders: next, foldersAlone: alone, foldersEstimated: estimated };
     });
   }, []);
-  // 規則を変えたら、読んである詳細の分を作り直す。
+  planRef.current = fetchPlan;
+  // 規則を変えたら、作り直す。
   useEffect(() => {
-    setLoaded((prev) => (prev && prev.folders.length > 0 ? { ...prev, folders: [], foldersAlone: [] } : prev));
+    setLoaded((prev) => (prev && prev.folders.length > 0 ? { ...prev, folders: [], foldersAlone: [], foldersEstimated: [] } : prev));
     const cur = loadedRef.current;
     if (planRule === null || !cur) return;
     let alive = true;
@@ -571,8 +610,14 @@ export function ImportReview() {
 
   // --- 詳細（撮影情報・取り込み済みの見込み）を裏で読む。見えているあたりを先に ---
   const preferRef = useRef<number | null>(null);
+  // 一覧を読んでいる途中か（続きが届くのを待つかどうかに使う。読めずに止まったときは待たない）。
+  const scanBusyRef = useRef(scanBusy);
+  scanBusyRef.current = scanBusy;
+  // 読むのは走査ごとに 1 本だけ（一覧の続きが届いても、やり直さない。やり直すと、応答を待っているまとまりを
+  // もう一度頼んでしまい、同じファイルの読み取りがコアに重なって積まれる）。一覧の続きを読んでいる間に手元の分を
+  // 読み終えたら、続きが届くのを待つ。
   useEffect(() => {
-    if (scanId === null || fileCount === 0) return;
+    if (scanId === null) return;
     let alive = true;
     const failed = new Set<number>();
     void (async () => {
@@ -580,7 +625,12 @@ export function ImportReview() {
         const cur = loadedRef.current;
         if (!alive || !cur || cur.scan.scan_id !== scanId) return;
         const start = nextDetailChunk(cur.details, cur.files.length, preferRef.current, failed);
-        if (start === null) return;
+        if (start === null) {
+          // 一覧をすべて読んでいれば終わり。まだなら、続きが届くまで少し待つ。
+          if (cur.files.length >= cur.scan.listed || !scanBusyRef.current) return;
+          await new Promise((r) => setTimeout(r, DETAIL_WAIT_MS));
+          continue;
+        }
         try {
           const details = await core.importSourceDetails(scanId, start, DETAIL_CHUNK);
           if (!alive) return;
@@ -605,7 +655,7 @@ export function ImportReview() {
     return () => {
       alive = false;
     };
-  }, [scanId, fileCount, fetchPlan]);
+  }, [scanId, fetchPlan]);
 
   // --- 計算 ---
   const data: ReviewData = useMemo(
@@ -614,12 +664,16 @@ export function ImportReview() {
       details: loaded?.details ?? [],
       folders: loaded?.folders ?? [],
       foldersAlone: loaded?.foldersAlone ?? [],
+      foldersEstimated: loaded?.foldersEstimated ?? [],
     }),
     [loaded],
   );
   const mergePairs = !choice.separateRawJpeg;
   const items = useMemo(() => reviewItems(data.files, mergePairs), [data.files, mergePairs]);
-  const visible = useMemo(() => visibleItems(data, items, selection, filter, sort), [data, items, selection, filter, sort]);
+  const visible = useMemo(
+    () => visibleItems(data, items, selection, filter, sort, choice.skipDuplicates),
+    [data, items, selection, filter, sort, choice.skipDuplicates],
+  );
   const counts = useMemo(() => reviewCounts(data, selection, choice.skipDuplicates), [data, selection, choice.skipDuplicates]);
   const status = useMemo(() => statusCounts(data, selection), [data, selection]);
   const days = useMemo(() => dayCounts(data, selection), [data, selection]);
@@ -1435,8 +1489,13 @@ export function ImportReview() {
                   marked={focusFolder ?? null}
                   count={(node) => ({ text: n(node.total), bar: percent(node.total, breakdown.root.total) })}
                 />
+                {breakdown.estimated > 0 && (
+                  <p className="hint">
+                    撮影日を読んでいます（{n(breakdown.estimated)} 件は、ファイルの更新日時からの仮の見込みです。読めたところから直します）
+                  </p>
+                )}
                 {breakdown.pending > 0 && (
-                  <p className="hint">撮影日を読んでいます（{n(breakdown.pending)} 件は、まだどのフォルダか分かりません）</p>
+                  <p className="hint">{n(breakdown.pending)} 件は、まだどのフォルダか分かりません</p>
                 )}
                 <div className="imp-sum">
                   <span>

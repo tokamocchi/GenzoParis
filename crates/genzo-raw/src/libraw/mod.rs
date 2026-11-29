@@ -493,6 +493,46 @@ impl<'a> Processor<'a> {
         let mut t = ffi::Thumb::default();
         // SAFETY: t はシムの genzo_lr_thumb と同じレイアウト。
         let rc = unsafe { ffi::genzo_lr_unpack_thumb(self.ptr(), &mut t) };
+        self.copy_thumbnail(rc, t)
+    }
+
+    /// 埋め込みサムネイルの一覧のうち、長辺が `min_long_edge` 以上で最も小さいものの番号（寸法の分かるものだけ。
+    /// なければ `None`）。
+    fn smallest_thumbnail_index(&mut self, min_long_edge: u32) -> Option<i32> {
+        // SAFETY: ハンドルは有効。
+        let count = unsafe { ffi::genzo_lr_thumb_count(self.ptr()) };
+        let mut best: Option<(u32, i32)> = None;
+        for index in 0..count.max(0) {
+            let mut t = ffi::Thumb::default();
+            // SAFETY: t はシムの genzo_lr_thumb と同じレイアウト。
+            if unsafe { ffi::genzo_lr_thumb_info(self.ptr(), index, &mut t) } != 0 {
+                continue;
+            }
+            let long_edge = t.width.max(t.height);
+            if t.length == 0 || long_edge < min_long_edge.max(1) {
+                continue;
+            }
+            if best.is_none_or(|(edge, _)| long_edge < edge) {
+                best = Some((long_edge, index));
+            }
+        }
+        best.map(|(_, index)| index)
+    }
+
+    /// 埋め込みサムネイルの一覧の `index` 番目を読み込み、バイト列と形式を返す。
+    fn thumbnail_at(&mut self, index: i32) -> Result<(ffi::Thumb, Vec<u8>), RawError> {
+        let mut t = ffi::Thumb::default();
+        // SAFETY: t はシムの genzo_lr_thumb と同じレイアウト。
+        let rc = unsafe { ffi::genzo_lr_unpack_thumb_at(self.ptr(), index, &mut t) };
+        self.copy_thumbnail(rc, t)
+    }
+
+    /// 読み込んだ埋め込みサムネイル（`rc` は読み込みの戻り値、`t` はその結果）のバイト列を取り出す。
+    fn copy_thumbnail(
+        &mut self,
+        rc: i32,
+        t: ffi::Thumb,
+    ) -> Result<(ffi::Thumb, Vec<u8>), RawError> {
         check(rc, "埋め込みサムネイルを読み込めません")?;
         let len = t.length as usize;
         if len == 0 || len > MAX_THUMBNAIL_BYTES {
@@ -582,6 +622,41 @@ pub(crate) fn thumbnail(source: Source<'_>) -> Result<EmbeddedThumbnail, RawErro
     let mut p = Processor::open(source)?;
     let (t, data) = p.thumbnail()?;
     convert::thumbnail_from_libraw(t.format, t.width, t.height, t.colors, data)
+}
+
+/// 埋め込みサムネイルと向きを、ファイルを 1 回開いて取り出す（[`crate::extract_thumbnail_sized`] の実体）。
+///
+/// `min_long_edge` があれば、埋め込みサムネイルの一覧から、長辺がそれ以上で最も小さいものを選ぶ（小さな表示の
+/// ために、大きなプレビューを読んでデコードしない）。そういうものがない・読めない・対応していない形式なら、
+/// LibRaw が選んだもの（通常は最も大きいもの。[`thumbnail`] と同じ）にする。向きは RAW の撮影情報のもの
+/// （読めなければ `Normal`）。
+pub(crate) fn thumbnail_sized(
+    source: Source<'_>,
+    min_long_edge: Option<u32>,
+) -> Result<(EmbeddedThumbnail, genzo_model::Orientation), RawError> {
+    // p より先に作り、p を破棄した後に解放する（ローカル変数は作った順の逆に破棄される）。
+    let _guard = lock_libraw();
+    let mut p = Processor::open(source)?;
+    let orientation = p
+        .meta()
+        .map(|m| convert::photo_metadata(&m).0.orientation)
+        .unwrap_or_default();
+    if let Some(index) = min_long_edge.and_then(|min| p.smallest_thumbnail_index(min)) {
+        let small = p.thumbnail_at(index).and_then(|(t, data)| {
+            convert::thumbnail_from_libraw(t.format, t.width, t.height, t.colors, data)
+        });
+        match small {
+            Ok(thumb) if thumb.validate().is_ok() => return Ok((thumb, orientation)),
+            // 番号で読むと、LibRaw の中の「どのサムネイルを読むか」が書き換わる。開き直して、LibRaw が選んだものを読む。
+            _ => {
+                drop(p);
+                p = Processor::open(source)?;
+            }
+        }
+    }
+    let (t, data) = p.thumbnail()?;
+    let thumb = convert::thumbnail_from_libraw(t.format, t.width, t.height, t.colors, data)?;
+    Ok((thumb, orientation))
 }
 
 #[cfg(test)]

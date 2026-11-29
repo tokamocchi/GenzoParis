@@ -42,11 +42,26 @@ pub fn default_batch_workers() -> usize {
     if cpus >= 8 { 2 } else { 1 }
 }
 
+/// 軽い処理用のワーカーの数の上限（**仮置き**: 8）。
+pub const MAX_LIGHT_WORKERS: usize = 8;
+
+/// 軽い処理用のワーカーの数の既定値。
+///
+/// **仮置き**: 論理 CPU の数の半分（2〜[`MAX_LIGHT_WORKERS`]）。16 なら 8、8 なら 4、4 以下なら 2。軽い処理
+/// （サムネイル・撮影情報の読み取り）は、RAW の展開と違ってメモリをほとんど使わないので、CPU の数に応じて
+/// 増やす。必要になったときに起動するので、使わなければプロセスは増えない。
+pub fn default_light_workers() -> usize {
+    let cpus = std::thread::available_parallelism().map_or(1, |n| n.get());
+    (cpus / 2).clamp(2, MAX_LIGHT_WORKERS)
+}
+
 /// ワーカーの組の設定。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PoolConfig {
     /// 各ワーカーの設定。
     pub worker: WorkerConfig,
+    /// 軽い処理用のワーカーの数（0〜[`MAX_LIGHT_WORKERS`]。0 ならバッチ用を使う。必要になったときに起動する）。
+    pub light_workers: usize,
     /// バッチ用のワーカーの数（1〜[`MAX_BATCH_WORKERS`]）。
     pub batch_workers: usize,
 }
@@ -56,6 +71,7 @@ impl Default for PoolConfig {
         Self {
             worker: WorkerConfig::default(),
             batch_workers: default_batch_workers(),
+            light_workers: default_light_workers(),
         }
     }
 }
@@ -67,12 +83,20 @@ pub enum Lane {
     Interactive,
     /// バッチ用（1〜2 個）。
     Batch,
+    /// 軽い処理用（サムネイル・撮影情報の読み取り。取り込みの選別画面。0〜[`MAX_LIGHT_WORKERS`] 個）。RAW の
+    /// 展開・現像のような、メモリを多く使う処理には使わない。必要になったときに 1 つずつ起動する。0 個の設定
+    /// なら、バッチ用のワーカーを使う。
+    Light,
 }
 
 /// 同じ種類のワーカーの置き場。
 struct LaneSlots {
     slots: Mutex<Vec<Option<WorkerClient>>>,
     available: Condvar,
+    /// まだ起動していないワーカーの数（必要になったときに起動する。軽い処理用だけ。ほかは 0）。
+    unspawned: Mutex<usize>,
+    /// 起動するワーカーの名前の接頭辞。
+    label: &'static str,
 }
 
 impl LaneSlots {
@@ -123,6 +147,11 @@ impl Drop for WorkerLease<'_> {
 pub struct WorkerPool {
     interactive: Arc<LaneSlots>,
     batch: Arc<LaneSlots>,
+    light: Arc<LaneSlots>,
+    /// 軽い処理用のワーカーの数（設定の値。0 ならバッチ用を使う）。
+    light_workers: usize,
+    /// ワーカーを起動する（名前を渡す）。
+    spawner: Arc<dyn Fn(String) -> Result<WorkerClient, WorkerClientError> + Send + Sync>,
     failures: Arc<FailureTracker>,
     arena: Arc<ShmArena>,
 }
@@ -131,6 +160,7 @@ impl std::fmt::Debug for WorkerPool {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("WorkerPool")
             .field("batch_workers", &self.worker_count(Lane::Batch))
+            .field("light_workers", &self.light_workers)
             .field("shm_dir", &self.arena.path())
             .finish_non_exhaustive()
     }
@@ -145,31 +175,47 @@ impl WorkerPool {
                 config.batch_workers
             )));
         }
+        if config.light_workers > MAX_LIGHT_WORKERS {
+            return Err(WorkerClientError::InvalidArgument(format!(
+                "軽い処理用のワーカーの数は 0〜{MAX_LIGHT_WORKERS}（{}）",
+                config.light_workers
+            )));
+        }
         config.worker.validate()?;
         let arena = Arc::new(config.worker.create_arena()?);
         let failures = Arc::new(FailureTracker::new(config.worker.max_consecutive_failures));
         let worker = Arc::new(config.worker);
-        let spawn = |label: String| {
-            WorkerClient::spawn_shared(
-                Arc::clone(&worker),
-                Arc::clone(&arena),
-                Arc::clone(&failures),
-                label,
-            )
+        let spawner: Arc<dyn Fn(String) -> Result<WorkerClient, WorkerClientError> + Send + Sync> = {
+            let (arena, failures) = (Arc::clone(&arena), Arc::clone(&failures));
+            Arc::new(move |label: String| {
+                WorkerClient::spawn_shared(
+                    Arc::clone(&worker),
+                    Arc::clone(&arena),
+                    Arc::clone(&failures),
+                    label,
+                )
+            })
         };
+        let spawn = |label: String| spawner(label);
         let interactive = vec![Some(spawn("interactive-0".to_owned())?)];
         let batch = (0..config.batch_workers)
             .map(|i| spawn(format!("batch-{i}")).map(Some))
             .collect::<Result<Vec<_>, _>>()?;
-        let lane = |slots| {
+        let lane = |slots, unspawned: usize, label: &'static str| {
             Arc::new(LaneSlots {
                 slots: Mutex::new(slots),
                 available: Condvar::new(),
+                unspawned: Mutex::new(unspawned),
+                label,
             })
         };
         Ok(Self {
-            interactive: lane(interactive),
-            batch: lane(batch),
+            interactive: lane(interactive, 0, "interactive"),
+            batch: lane(batch, 0, "batch"),
+            // 軽い処理用は、必要になったときに起動する（使わなければ、プロセスを増やさない）。
+            light: lane(Vec::new(), config.light_workers, "light"),
+            light_workers: config.light_workers,
+            spawner,
             failures,
             arena,
         })
@@ -179,12 +225,21 @@ impl WorkerPool {
         match lane {
             Lane::Interactive => &self.interactive,
             Lane::Batch => &self.batch,
+            // 軽い処理用が 0 個の設定なら、バッチ用を使う。
+            Lane::Light if self.light_workers == 0 => &self.batch,
+            Lane::Light => &self.light,
         }
     }
 
-    /// 種類 `lane` のワーカーの数。
+    /// 種類 `lane` のワーカーの数（まだ起動していないものを含む。同時に頼める数）。
     pub fn worker_count(&self, lane: Lane) -> usize {
-        self.slots(lane).lock().len()
+        let slots = self.slots(lane);
+        let spawned = slots.lock().len();
+        spawned
+            + *slots
+                .unspawned
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// 失敗の記録（全ワーカーで共有）。
@@ -226,6 +281,41 @@ impl WorkerPool {
                     index,
                     client,
                 });
+            }
+            // 空きがなく、まだ起動していないワーカーがあれば、1 つ起動して借りる（軽い処理用）。起動は置き場の
+            // ロックの外で行う（ほかのスレッドの返却・借用を止めない）。
+            let spawn_number = {
+                let mut unspawned = slots
+                    .unspawned
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner);
+                (*unspawned > 0).then(|| {
+                    *unspawned -= 1;
+                    guard.len() + *unspawned
+                })
+            };
+            if let Some(number) = spawn_number {
+                drop(guard);
+                return match (self.spawner)(format!("{}-{number}", slots.label)) {
+                    Ok(client) => {
+                        let mut guard = slots.lock();
+                        guard.push(None);
+                        Ok(WorkerLease {
+                            lane: slots,
+                            index: guard.len() - 1,
+                            client: Some(client),
+                        })
+                    }
+                    Err(e) => {
+                        // 起動できなかった分は、次に頼まれたときにもう一度試す。
+                        *slots
+                            .unspawned
+                            .lock()
+                            .unwrap_or_else(PoisonError::into_inner) += 1;
+                        slots.available.notify_one();
+                        Err(e)
+                    }
+                };
             }
             guard = slots
                 .available
@@ -334,7 +424,7 @@ impl WorkerPool {
     /// すべてのワーカーに終了を依頼して、終了を待つ。最初のエラーを返す（残りも終了させる）。
     pub fn shutdown(self) -> Result<(), WorkerClientError> {
         let mut first_err = None;
-        for lane in [&self.interactive, &self.batch] {
+        for lane in [&self.interactive, &self.batch, &self.light] {
             let clients: Vec<WorkerClient> =
                 lane.lock().iter_mut().filter_map(Option::take).collect();
             for client in clients {
@@ -366,6 +456,7 @@ mod tests {
             let r = WorkerPool::new(PoolConfig {
                 worker: WorkerConfig::default(),
                 batch_workers: n,
+                light_workers: 0,
             });
             assert!(
                 matches!(r, Err(WorkerClientError::InvalidArgument(_))),
@@ -373,5 +464,15 @@ mod tests {
             );
         }
         assert!((1..=MAX_BATCH_WORKERS).contains(&default_batch_workers()));
+        assert!((2..=MAX_LIGHT_WORKERS).contains(&default_light_workers()));
+        let too_many = WorkerPool::new(PoolConfig {
+            worker: WorkerConfig::default(),
+            batch_workers: 1,
+            light_workers: MAX_LIGHT_WORKERS + 1,
+        });
+        assert!(matches!(
+            too_many,
+            Err(WorkerClientError::InvalidArgument(_))
+        ));
     }
 }

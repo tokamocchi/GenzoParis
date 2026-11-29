@@ -32,6 +32,14 @@ export function importThumbUrl(scanId: number, index: number): string {
 }
 
 /**
+ * 取り込みの選別画面の、取り込み元のファイルの小さなサムネイル（長辺 160 まで。カメラが埋め込んだ小さな画像を
+ * 使うので速い。先に出して、importThumbUrl に差し替える。genzo-app の protocol.rs の import-tiny）。
+ */
+export function importTinyUrl(scanId: number, index: number): string {
+  return `${base()}/import-tiny/${scanId}/${index}`;
+}
+
+/**
  * 取り込みの選別画面の、取り込み元のファイルの大きいプレビュー（長辺 2560。走査の番号と、一覧の中の番号。
  * genzo-app の protocol.rs の import-preview）。
  */

@@ -373,6 +373,9 @@ pub struct ImportDestinationEntry {
     /// 日時で決める。`folder` と同じとき・組でないときは `null`。
     #[serde(default)]
     pub folder_alone: Option<String>,
+    /// 仮の見込みか（詳細をまだ読んでいないので、ファイルの更新日時で決めた。撮影情報を読むと変わりうる）。
+    #[serde(default)]
+    pub estimated: bool,
 }
 
 /// コピー先のフォルダの見込み（取り込みの選別画面。[`crate::Core::import_destination_plan`]）。詳細

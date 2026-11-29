@@ -31,7 +31,8 @@ mod win_long_path;
 pub use decode::{
     CamXyzSource, CaptureTimeSource, DecodedRaw, DngColorMatrixInfo, LIBRAW_ENABLED, RawDetails,
     WbSource, decode_bytes, decode_file, decode_file_with_details, decoder_id, extract_thumbnail,
-    extract_thumbnail_bytes, libraw_version, read_metadata, read_metadata_bytes,
+    extract_thumbnail_bytes, extract_thumbnail_sized, libraw_version, read_metadata,
+    read_metadata_bytes,
 };
 pub use lens::{
     DngLensCorrection, DngVignetteRadial, DngWarpPlane, DngWarpRectilinear, LensCorrectionData,

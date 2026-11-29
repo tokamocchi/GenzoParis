@@ -1075,6 +1075,8 @@ export interface ImportDestinationEntry {
   folder: string;
   /** RAW と JPEG の組の相手を取り込まないときのフォルダ（folder と同じ・組でないときは null）。 */
   folder_alone?: string | null;
+  /** 仮の見込みか（撮影情報をまだ読んでいないので、ファイルの更新日時で決めた。読むと変わりうる）。 */
+  estimated?: boolean;
 }
 
 /** コピー先のフォルダの見込み（genzo-api の ImportDestinationPlan。詳細を読んだファイルの分だけ）。 */

@@ -28,6 +28,11 @@ export interface ReviewData {
    * undefined）。取り込みは選んだファイルだけで組を作るので、相手がいなければ自分の日時でフォルダが決まる。
    */
   foldersAlone?: readonly (string | undefined)[];
+  /**
+   * コピー先のフォルダの見込みが仮のものか（撮影情報をまだ読んでいないので、ファイルの更新日時で決めた）。
+   * 番号で引く。
+   */
+  foldersEstimated?: readonly (boolean | undefined)[];
 }
 
 /** 一覧に並べる 1 つ（1 ファイルか、RAW と JPEG の組）。 */
@@ -183,7 +188,7 @@ function parseSourceKey(key: string): { source: number; dir: string } {
   return { source: Number(key.slice(0, i)), dir: key.slice(i + 1) };
 }
 
-/** ファイルが絞り込みに合うか（状態の絞り込みを除く。フォルダ・日付・種類・コピー先）。 */
+/** ファイルが絞り込みに合うか（状態・コピー先の絞り込みを除く。フォルダ・日付・種類）。 */
 function fileInScope(data: ReviewData, i: number, filter: ReviewFilter): boolean {
   const f = data.files[i];
   if (filter.kind !== "all" && f.kind !== filter.kind) return false;
@@ -192,10 +197,6 @@ function fileInScope(data: ReviewData, i: number, filter: ReviewFilter): boolean
     if (f.source !== source || !isUnder(dirOf(f.rel_path), dir)) return false;
   }
   if (filter.day !== null && dayOf(f, data.details[i]) !== filter.day) return false;
-  if (filter.destination !== null) {
-    const folder = data.folders[i];
-    if (folder === undefined || !isUnder(folder, filter.destination)) return false;
-  }
   return true;
 }
 
@@ -209,9 +210,19 @@ export function visibleItems(
   selection: ReviewSelection,
   filter: ReviewFilter,
   sort: ReviewSort,
+  skipDuplicates = false,
 ): ReviewItem[] {
   const out = items.filter((it) => {
     if (!fileInScope(data, it.primary, filter)) return false;
+    // コピー先での絞り込みは、コピー先の木（destinationBreakdown）と同じ決め方のフォルダで行う（RAW と JPEG の
+    // 組の相手を取り込まないときは、自分の日時で決めたフォルダ）。含むファイルのどれかが合えば出す。
+    if (filter.destination !== null) {
+      const under = it.members.some((m) => {
+        const folder = destinationFolderOf(data, selection, m, skipDuplicates);
+        return folder !== undefined && isUnder(folder, filter.destination as string);
+      });
+      if (!under) return false;
+    }
     switch (filter.status) {
       case "new":
         return !it.members.some((m) => data.details[m]?.imported);
@@ -515,8 +526,13 @@ export function sourceTree(
 export interface DestinationBreakdown {
   /** コピー先のフォルダの木（根はコピー先。数は今回コピーされる数）。コピーされるものがなければ子はない。 */
   root: TreeNode;
-  /** 取り込む見込みのうち、コピー先のフォルダの見込みがまだ（撮影情報を読んでいる途中）の数。 */
+  /** 取り込む見込みのうち、コピー先のフォルダの見込みがまだない（更新日時も分からない）数。 */
   pending: number;
+  /**
+   * 木に数えたうち、仮の見込み（撮影情報をまだ読んでいないので、ファイルの更新日時で決めた）の数。撮影情報を
+   * 読むと、別のフォルダへ移ることがある。
+   */
+  estimated: number;
   /** 木に出したフォルダ（コピー先の中の相対パス。あるかどうかをコアに確かめるのに渡す）。 */
   folders: string[];
 }
@@ -545,6 +561,7 @@ export function destinationBreakdown(
   };
   const nodes = new Map<string, TreeNode>([["", root]]);
   let pending = 0;
+  let estimated = 0;
   for (const f of data.files) {
     if (!countsAsImport(data, selection, f.index, skipDuplicates)) continue;
     const folder = destinationFolderOf(data, selection, f.index, skipDuplicates);
@@ -552,6 +569,7 @@ export function destinationBreakdown(
       pending++;
       continue;
     }
+    if (data.foldersEstimated?.[f.index]) estimated++;
     root.total++;
     root.selected++;
     if (folder === "") continue;
@@ -583,7 +601,7 @@ export function destinationBreakdown(
   sortTree(root);
   const folders = [...nodes.keys()].filter((k) => k !== "");
   folders.sort();
-  return { root, pending, folders };
+  return { root, pending, estimated, folders };
 }
 
 /** 木を、表示する行の順（開いている行の子だけ）に並べる。`closed` は閉じている行の鍵。 */

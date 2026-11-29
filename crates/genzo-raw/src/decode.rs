@@ -411,6 +411,20 @@ pub fn extract_thumbnail_bytes(data: &[u8]) -> Result<EmbeddedThumbnail, RawErro
     thumbnail_source(Source::Bytes(data))
 }
 
+/// RAW のファイルの埋め込みサムネイルと向きを、ファイルを 1 回開いて取り出す。
+///
+/// `min_long_edge` があれば、複数の埋め込みサムネイルのうち、長辺がそれ以上で最も小さいものを選ぶ（一覧用の
+/// 小さな表示のために、大きなプレビューを読まない。カメラは通常、160 × 120 程度の小さなものと、大きな
+/// プレビューを埋め込む）。そういうものがない・読めないときと、`None` のときは、[`extract_thumbnail`] と同じ
+/// （LibRaw が選んだもの。通常は最も大きいもの）。向きは RAW の撮影情報のもの（埋め込みの画像には向きが記録
+/// されていないことが多い。読めなければ `Normal`）。エラーは [`extract_thumbnail`] と同じ。
+pub fn extract_thumbnail_sized(
+    path: impl AsRef<Path>,
+    min_long_edge: Option<u32>,
+) -> Result<(EmbeddedThumbnail, genzo_model::Orientation), RawError> {
+    thumbnail_sized_source(Source::Path(path.as_ref()), min_long_edge)
+}
+
 #[cfg(feature = "libraw")]
 fn decode_source(source: Source<'_>) -> Result<DecodedRaw, RawError> {
     crate::libraw::decode(source)
@@ -424,6 +438,22 @@ fn metadata_source(source: Source<'_>) -> Result<PhotoMetadata, RawError> {
 #[cfg(feature = "libraw")]
 fn thumbnail_source(source: Source<'_>) -> Result<EmbeddedThumbnail, RawError> {
     crate::libraw::thumbnail(source)
+}
+
+#[cfg(feature = "libraw")]
+fn thumbnail_sized_source(
+    source: Source<'_>,
+    min_long_edge: Option<u32>,
+) -> Result<(EmbeddedThumbnail, genzo_model::Orientation), RawError> {
+    crate::libraw::thumbnail_sized(source, min_long_edge)
+}
+
+#[cfg(not(feature = "libraw"))]
+fn thumbnail_sized_source(
+    _source: Source<'_>,
+    _min_long_edge: Option<u32>,
+) -> Result<(EmbeddedThumbnail, genzo_model::Orientation), RawError> {
+    Err(RawError::Unsupported(LIBRAW_DISABLED.to_owned()))
 }
 
 #[cfg(not(feature = "libraw"))]

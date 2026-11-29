@@ -81,7 +81,10 @@ pub use client::{
 };
 pub use failures::{FailureTracker, MAX_CONSECUTIVE_FAILURES};
 pub use limits::DEFAULT_MEMORY_LIMIT_BYTES;
-pub use pool::{Lane, MAX_BATCH_WORKERS, PoolConfig, WorkerLease, WorkerPool};
+pub use pool::{
+    Lane, MAX_BATCH_WORKERS, MAX_LIGHT_WORKERS, PoolConfig, WorkerLease, WorkerPool,
+    default_light_workers,
+};
 pub use protocol::{
     GarbageMode, JobKind, LinearImageInfo, MemoryLimitStatus, OversizeMode, PROTOCOL_VERSION,
     PhotoFormat, PhotoProbe, PongInfo, ProfileSummary, RawFrameInfo, ThumbnailInfo,

@@ -1081,6 +1081,32 @@ fn sources_can_be_reviewed_before_importing() {
         "{rest:?}"
     );
 
+    // 撮影情報を読む前でも、コピー先のフォルダの仮の見込み（ファイルの更新日時から）が出る。
+    let early = core
+        .import_destination_plan(
+            scan.scan_id,
+            &CopySettings {
+                destination: dest.clone(),
+                folder_rule: FolderRule::YearDate,
+                rename: None,
+            },
+            0,
+            10,
+        )
+        .unwrap();
+    assert_eq!(early.entries.len(), 4, "{early:?}");
+    assert!(
+        early.entries.iter().all(|e| e.estimated
+            && e.folder_alone.is_none()
+            && e.folder.len() == "2026/2026-11-21".len()),
+        "{early:?}"
+    );
+    // 小さなサムネイルも、番号で引く（JPEG。長辺 160 まで）。
+    let tiny = core.import_source_thumbnail_tiny(scan.scan_id, 1).unwrap();
+    assert_eq!(&tiny[..2], [0xFF, 0xD8]);
+    let tiny_size = image::load_from_memory(&tiny).unwrap();
+    assert!(tiny_size.width().max(tiny_size.height()) <= genzo_api::IMPORT_TINY_THUMBNAIL_EDGE);
+
     // 詳細: 撮影日時（なければ更新日時）と画素数。まだ何も登録していないので、取り込み済みの見込みはない。
     let details = core.import_source_details(scan.scan_id, 0, 10).unwrap();
     assert_eq!(details.len(), 4);
@@ -1110,6 +1136,8 @@ fn sources_can_be_reviewed_before_importing() {
     let plan = core
         .import_destination_plan(scan.scan_id, &copy, 1, 10)
         .unwrap();
+    // 詳細を読んだ後は、仮の見込みではない。
+    assert!(plan.entries.iter().all(|e| !e.estimated), "{plan:?}");
     let folders: Vec<(u32, &str)> = plan
         .entries
         .iter()

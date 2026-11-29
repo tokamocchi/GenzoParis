@@ -294,4 +294,7 @@ unsafe extern "C" {
 
     pub(crate) fn genzo_lr_unpack_thumb(h: *mut GenzoLr, out: *mut Thumb) -> i32;
     pub(crate) fn genzo_lr_copy_thumb(h: *mut GenzoLr, dst: *mut u8, dst_len: usize) -> i32;
+    pub(crate) fn genzo_lr_thumb_count(h: *mut GenzoLr) -> i32;
+    pub(crate) fn genzo_lr_thumb_info(h: *mut GenzoLr, index: i32, out: *mut Thumb) -> i32;
+    pub(crate) fn genzo_lr_unpack_thumb_at(h: *mut GenzoLr, index: i32, out: *mut Thumb) -> i32;
 }

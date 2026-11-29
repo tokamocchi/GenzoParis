@@ -291,6 +291,9 @@ function importFolderOf(m: ImportMockFile, rule: string): string {
   }
 }
 
+/** 撮影情報を読んだ（頼まれた）番号。 */
+const importDetailed = new Set<number>();
+
 /** 少し待ってから応える（撮影情報を裏で読む様子を見せる）。 */
 const later = (value: Any, ms: number) => new Promise((r) => setTimeout(() => r(value), ms));
 
@@ -313,6 +316,7 @@ function importCore(c: Any): Any {
     case "import_source_files":
       return { type: "import_source_files", files: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => m.file) };
     case "import_source_details":
+      for (let i = c.offset; i < Math.min(IMPORT_MOCK.length, c.offset + c.limit); i++) importDetailed.add(i);
       return later(
         { type: "import_source_details", details: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => m.detail) },
         IMPORT_OPEN ? 120 : 0,
@@ -320,9 +324,12 @@ function importCore(c: Any): Any {
     case "import_destination_plan":
       return {
         type: "import_destination_plan",
+        // 撮影情報をまだ読んでいないものは、仮の見込み（更新日時から。見本では同じ日付）。
         entries: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => ({
           index: m.file.index,
           folder: importFolderOf(m, c.copy.folder_rule ?? "year_date"),
+          folder_alone: null,
+          estimated: !importDetailed.has(m.file.index),
         })),
       };
     case "import_destination_name": {
@@ -583,7 +590,7 @@ if (IMPORT_OPEN) {
     (e) => {
       const img = e.target;
       if (!(img instanceof HTMLImageElement) || img.dataset.fake) return;
-      const m = /\/import-(thumb|preview)\/\d+\/(\d+)/.exec(img.src);
+      const m = /\/import-(thumb|tiny|preview)\/\d+\/(\d+)/.exec(img.src);
       if (!m) return;
       img.dataset.fake = "1";
       const big = m[1] === "preview";

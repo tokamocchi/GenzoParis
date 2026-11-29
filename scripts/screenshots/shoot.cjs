@@ -61,8 +61,8 @@ async function main() {
     await page.route("http://genzo.localhost/**", (route) => {
       const pathname = new URL(route.request().url()).pathname;
       // 取り込みの選別画面の、取り込み元の画像（走査の番号と一覧の番号）: 合成の画像を順に使い回す。
-      const im = pathname.match(/^\/import-(thumb|preview)\/\d+\/(\d+)/);
-      const m = im ? [im[0], im[1], String((Number(im[2]) % 30) + 1)] : pathname.match(/^\/(thumb|preview)\/(\d+)/);
+      const im = pathname.match(/^\/import-(thumb|tiny|preview)\/\d+\/(\d+)/);
+      const m = im ? [im[0], im[1] === "preview" ? "preview" : "thumb", String((Number(im[2]) % 30) + 1)] : pathname.match(/^\/(thumb|preview)\/(\d+)/);
       if (!m) return route.fulfill({ status: 404, body: "" });
       const file = path.join(PHOTOS, `${m[1] === "thumb" ? "t" : ""}${m[2]}.jpg`);
       return route.fulfill({

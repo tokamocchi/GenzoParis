@@ -69,6 +69,43 @@ pub const MAX_IMPORT_STATUS_FOLDERS: usize = 10_000;
 /// 取り込み元のフォルダの数の上限（**仮置き**: 64）。
 pub const MAX_IMPORT_SOURCES: usize = 64;
 
+/// 小さなサムネイルの長辺（**仮置き**: 160。カメラが RAW・JPEG に埋め込む小さなサムネイルは通常 160 × 120。
+/// 取り込みの選別画面は、これを先に出してから、長辺 320 のものに差し替える）。
+pub const IMPORT_TINY_THUMBNAIL_EDGE: u32 = 160;
+
+/// 取り込み元の画像（サムネイル・プレビュー）を作っている間、裏の撮影情報の読み取りが 1 件につき待つ上限
+/// （**仮置き**: 1.5 秒。画面に見えるサムネイルを先に作る。上限を過ぎたら、待たずに読む）。
+const DETAIL_YIELD_LIMIT: std::time::Duration = std::time::Duration::from_millis(1500);
+
+/// 作っている取り込み元の画像の数を数える（作り終えたら戻す）。
+struct ImageInFlight<'a>(&'a std::sync::atomic::AtomicUsize);
+
+impl<'a> ImageInFlight<'a> {
+    fn begin(counter: &'a std::sync::atomic::AtomicUsize) -> Self {
+        counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Self(counter)
+    }
+}
+
+impl Drop for ImageInFlight<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// 取り込み元の画像を作っている間は、少し待つ（[`DETAIL_YIELD_LIMIT`] まで）。
+fn yield_to_images(inner: &Inner) {
+    let started = std::time::Instant::now();
+    while inner
+        .import_images
+        .load(std::sync::atomic::Ordering::SeqCst)
+        > 0
+        && started.elapsed() < DETAIL_YIELD_LIMIT
+    {
+        std::thread::sleep(std::time::Duration::from_millis(4));
+    }
+}
+
 /// 覚えている一覧の 1 件。
 #[derive(Debug)]
 struct StoredFile {
@@ -207,12 +244,14 @@ fn read_detail(inner: &Inner, t: &DetailTask) -> Result<ImportSourceDetail, ApiE
         folder: FolderId::new(0),
         name: &t.name,
     };
+    // 画面に見えるサムネイルを作っている間は、そちらにワーカーを譲る。
+    yield_to_images(inner);
     let request = match probe_request(
         &pool,
         &target,
         facts,
         offset,
-        Lane::Batch,
+        Lane::Light,
         &CancellationToken::new(),
     ) {
         Ok(r) => r,
@@ -283,12 +322,32 @@ impl StoredImportScan {
         })
     }
 
-    /// コピー先のフォルダの中の相対パスの見込み（`alone` は [`StoredImportScan::basis`] と同じ）。
+    /// コピー先のフォルダの中の相対パスの見込み（`alone` は [`StoredImportScan::basis`] と同じ）。詳細を読んだ
+    /// ファイルだけ（まだなら `None`）。
     fn folder_for(&self, index: usize, settings: &CopySettings, alone: bool) -> Option<String> {
         let when = self.basis(index, alone)?.when?;
         // 組は同じフォルダにあるので、元のフォルダは自分のもので決まる。
         let source_rel = dir_of_rel(&self.files[index].file.rel_path);
         Some(settings.folder_rule.folder_for(when, source_rel))
+    }
+
+    /// 詳細をまだ読んでいないファイルの、コピー先のフォルダの仮の見込み: ファイルの更新日時（走査のときに
+    /// 読んである）を、既定のタイムゾーン `offset` で読んだ日時で決める（取り込みが、撮影日時の分からない
+    /// ファイルに使う日時と同じ決め方）。カメラが書いたファイルは更新日時と撮影日時がほぼ同じなので、撮影情報を
+    /// 読む前に、コピー先の内訳を出せる。更新日時が分からなければ `None`。
+    fn estimated_folder_for(
+        &self,
+        index: usize,
+        settings: &CopySettings,
+        offset: chrono::FixedOffset,
+    ) -> Option<String> {
+        let f = &self.files.get(index)?.file;
+        let when = f.modified?.with_timezone(&offset).naive_local();
+        Some(
+            settings
+                .folder_rule
+                .folder_for(when, dir_of_rel(&f.rel_path)),
+        )
     }
 }
 
@@ -400,7 +459,13 @@ impl Core {
             stored.iter().take(page).map(|f| f.file.clone()).collect();
         let scan_id = {
             let mut slot = inner.import_scan.lock();
-            let id = slot.as_ref().map_or(1, |s| s.id + 1);
+            // 番号は、前の走査より大きく、アプリを起動し直しても重ならない値にする（今の時刻のミリ秒。JavaScript の
+            // 数で正確に表せる範囲）。画面はサムネイルを走査の番号と一覧の番号の URI でキャッシュするので、
+            // 別の走査の同じ番号の画像を取り違えないようにする。
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(1, |d| d.as_millis().min(1 << 52) as u64);
+            let id = slot.as_ref().map_or(now, |s| now.max(s.id + 1));
             *slot = Some(StoredImportScan {
                 id,
                 roots: roots.clone(),
@@ -488,7 +553,8 @@ impl Core {
         if tasks.is_empty() {
             return Ok(known);
         }
-        let threads = inner.pool()?.worker_count(Lane::Batch);
+        // 軽い処理用のワーカーの半分まで使う（残りは、画面に見えるサムネイルのために空けておく）。
+        let threads = (inner.pool()?.worker_count(Lane::Light) / 2).max(1);
         let read = parallel_map(&tasks, threads, |t| read_detail(inner, t));
         let mut fresh = Vec::with_capacity(read.len());
         for r in read {
@@ -509,7 +575,8 @@ impl Core {
     }
 
     /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`IMPORT_SCAN_PAGE`] 件まで）の、コピー先のフォルダの
-    /// 見込み（詳細を読んだファイルの分だけ。モジュールの doc）。
+    /// 見込み（モジュールの doc）。詳細をまだ読んでいないファイルは、ファイルの更新日時からの仮の見込み
+    /// （`estimated` が真）を返す。撮影情報を読む前に内訳を出し、読めたところから置き換えられる。
     pub fn import_destination_plan(
         &self,
         scan_id: u64,
@@ -518,12 +585,23 @@ impl Core {
         limit: u32,
     ) -> Result<ImportDestinationPlan, ApiError> {
         self.inner.check_open()?;
+        let zone = self.inner.default_offset();
         self.with_import_scan(scan_id, |scan| {
             let end = (offset as usize)
                 .saturating_add((limit as usize).min(IMPORT_SCAN_PAGE))
                 .min(scan.files.len());
             let entries = (offset as usize..end)
                 .filter_map(|i| {
+                    if scan.files[i].detail.is_none() {
+                        return scan.estimated_folder_for(i, settings, zone).map(|folder| {
+                            ImportDestinationEntry {
+                                index: i as u32,
+                                folder,
+                                folder_alone: None,
+                                estimated: true,
+                            }
+                        });
+                    }
                     let folder = scan.folder_for(i, settings, false)?;
                     // 組の相手を取り込まないときのフォルダ（組のときと違う場合だけ入れる）。
                     let folder_alone = scan.files[i]
@@ -535,6 +613,7 @@ impl Core {
                         index: i as u32,
                         folder,
                         folder_alone,
+                        estimated: false,
                     })
                 })
                 .collect();
@@ -685,7 +764,24 @@ impl Core {
     /// エラー: 走査の結果が新しいものに変わっている・番号が範囲の外なら [`ApiError::NotFound`]。ファイルを
     /// 読めない・サムネイルを作れなければ、ワーカーのエラー。
     pub fn import_source_thumbnail(&self, scan_id: u64, index: u32) -> Result<Vec<u8>, ApiError> {
-        self.import_source_image(scan_id, index, CacheSpec::L0_THUMBNAIL, Lane::Batch)
+        self.import_source_image(scan_id, index, CacheSpec::L0_THUMBNAIL, Lane::Light)
+    }
+
+    /// 覚えている走査の結果の `index` 番目のファイルの、小さなサムネイル（JPEG。長辺
+    /// [`IMPORT_TINY_THUMBNAIL_EDGE`] まで）。カメラが埋め込んだ小さなサムネイルがあれば、ファイルの先頭だけを
+    /// 読んでそれを使う（RAW は埋め込みの小さな画像、JPEG は Exif のサムネイル。大きなプレビュー・画像の全体を
+    /// 読まないので速い）。上下・左右に黒い帯が付いていることがある。一覧に先に出して、
+    /// [`Core::import_source_thumbnail`] に差し替える。エラーは [`Core::import_source_thumbnail`] と同じ。
+    pub fn import_source_thumbnail_tiny(
+        &self,
+        scan_id: u64,
+        index: u32,
+    ) -> Result<Vec<u8>, ApiError> {
+        let spec = CacheSpec {
+            long_edge: IMPORT_TINY_THUMBNAIL_EDGE,
+            quality: CacheSpec::L0_THUMBNAIL.quality,
+        };
+        self.import_source_image(scan_id, index, spec, Lane::Light)
     }
 
     /// 覚えている走査の結果の `index` 番目のファイルの大きいプレビュー（JPEG。長辺 2560。取り込みの選別画面の
@@ -718,6 +814,8 @@ impl Core {
         };
         let pool = inner.pool()?;
         let token = CancellationToken::new();
+        // 作っている間は、裏の撮影情報の読み取りが待つ（[`yield_to_images`]）。
+        let _in_flight = ImageInFlight::begin(&inner.import_images);
         let thumb = match kind {
             AssetKind::Photo => pool.thumbnail(lane, &path, spec, &token)?,
             AssetKind::Video => pool.video_thumbnail(lane, &path, spec, &token)?,
@@ -853,6 +951,28 @@ mod tests {
         );
         // 詳細をまだ読んでいないファイルは、見込みを出さない。
         assert_eq!(scan.folder_for(2, &by_date, false), None);
+        // 詳細を読む前の仮の見込みは、更新日時を既定のタイムゾーンで読んだ日付（更新日時が分からなければ出さない）。
+        let jst = chrono::FixedOffset::east_opt(9 * 3600).unwrap();
+        assert_eq!(scan.estimated_folder_for(2, &by_date, jst), None);
+        let mut with_time = stored(0, 0, "DCIM/DSC9.JPG");
+        // UTC の 11-21 20:00 は、日本時間の 11-22 05:00。
+        with_time.file.modified = Some("2026-11-21T20:00:00Z".parse().unwrap());
+        let timed = StoredImportScan {
+            id: 2,
+            roots: vec![PathBuf::from("/card")],
+            truncated: false,
+            files: vec![with_time],
+        };
+        assert_eq!(
+            timed.estimated_folder_for(0, &by_date, jst).as_deref(),
+            Some("2026/2026-11-22")
+        );
+        assert_eq!(
+            timed
+                .estimated_folder_for(0, &by_date, chrono::FixedOffset::east_opt(0).unwrap())
+                .as_deref(),
+            Some("2026/2026-11-21")
+        );
         // 組の相手を取り込まないときは、自分の日時（RAW は更新日時の 11-23）。
         assert_eq!(
             scan.folder_for(0, &by_date, true).as_deref(),

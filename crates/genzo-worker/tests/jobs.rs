@@ -282,6 +282,7 @@ fn batch_workers_run_jobs_in_parallel() {
     let pool = WorkerPool::new(PoolConfig {
         worker: config(root.path()),
         batch_workers: 2,
+        light_workers: 0,
     })
     .unwrap();
 
@@ -525,6 +526,7 @@ mod libraw {
         let pool = WorkerPool::new(PoolConfig {
             worker: config(root.path()),
             batch_workers: 1,
+            light_workers: 0,
         })
         .unwrap();
 

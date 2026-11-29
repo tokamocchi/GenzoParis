@@ -201,6 +201,15 @@ int32_t genzo_lr_unpack_thumb(genzo_lr *h, genzo_lr_thumb *out);
 /* 読み込んだサムネイルのバイト列をコピーする。dst_len は genzo_lr_thumb.length と同じ。 */
 int32_t genzo_lr_copy_thumb(genzo_lr *h, uint8_t *dst, size_t dst_len);
 
+/* 埋め込みサムネイルの一覧（imgdata.thumbs_list。open の後）の数。0 以上。 */
+int32_t genzo_lr_thumb_count(genzo_lr *h);
+/* 一覧の index 番目の寸法と長さ（読み込む前の、ファイルに書かれた値。分からなければ 0）。format・colors は
+ * 入れない（0）。index が範囲の外なら LIBRAW_REQUEST_FOR_NONEXISTENT_THUMBNAIL。 */
+int32_t genzo_lr_thumb_info(genzo_lr *h, int32_t index, genzo_lr_thumb *out);
+/* 一覧の index 番目を読み込む（LibRaw::unpack_thumb_ex）。結果と確認は genzo_lr_unpack_thumb と同じ。
+ * 読み込んだバイト列は genzo_lr_copy_thumb で取る。 */
+int32_t genzo_lr_unpack_thumb_at(genzo_lr *h, int32_t index, genzo_lr_thumb *out);
+
 #ifdef __cplusplus
 }
 #endif

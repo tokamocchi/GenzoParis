@@ -243,6 +243,15 @@ describe("フォルダの木", () => {
     // 取り込み済みの見込みの 1 件（11-22）は数えない。動画は撮影情報がまだなので、見込みがまだ。
     expect(rows).toEqual(["/photos 4", "  2026 4", "    2026-11-20 1", "    2026-11-21 3 新規"]);
     expect(b.pending).toBe(1);
+    expect(b.estimated).toBe(0);
+    // 撮影情報を読む前の仮の見込み（更新日時から）は、木に数えたうえで、仮の数として別に数える。
+    const early: ReviewData = {
+      ...DATA,
+      folders: FILES.map(() => "2026/2026-11-21"),
+      foldersEstimated: [true, true, false, true, true, false],
+    };
+    const e = destinationBreakdown(early, ALL, false, "/photos", new Map());
+    expect([e.root.total, e.pending, e.estimated]).toEqual([6, 0, 4]);
     expect(b.folders).toEqual(["2026", "2026/2026-11-20", "2026/2026-11-21"]);
     expect(b.root.children[0].path).toBe("/photos/2026");
     // 重複も取り込む設定なら、取り込み済みの見込みも数える。
@@ -311,6 +320,13 @@ describe("名前の見込みの連番", () => {
     expect(importsAlone(data, rawOnly, 2, false)).toBe(false);
     expect(destinationFolderOf(data, ALL, 0, false)).toBe("2026/2026-11-21");
     expect(destinationFolderOf(data, rawOnly, 0, false)).toBe("2026/2026-11-23");
+    // コピー先での絞り込みも、同じ決め方のフォルダで行う（木の行を押したときに、その行のファイルが出る）。
+    const shown = (sel: ReadonlySet<number>, destination: string) =>
+      visibleItems(data, reviewItems(FILES, false), sel, { ...NO_FILTER, destination }, "name").map((i) => i.primary);
+    expect(shown(rawOnly, "2026/2026-11-23")).toEqual([0]);
+    expect(shown(rawOnly, "2026/2026-11-21")).toEqual([1, 3]);
+    expect(shown(ALL, "2026/2026-11-23")).toEqual([]);
+    expect(shown(ALL, "2026/2026-11-21")).toEqual([0, 1, 3]);
     const b = destinationBreakdown(data, rawOnly, false, "/photos", new Map());
     const rows = flattenTree([b.root], new Set()).map((n) => `${n.name} ${n.total}`);
     expect(rows).toEqual(["/photos 4", "2026 4", "2026-11-20 1", "2026-11-21 1", "2026-11-22 1", "2026-11-23 1"]);

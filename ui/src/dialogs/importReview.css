@@ -344,18 +344,18 @@
   outline-offset: -2px;
   overflow: hidden;
 }
-.imp-tile-img img {
+.imp-tile-img > img:first-child {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
   opacity: 0.3;
 }
-.imp-tile.on .imp-tile-img img {
+.imp-tile.on .imp-tile-img > img:first-child {
   opacity: 1;
 }
 /* 取り込み済みの見込み: 選んでいても、少し薄くする。 */
-.imp-tile.on.imported .imp-tile-img img {
+.imp-tile.on.imported .imp-tile-img > img:first-child {
   opacity: 0.6;
 }
 .imp-tile.focus .imp-tile-img {
