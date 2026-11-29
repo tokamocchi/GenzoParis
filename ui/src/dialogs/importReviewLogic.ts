@@ -47,11 +47,17 @@ export interface ReviewItem {
 // 並べる単位・選ぶ
 // ---------------------------------------------------------------------------
 
-const RAW_EXTENSIONS = new Set(["arw", "dng"]);
+/** JPEG の拡張子（genzo-catalog の JPEG_EXTENSIONS と同じ）。 */
+const JPEG_EXTENSIONS = new Set(["jpg", "jpeg"]);
 
+/**
+ * 組の中の RAW の側か。組（ImportSourceFile の pair）はコアが決める（RAW と JPEG を 1 つずつ。RAW の拡張子の一覧は
+ * genzo-catalog の RAW_EXTENSIONS）ので、画面は RAW の拡張子の一覧を写さず、「組の中で JPEG でないほうが RAW」と
+ * 見分ける（コアが RAW の拡張子を足しても、画面がずれない）。
+ */
 function isRaw(name: string): boolean {
   const i = name.lastIndexOf(".");
-  return i > 0 && RAW_EXTENSIONS.has(name.slice(i + 1).toLowerCase());
+  return !(i > 0 && JPEG_EXTENSIONS.has(name.slice(i + 1).toLowerCase()));
 }
 
 /**

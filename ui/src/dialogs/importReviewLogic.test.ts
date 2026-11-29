@@ -104,6 +104,19 @@ describe("並べる単位と選択", () => {
     expect(reviewItems(FILES, false).map((i) => i.members)).toEqual([[0], [1], [2], [3], [4], [5]]);
   });
 
+  it("組の RAW の側は、拡張子の一覧ではなく「JPEG でないほう」で見分ける（コアが決めた組に従う）", () => {
+    const files = [
+      file(0, "A/IMG_1.JPG", { pair: 1 }),
+      file(1, "A/IMG_1.CR3", { pair: 0 }),
+      file(2, "A/IMG_2.NEF", { pair: 3 }),
+      file(3, "A/IMG_2.jpeg", { pair: 2 }),
+    ];
+    expect(reviewItems(files, true)).toEqual([
+      { primary: 1, members: [1, 0] },
+      { primary: 2, members: [2, 3] },
+    ]);
+  });
+
   it("組は、選ぶ・外すも一緒に行う", () => {
     const items = reviewItems(FILES, true);
     const off = setItems(ALL, [items[0]], false);
