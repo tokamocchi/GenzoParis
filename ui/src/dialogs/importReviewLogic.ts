@@ -595,9 +595,12 @@ export function sequenceRank(
   const groups = reviewItems(data.files, true);
   const mine = groups.find((g) => g.members.includes(index));
   if (!mine) return 0;
+  // 並べる日時は、組の基準（コピー取り込みの Group::basis と同じ: 撮影日時の分かる最初のファイル。なければ主）の
+  // もの。RAW の撮影日時が分からず JPEG で分かる組は、JPEG の日時で並ぶ。場所は主（RAW）のもの。
   const keyOf = (g: ReviewItem): [number, string, string] => {
     const f = data.files[g.primary];
-    return [f.source, whenOf(f, data.details[g.primary]), f.rel_path];
+    const basis = g.members.find((m) => data.details[m]?.by_file_time === false) ?? g.primary;
+    return [f.source, whenOf(data.files[basis], data.details[basis]), f.rel_path];
   };
   const [ms, mw, mp] = keyOf(mine);
   let rank = 0;

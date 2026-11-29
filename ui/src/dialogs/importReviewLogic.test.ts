@@ -274,6 +274,21 @@ describe("名前の見込みの連番", () => {
     expect(sequenceRank(DATA, setFiles(ALL, [3, 4], false), false, 0)).toBe(0);
     expect(sequenceRank(DATA, ALL, true, 5)).toBe(3);
   });
+
+  it("組は、撮影日時の分かるファイルの日時で並べる（RAW で分からず JPEG で分かる組は、JPEG の日時）", () => {
+    // RAW（0）は撮影日時が分からず更新日時（11-23）、JPEG（1）は 11-21 07:00: 組は 3（11-21 08:00）より前に並ぶ。
+    const details = DETAILS.slice();
+    details[0] = detail(0, "2026-11-23T09:00:00", { by_file_time: true });
+    details[1] = detail(1, "2026-11-21T07:00:00");
+    const data: ReviewData = { ...DATA, details };
+    expect(sequenceRank(data, ALL, false, 0)).toBe(1);
+    expect(sequenceRank(data, ALL, false, 1)).toBe(1);
+    expect(sequenceRank(data, ALL, false, 3)).toBe(2);
+    // どちらも分からなければ、主（RAW）の日時。
+    details[1] = detail(1, "2026-11-21T07:00:00", { by_file_time: true });
+    expect(sequenceRank({ ...DATA, details }, ALL, false, 3)).toBe(1);
+    expect(sequenceRank({ ...DATA, details }, ALL, false, 0)).toBe(3);
+  });
 });
 
 describe("取り込みの指定", () => {

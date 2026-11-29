@@ -680,8 +680,9 @@ export function ImportReview() {
       alive = false;
       clearTimeout(timer);
     };
-    // 選んでいる内容が変わると連番の見込みも変わるので、数も鍵に入れる。
-  }, [guessKey, counts.willImport]);
+    // 選んでいる内容が変わると連番の見込みも変わるので、数も鍵に入れる。撮影情報を読んだ分だけ並ぶ順（仮の日時
+    // → 撮影日時）も変わるので、読んだ数も鍵に入れる（読み終えたときの見込みが、取り込みの順に合う）。
+  }, [guessKey, counts.willImport, counts.detailed]);
 
   // --- 選ぶ・外す ---
   const anchor = useRef<number | null>(null);
