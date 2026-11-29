@@ -366,8 +366,13 @@ pub struct ImportSourceDetail {
 pub struct ImportDestinationEntry {
     /// 一覧の中の番号。
     pub index: u32,
-    /// コピー先のフォルダの中の相対パス（区切りは `/`。コピー先そのものなら空文字列）。
+    /// コピー先のフォルダの中の相対パス（区切りは `/`。コピー先そのものなら空文字列）。RAW と JPEG の組は、
+    /// 組の基準の日時で決めたもの（相手も取り込むとき）。
     pub folder: String,
+    /// RAW と JPEG の組の相手を取り込まないとき（選んでいない・重複のため取り込まない）のフォルダ。自分の
+    /// 日時で決める。`folder` と同じとき・組でないときは `null`。
+    #[serde(default)]
+    pub folder_alone: Option<String>,
 }
 
 /// コピー先のフォルダの見込み（取り込みの選別画面。[`crate::Core::import_destination_plan`]）。詳細

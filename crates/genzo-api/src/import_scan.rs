@@ -255,9 +255,15 @@ impl StoredImportScan {
     /// 組の基準（フォルダ・名前に使う日時とカメラ。コピー取り込みの `Group::basis` と同じ: 主（RAW）と相手のうち、
     /// 撮影日時の分かる最初のもの。なければ主）。`index` の詳細をまだ読んでいなければ `None`。相手の詳細を
     /// まだ読んでいなければ、自分の詳細を使う（見込み）。
-    fn basis(&self, index: usize) -> Option<&ImportSourceDetail> {
+    ///
+    /// `alone` なら、組の相手を見ずに自分の詳細を使う（相手を取り込まないとき。取り込みは、選んだファイルだけで
+    /// 組を作るので、相手がいなければ自分が基準になる）。
+    fn basis(&self, index: usize, alone: bool) -> Option<&ImportSourceDetail> {
         let f = self.files.get(index)?;
         let own = f.detail.as_ref()?;
+        if alone {
+            return Some(own);
+        }
         let Some(pair) = f.file.pair.map(|p| p as usize) else {
             return Some(own);
         };
@@ -277,9 +283,9 @@ impl StoredImportScan {
         })
     }
 
-    /// コピー先のフォルダの中の相対パスの見込み。
-    fn folder_for(&self, index: usize, settings: &CopySettings) -> Option<String> {
-        let when = self.basis(index)?.when?;
+    /// コピー先のフォルダの中の相対パスの見込み（`alone` は [`StoredImportScan::basis`] と同じ）。
+    fn folder_for(&self, index: usize, settings: &CopySettings, alone: bool) -> Option<String> {
+        let when = self.basis(index, alone)?.when?;
         // 組は同じフォルダにあるので、元のフォルダは自分のもので決まる。
         let source_rel = dir_of_rel(&self.files[index].file.rel_path);
         Some(settings.folder_rule.folder_for(when, source_rel))
@@ -518,11 +524,18 @@ impl Core {
                 .min(scan.files.len());
             let entries = (offset as usize..end)
                 .filter_map(|i| {
-                    scan.folder_for(i, settings)
-                        .map(|folder| ImportDestinationEntry {
-                            index: i as u32,
-                            folder,
-                        })
+                    let folder = scan.folder_for(i, settings, false)?;
+                    // 組の相手を取り込まないときのフォルダ（組のときと違う場合だけ入れる）。
+                    let folder_alone = scan.files[i]
+                        .file
+                        .pair
+                        .and_then(|_| scan.folder_for(i, settings, true))
+                        .filter(|alone| *alone != folder);
+                    Some(ImportDestinationEntry {
+                        index: i as u32,
+                        folder,
+                        folder_alone,
+                    })
                 })
                 .collect();
             Ok(ImportDestinationPlan { entries })
@@ -530,7 +543,9 @@ impl Core {
     }
 
     /// 覚えている一覧の `index` 番目のファイルの、コピー先での名前の見込み（連番は `sequence`。開始番号を足した
-    /// 後の値を画面が数えて渡す。名前の衝突の回避（`-1` など）はしない）。
+    /// 後の値を画面が数えて渡す。名前の衝突の回避（`-1` など）はしない）。`alone` は、RAW と JPEG の組の相手を
+    /// 取り込まないとき（選んでいない・重複のため取り込まない見込み）に真にする: 取り込みは選んだファイルだけで
+    /// 組を作るので、日時・カメラ・元の名前は自分のものになる。
     ///
     /// エラー: 詳細をまだ読んでいない・番号が範囲の外なら [`ApiError::NotFound`]、テンプレートの誤りは
     /// [`ApiError::InvalidArgument`]。
@@ -540,6 +555,7 @@ impl Core {
         settings: &CopySettings,
         index: u32,
         sequence: u64,
+        alone: bool,
     ) -> Result<ImportDestinationName, ApiError> {
         self.inner.check_open()?;
         let parts = settings
@@ -551,13 +567,13 @@ impl Core {
             let i = index as usize;
             let missing =
                 || ApiError::NotFound(format!("取り込み元の一覧 {scan_id} の {index} 番目の詳細"));
-            let basis = scan.basis(i).ok_or_else(missing)?;
+            let basis = scan.basis(i, alone).ok_or_else(missing)?;
             let when: NaiveDateTime = basis.when.ok_or_else(missing)?;
-            let folder = scan.folder_for(i, settings).ok_or_else(missing)?;
+            let folder = scan.folder_for(i, settings, alone).ok_or_else(missing)?;
             let f = &scan.files[i].file;
             // 名前は、組の主（RAW）の元の名前から作る（取り込みと同じ）。拡張子は自分のもの。
             let main = match f.pair {
-                Some(p) if pair_class(&f.name) != PairClass::Raw => scan
+                Some(p) if !alone && pair_class(&f.name) != PairClass::Raw => scan
                     .files
                     .get(p as usize)
                     .map_or(f.name.as_str(), |m| m.file.name.as_str()),
@@ -828,17 +844,26 @@ mod tests {
         };
         let by_date = settings(crate::naming::FolderRule::YearDate);
         assert_eq!(
-            scan.folder_for(0, &by_date).as_deref(),
+            scan.folder_for(0, &by_date, false).as_deref(),
             Some("2026/2026-11-21")
         );
         assert_eq!(
-            scan.folder_for(1, &by_date).as_deref(),
+            scan.folder_for(1, &by_date, false).as_deref(),
             Some("2026/2026-11-21")
         );
         // 詳細をまだ読んでいないファイルは、見込みを出さない。
-        assert_eq!(scan.folder_for(2, &by_date), None);
+        assert_eq!(scan.folder_for(2, &by_date, false), None);
+        // 組の相手を取り込まないときは、自分の日時（RAW は更新日時の 11-23）。
         assert_eq!(
-            scan.folder_for(0, &settings(crate::naming::FolderRule::Source))
+            scan.folder_for(0, &by_date, true).as_deref(),
+            Some("2026/2026-11-23")
+        );
+        assert_eq!(
+            scan.folder_for(1, &by_date, true).as_deref(),
+            Some("2026/2026-11-21")
+        );
+        assert_eq!(
+            scan.folder_for(0, &settings(crate::naming::FolderRule::Source), false)
                 .as_deref(),
             Some("DCIM")
         );

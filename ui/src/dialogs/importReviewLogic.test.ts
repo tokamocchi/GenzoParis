@@ -10,9 +10,11 @@ import {
   dayLabel,
   describeImported,
   describeReview,
+  destinationFolderOf,
   destinationBreakdown,
   exposureText,
   flattenTree,
+  importsAlone,
   folderRequests,
   isUnder,
   nextDetailChunk,
@@ -288,6 +290,30 @@ describe("名前の見込みの連番", () => {
     details[1] = detail(1, "2026-11-21T07:00:00", { by_file_time: true });
     expect(sequenceRank({ ...DATA, details }, ALL, false, 3)).toBe(1);
     expect(sequenceRank({ ...DATA, details }, ALL, false, 0)).toBe(3);
+  });
+
+  it("組の相手を取り込まないときは、残るファイルだけで並べる（取り込みは選んだファイルだけで組を作る）", () => {
+    // RAW（0）は更新日時（11-23）、JPEG（1）は撮影日時 11-21 07:00。JPEG を外すと、RAW は自分の日時で並ぶ。
+    const details = DETAILS.slice();
+    details[0] = detail(0, "2026-11-23T09:00:00", { by_file_time: true });
+    details[1] = detail(1, "2026-11-21T07:00:00");
+    const data: ReviewData = {
+      ...DATA,
+      details,
+      foldersAlone: ["2026/2026-11-23", undefined, undefined, undefined, undefined, undefined],
+    };
+    const rawOnly = setFiles(ALL, [1], false);
+    expect(sequenceRank(data, rawOnly, false, 0)).toBe(3);
+    expect(sequenceRank(data, rawOnly, false, 3)).toBe(1);
+    // コピー先のフォルダも、相手を取り込まないときは自分の日時のもの。
+    expect(importsAlone(data, ALL, 0, false)).toBe(false);
+    expect(importsAlone(data, rawOnly, 0, false)).toBe(true);
+    expect(importsAlone(data, rawOnly, 2, false)).toBe(false);
+    expect(destinationFolderOf(data, ALL, 0, false)).toBe("2026/2026-11-21");
+    expect(destinationFolderOf(data, rawOnly, 0, false)).toBe("2026/2026-11-23");
+    const b = destinationBreakdown(data, rawOnly, false, "/photos", new Map());
+    const rows = flattenTree([b.root], new Set()).map((n) => `${n.name} ${n.total}`);
+    expect(rows).toEqual(["/photos 4", "2026 4", "2026-11-20 1", "2026-11-21 1", "2026-11-22 1", "2026-11-23 1"]);
   });
 });
 

@@ -23,6 +23,11 @@ export interface ReviewData {
   details: readonly (ImportSourceDetail | undefined)[];
   /** コピー先のフォルダの見込み（コピー先の中の相対パス。コピーしないとき・まだのものは undefined）。 */
   folders: readonly (string | undefined)[];
+  /**
+   * RAW と JPEG の組の相手を取り込まないときの、コピー先のフォルダの見込み（folders と違うものだけ。なければ
+   * undefined）。取り込みは選んだファイルだけで組を作るので、相手がいなければ自分の日時でフォルダが決まる。
+   */
+  foldersAlone?: readonly (string | undefined)[];
 }
 
 /** 一覧に並べる 1 つ（1 ファイルか、RAW と JPEG の組）。 */
@@ -306,6 +311,35 @@ export function countsAsImport(
   return selection.has(i) && !(skipDuplicates && data.details[i]?.imported === true);
 }
 
+/**
+ * RAW と JPEG の組の相手を取り込まないか（組でなければ false）。取り込みは、選んだファイルだけで組を作る。
+ */
+export function importsAlone(
+  data: ReviewData,
+  selection: ReviewSelection,
+  i: number,
+  skipDuplicates: boolean,
+): boolean {
+  const pair = data.files[i]?.pair ?? null;
+  return pair !== null && !countsAsImport(data, selection, pair, skipDuplicates);
+}
+
+/**
+ * コピー先のフォルダの見込み（まだなら undefined）。RAW と JPEG の組は、相手も取り込むなら組の基準の日時、
+ * 相手を取り込まないなら自分の日時で決めたもの。
+ */
+export function destinationFolderOf(
+  data: ReviewData,
+  selection: ReviewSelection,
+  i: number,
+  skipDuplicates: boolean,
+): string | undefined {
+  const folder = data.folders[i];
+  if (folder === undefined) return undefined;
+  const alone = data.foldersAlone?.[i];
+  return alone !== undefined && importsAlone(data, selection, i, skipDuplicates) ? alone : folder;
+}
+
 /** 一覧の数。 */
 export function reviewCounts(data: ReviewData, selection: ReviewSelection, skipDuplicates: boolean): ReviewCounts {
   const c: ReviewCounts = {
@@ -513,7 +547,7 @@ export function destinationBreakdown(
   let pending = 0;
   for (const f of data.files) {
     if (!countsAsImport(data, selection, f.index, skipDuplicates)) continue;
-    const folder = data.folders[f.index];
+    const folder = destinationFolderOf(data, selection, f.index, skipDuplicates);
     if (folder === undefined) {
       pending++;
       continue;
@@ -595,11 +629,16 @@ export function sequenceRank(
   const groups = reviewItems(data.files, true);
   const mine = groups.find((g) => g.members.includes(index));
   if (!mine) return 0;
-  // 並べる日時は、組の基準（コピー取り込みの Group::basis と同じ: 撮影日時の分かる最初のファイル。なければ主）の
-  // もの。RAW の撮影日時が分からず JPEG で分かる組は、JPEG の日時で並ぶ。場所は主（RAW）のもの。
+  // 取り込みは、選んだファイルだけで組を作る。並べる日時は、取り込む見込みのファイルのうち、組の基準（コピー取り込みの
+  // Group::basis と同じ: 撮影日時の分かる最初のファイル。なければ最初のファイル）のもの。場所は最初のファイルのもの。
+  // 注目しているファイルは、取り込む見込みでなくても数える（外しているファイルの名前の見込みも出すため）。
   const keyOf = (g: ReviewItem): [number, string, string] => {
-    const f = data.files[g.primary];
-    const basis = g.members.find((m) => data.details[m]?.by_file_time === false) ?? g.primary;
+    const live = g.members.filter(
+      (m) => (g === mine && m === index) || countsAsImport(data, selection, m, skipDuplicates),
+    );
+    const members = live.length > 0 ? live : g.members;
+    const basis = members.find((m) => data.details[m]?.by_file_time === false) ?? members[0];
+    const f = data.files[members[0]];
     return [f.source, whenOf(data.files[basis], data.details[basis]), f.rel_path];
   };
   const [ms, mw, mp] = keyOf(mine);

@@ -74,11 +74,13 @@ import {
   dayLabel,
   describeImported,
   describeReview,
+  destinationFolderOf,
   destinationBreakdown,
   dirOf,
   exposureText,
   flattenTree,
   folderRequests,
+  importsAlone,
   isFiltered,
   itemSelected,
   nextDetailChunk,
@@ -183,6 +185,7 @@ interface Loaded {
   files: ImportSourceFile[];
   details: (ImportSourceDetail | undefined)[];
   folders: (string | undefined)[];
+  foldersAlone: (string | undefined)[];
 }
 
 const n = (v: number) => v.toLocaleString("ja-JP");
@@ -493,7 +496,7 @@ export function ImportReview() {
         const scan = await core.scanImportSources(paths, recursive);
         if (mine !== scanSeq.current) return;
         let files = scan.files;
-        setLoaded({ scan, requested: paths.length, files, details: [], folders: [] });
+        setLoaded({ scan, requested: paths.length, files, details: [], folders: [], foldersAlone: [] });
         setSelection(selectEverything(files));
         setFocus(files.length > 0 ? files[0].index : null);
         // 一覧の続き（まとまりごと）。読んだ分は、初めの状態（選んでいる）で足す。読み終えるまでは、選ぶ・外すを
@@ -537,13 +540,17 @@ export function ImportReview() {
     setLoaded((prev) => {
       if (!prev || prev.scan.scan_id !== id) return prev;
       const next = prev.folders.slice();
-      for (const e of plan.entries) next[e.index] = e.folder;
-      return { ...prev, folders: next };
+      const alone = prev.foldersAlone.slice();
+      for (const e of plan.entries) {
+        next[e.index] = e.folder;
+        alone[e.index] = e.folder_alone ?? undefined;
+      }
+      return { ...prev, folders: next, foldersAlone: alone };
     });
   }, []);
   // 規則を変えたら、読んである詳細の分を作り直す。
   useEffect(() => {
-    setLoaded((prev) => (prev && prev.folders.length > 0 ? { ...prev, folders: [] } : prev));
+    setLoaded((prev) => (prev && prev.folders.length > 0 ? { ...prev, folders: [], foldersAlone: [] } : prev));
     const cur = loadedRef.current;
     if (planRule === null || !cur) return;
     let alive = true;
@@ -602,7 +609,12 @@ export function ImportReview() {
 
   // --- 計算 ---
   const data: ReviewData = useMemo(
-    () => ({ files: loaded?.files ?? [], details: loaded?.details ?? [], folders: loaded?.folders ?? [] }),
+    () => ({
+      files: loaded?.files ?? [],
+      details: loaded?.details ?? [],
+      folders: loaded?.folders ?? [],
+      foldersAlone: loaded?.foldersAlone ?? [],
+    }),
     [loaded],
   );
   const mergePairs = !choice.separateRawJpeg;
@@ -659,7 +671,9 @@ export function ImportReview() {
   const focusItem = position >= 0 ? visible[position] : null;
   const focusFile = focusItem ? data.files[focusItem.primary] : null;
   const focusDetail = focusItem ? data.details[focusItem.primary] : undefined;
-  const focusFolder = focusItem ? data.folders[focusItem.primary] : undefined;
+  const focusFolder = focusItem
+    ? destinationFolderOf(data, selection, focusItem.primary, choice.skipDuplicates)
+    : undefined;
   // 絞り込みで注目しているものが見えなくなったら、見えている最初のものへ移す。
   useEffect(() => {
     if (visible.length === 0) return;
@@ -690,8 +704,10 @@ export function ImportReview() {
       if (!cur) return;
       const rank = sequenceRank(cur, selectionRef.current, skipRef.current, index);
       const start = copy.rename?.sequence_start ?? 1;
+      // 組の相手を取り込まないときは、自分の日時・名前で決める（取り込みは選んだファイルだけで組を作る）。
+      const alone = importsAlone(cur, selectionRef.current, index, skipRef.current);
       core
-        .importDestinationName(id, copy, index, start + rank)
+        .importDestinationName(id, copy, index, start + rank, alone)
         .then((name) => alive && setNameGuess({ index, name }))
         .catch(() => alive && setNameGuess(null));
     }, PREVIEW_DELAY_MS);
@@ -701,7 +717,8 @@ export function ImportReview() {
     };
     // 選んでいる内容が変わると連番の見込みも変わるので、数も鍵に入れる。撮影情報を読んだ分だけ並ぶ順（仮の日時
     // → 撮影日時）も変わるので、読んだ数も鍵に入れる（読み終えたときの見込みが、取り込みの順に合う）。
-  }, [guessKey, counts.willImport, counts.detailed]);
+    // 数が同じでも選んでいるファイルが違えば連番は変わるので、選択そのもの（変えるたびに新しい集合）も鍵に入れる。
+  }, [guessKey, selection, choice.skipDuplicates, counts.detailed]);
 
   // --- 選ぶ・外す ---
   const anchor = useRef<number | null>(null);

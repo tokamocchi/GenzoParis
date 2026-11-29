@@ -1071,8 +1071,10 @@ export interface ImportSourceDetail {
 /** コピー先のフォルダの見込みの 1 件（genzo-api の ImportDestinationEntry）。 */
 export interface ImportDestinationEntry {
   index: number;
-  /** コピー先のフォルダの中の相対パス（区切りは /。コピー先そのものなら ""）。 */
+  /** コピー先のフォルダの中の相対パス（区切りは /。コピー先そのものなら ""）。組は、相手も取り込むときのもの。 */
   folder: string;
+  /** RAW と JPEG の組の相手を取り込まないときのフォルダ（folder と同じ・組でないときは null）。 */
+  folder_alone?: string | null;
 }
 
 /** コピー先のフォルダの見込み（genzo-api の ImportDestinationPlan。詳細を読んだファイルの分だけ）。 */
@@ -2277,7 +2279,14 @@ export type Command =
   | { type: "import_source_files"; scan_id: number; offset: number; limit: number }
   | { type: "import_source_details"; scan_id: number; offset: number; limit: number }
   | { type: "import_destination_plan"; scan_id: number; copy: CopySettings; offset: number; limit: number }
-  | { type: "import_destination_name"; scan_id: number; copy: CopySettings; index: number; sequence: number }
+  | {
+      type: "import_destination_name";
+      scan_id: number;
+      copy: CopySettings;
+      index: number;
+      sequence: number;
+      alone?: boolean;
+    }
   | { type: "import_destination_status"; destination: string; folders: string[] }
   | { type: "job"; job_id: number }
   | { type: "wait_job"; job_id: number; timeout_ms: number | null }

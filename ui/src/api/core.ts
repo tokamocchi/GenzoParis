@@ -239,14 +239,20 @@ export const importDestinationPlan = async (
   limit: number,
 ): Promise<ImportDestinationPlan> =>
   strip(await execute({ type: "import_destination_plan", scan_id, copy, offset, limit }, "import_destination_plan"));
-/** 1 件の、コピー先での名前の見込み（sequence は開始番号を足した後の連番）。 */
+/**
+ * 1 件の、コピー先での名前の見込み（sequence は開始番号を足した後の連番）。alone は、RAW と JPEG の組の相手を
+ * 取り込まないとき（自分の日時・名前で決める）。
+ */
 export const importDestinationName = async (
   scan_id: number,
   copy: CopySettings,
   index: number,
   sequence: number,
+  alone = false,
 ): Promise<ImportDestinationName> =>
-  strip(await execute({ type: "import_destination_name", scan_id, copy, index, sequence }, "import_destination_name"));
+  strip(
+    await execute({ type: "import_destination_name", scan_id, copy, index, sequence, alone }, "import_destination_name"),
+  );
 /** コピー先の空きと、見込みのフォルダ（コピー先の中の相対パス）がすでにあるか。 */
 export const importDestinationStatus = async (
   destination: string,

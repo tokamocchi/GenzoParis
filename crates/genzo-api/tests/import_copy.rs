@@ -1124,7 +1124,7 @@ fn sources_can_be_reviewed_before_importing() {
         ]
     );
     let name = core
-        .import_destination_name(scan.scan_id, &copy, 1, 7)
+        .import_destination_name(scan.scan_id, &copy, 1, 7, false)
         .unwrap();
     assert_eq!(
         (name.folder.as_str(), name.name.as_str()),

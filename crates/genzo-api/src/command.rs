@@ -496,6 +496,9 @@ pub enum Command {
         index: u32,
         /// 連番（開始番号を足した後の値）。
         sequence: u64,
+        /// RAW と JPEG の組の相手を取り込まないか（自分の日時・名前で決める）。
+        #[serde(default)]
+        alone: bool,
     },
     /// コピー先の空きと、見込みのフォルダがすでにあるか（[`crate::Core::import_destination_status`]。何も
     /// 作らない）。→ [`Response::ImportDestinationStatus`]
@@ -1920,8 +1923,9 @@ impl Core {
                 copy,
                 index,
                 sequence,
+                alone,
             } => R::ImportDestinationName(
-                self.import_destination_name(scan_id, &copy, index, sequence)?,
+                self.import_destination_name(scan_id, &copy, index, sequence, alone)?,
             ),
             C::ImportDestinationStatus {
                 destination,
@@ -3078,6 +3082,7 @@ mod tests {
                 },
                 index: 7,
                 sequence: 12,
+                alone: true,
             },
             Command::ImportDestinationStatus {
                 destination: "/photos".into(),
