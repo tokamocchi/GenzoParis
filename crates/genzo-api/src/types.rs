@@ -4,7 +4,7 @@
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use chrono::{DateTime, FixedOffset, Utc};
+use chrono::{DateTime, FixedOffset, NaiveDateTime, Utc};
 use genzo_model::{
     AssetId, AssetKind, CaptureTime, CollectionId, CollectionKind, ColorLabel, DevelopSettings,
     FileId, FileRole, FileStatus, Flag, FolderId, GeoBounds, GpsCoord, HistoryEntryId,
@@ -256,6 +256,21 @@ pub struct ImportOptions {
     /// 取り込む。走査し直した結果のうち、ここに挙げたファイルだけを取り込む（挙げたのに見つからないファイルは、
     /// 結果の [`ImportReport::not_registered`] に入る）。空の一覧は誤り。
     pub only: Option<Vec<String>>,
+    /// 取り込むファイルを、走査の結果の番号で選ぶ（取り込みの選別画面。IMP-10）。コアが覚えている走査の結果
+    /// （[`crate::Core::scan_import_sources`]）から、取り込むフォルダのファイルの相対パスに直して、`only` と
+    /// 同じに扱う（大きな一覧の相対パスを、画面から送り返さなくて済む）。`only` と一緒には指定できない。
+    pub only_scan: Option<ImportScanSelection>,
+}
+
+/// 走査の結果の番号で選んだファイル（[`ImportOptions::only_scan`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportScanSelection {
+    /// 走査の番号（[`ImportSourceScan::scan_id`]。覚えている走査と違えば誤り）。
+    pub scan_id: u64,
+    /// 選んだファイルの、一覧の中の番号（[`ImportSourceFile::index`]）。取り込むフォルダ（取り込み元の 1 つ）の
+    /// ファイルだけを使い、ほかの取り込み元のファイルの番号は読み飛ばす（複数の取り込み元をまとめて選んだ
+    /// 一覧を、フォルダごとの取り込みにそのまま渡せる）。
+    pub indexes: Vec<u32>,
 }
 
 /// 取り込み元のフォルダの、取り込めるファイルの 1 件（[`crate::Core::scan_import_source`]）。
@@ -273,6 +288,13 @@ pub struct ImportSourceFile {
     pub size: Option<u64>,
     /// 更新日時（UTC。読めなければ `null`。撮影日時ではない）。
     pub modified: Option<DateTime<Utc>>,
+    /// どの取り込み元のフォルダのファイルか（[`ImportSourceScan::roots`] の中の番号）。
+    #[serde(default)]
+    pub source: u32,
+    /// RAW と同時記録の JPEG の組の相手（同じフォルダで、拡張子を除いた名前が同じもの。一覧の中の番号）。
+    /// 相手がなければ `null`。
+    #[serde(default)]
+    pub pair: Option<u32>,
 }
 
 /// 取り込み元のフォルダの走査の結果（[`crate::Core::scan_import_source`]。何も登録していない）。
@@ -280,11 +302,19 @@ pub struct ImportSourceFile {
 pub struct ImportSourceScan {
     /// この走査の番号（サムネイルを引くときに渡す。走査し直すと変わる）。
     pub scan_id: u64,
-    /// 走査したフォルダ（絶対パス）。
+    /// 走査したフォルダ（絶対パス。複数のときは最初の 1 つ）。
     #[serde(serialize_with = "lossy_path")]
     pub root: PathBuf,
-    /// 取り込めるファイル（フォルダの順、その中は名前の順。上限まで）。
+    /// 走査した取り込み元のフォルダ（絶対パス。重なるフォルダは外側にまとめた後のもの。
+    /// [`ImportSourceFile::source`] はこの中の番号）。
+    #[serde(serialize_with = "lossy_path")]
+    pub roots: Vec<PathBuf>,
+    /// 取り込めるファイル（取り込み元の順、フォルダの順、その中は名前の順）。
+    /// [`crate::Core::scan_import_sources`] では最初のまとまり（[`crate::IMPORT_SCAN_PAGE`] 件まで）だけで、
+    /// 続きは [`crate::Core::import_source_files`] で取る。
     pub files: Vec<ImportSourceFile>,
+    /// コアが覚えている一覧の数（上限まで。`files` はその先頭）。
+    pub listed: u64,
     /// 見つけた、取り込めるファイルの数（上限で切り詰める前）。
     pub total: u64,
     /// 上限で切り詰めたか（そのときは、選んで取り込まずにフォルダの全体を取り込む）。
@@ -293,6 +323,77 @@ pub struct ImportSourceScan {
     pub unreadable: u64,
     /// たどらなかったシンボリックリンク・ジャンクションの数。
     pub skipped_links: u64,
+}
+
+/// 取り込み元のファイルの詳細（取り込みの選別画面。[`crate::Core::import_source_details`]）。撮影情報と、
+/// 取り込み済みの見込み。何も登録しない。
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ImportSourceDetail {
+    /// 一覧の中の番号。
+    pub index: u32,
+    /// コピー先のフォルダ・名前に使う日時（現地の時刻。撮影日時。分からなければファイルの更新日時。取り込みと
+    /// 同じ決め方）。ファイルを読めなければ `null`。
+    pub when: Option<NaiveDateTime>,
+    /// 撮影日時が分からず、ファイルの更新日時を使ったか。
+    pub by_file_time: bool,
+    /// カメラの機種（なければメーカー）。
+    pub camera: Option<String>,
+    /// レンズ名。
+    pub lens: Option<String>,
+    /// ISO 感度。
+    pub iso: Option<u32>,
+    /// 絞り値（F 値）。
+    pub aperture: Option<f32>,
+    /// シャッター速度（秒）。
+    pub shutter_s: Option<f32>,
+    /// 焦点距離（mm）。
+    pub focal_mm: Option<f32>,
+    /// 幅（画素。向きを適用する前）。
+    pub width: Option<u32>,
+    /// 高さ（画素。向きを適用する前）。
+    pub height: Option<u32>,
+    /// 動画の長さ（秒）。
+    pub duration_s: Option<f64>,
+    /// 取り込み済みの見込み: クイックハッシュ（大きさ ＋ 先頭と末尾）と大きさが同じ、見つからない状態でない
+    /// 登録済みのファイルがある（全体の照合はしない。確定は取り込みのとき）。
+    pub imported: bool,
+    /// 読めなかった理由（ファイル・撮影情報）。読めていれば `null`。
+    pub error: Option<String>,
+}
+
+/// コピー先のフォルダの見込みの 1 件（[`ImportDestinationPlan`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportDestinationEntry {
+    /// 一覧の中の番号。
+    pub index: u32,
+    /// コピー先のフォルダの中の相対パス（区切りは `/`。コピー先そのものなら空文字列）。
+    pub folder: String,
+}
+
+/// コピー先のフォルダの見込み（取り込みの選別画面。[`crate::Core::import_destination_plan`]）。詳細
+/// （[`ImportSourceDetail`]）を読んだファイルの分だけが入る。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportDestinationPlan {
+    /// 1 件ごとのコピー先のフォルダ。
+    pub entries: Vec<ImportDestinationEntry>,
+}
+
+/// コピー先の状態（取り込みの選別画面。[`crate::Core::import_destination_status`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportDestinationStatus {
+    /// コピー先のフォルダのあるドライブの空き（バイト。分からなければ `null`）。
+    pub free_bytes: Option<u64>,
+    /// 渡したフォルダ（コピー先の中の相対パス）が、すでにあるか（渡した順）。
+    pub existing: Vec<bool>,
+}
+
+/// コピー先での名前の見込み（取り込みの選別画面。[`crate::Core::import_destination_name`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportDestinationName {
+    /// コピー先のフォルダの中の相対パス（区切りは `/`）。
+    pub folder: String,
+    /// ファイル名の見込み（連番・名前の衝突の回避で、取り込みのときに変わりうる）。
+    pub name: String,
 }
 
 /// コピー取り込みの設定（IMP-02・IMP-03。04 の 3.12 節）。

@@ -9,6 +9,7 @@
 //! | `genzo://localhost/tile/{z}/{x}/{y}` / `http://genzo.localhost/tile/...` | 地図のタイル（PNG。オンラインの地図が有効なときだけ。LIB-21。[`reply_tile`]） |
 //! | `genzo://localhost/scrub/{variant_id}/{index}` / `http://genzo.localhost/scrub/...` | 動画のスクラブ表示のフレーム（VID-05。JPEG。`index` は 0 から genzo-api の `SCRUB_FRAMES` − 1。利用者の ffmpeg で作る。作っている間のほかの要求は 503） |
 //! | `genzo://localhost/import-thumb/{scan_id}/{index}` / `http://genzo.localhost/import-thumb/...` | 取り込む前の選択の、取り込み元のファイルのサムネイル（JPEG。コアが覚えている走査の結果の番号で指定する。パスは受け取らない。genzo-api の `Core::import_source_thumbnail`） |
+//! | `genzo://localhost/import-preview/{scan_id}/{index}` / `http://genzo.localhost/import-preview/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの大きいプレビュー（JPEG。長辺 2560。番号で指定する。パスは受け取らない） |
 //!
 //! 動画（[`reply_media`]）:
 //!
@@ -167,6 +168,13 @@ pub enum Route {
         /// 一覧の中の番号。
         index: u32,
     },
+    /// 取り込みの選別画面の、取り込み元のファイルの大きいプレビュー（走査の番号と、一覧の中の番号）。
+    ImportPreview {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 一覧の中の番号。
+        index: u32,
+    },
     /// 地図のタイル（ズーム `z` の `(x, y)`。オンラインの地図が有効なときだけ。カタログによらない）。
     Tile {
         /// ズーム。
@@ -194,15 +202,16 @@ pub fn parse(path: &str) -> Option<Route> {
             index,
         });
     }
-    if kind == "import-thumb" {
+    if kind == "import-thumb" || kind == "import-preview" {
         // 10 進の数字だけ（符号・空は受け付けない）。
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let scan_id = parts.next().filter(|s| digits(s))?.parse().ok()?;
         let index = parts.next().filter(|s| digits(s))?.parse().ok()?;
-        return parts
-            .next()
-            .is_none()
-            .then_some(Route::ImportThumb { scan_id, index });
+        return parts.next().is_none().then_some(if kind == "import-thumb" {
+            Route::ImportThumb { scan_id, index }
+        } else {
+            Route::ImportPreview { scan_id, index }
+        });
     }
     let id: i64 = parts.next()?.parse().ok()?;
     if parts.next().is_some() || id <= 0 {
@@ -572,6 +581,14 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
                 Reply::empty(error_status(&e))
             }
         },
+        Route::ImportPreview { scan_id, index } => match core.import_source_preview(scan_id, index)
+        {
+            Ok(jpeg) => Reply::jpeg(jpeg, false),
+            Err(e) => {
+                tracing::debug!(%e, scan_id, index, "取り込み元のプレビューを返せない");
+                Reply::empty(error_status(&e))
+            }
+        },
         Route::Video(_) | Route::VideoProxy(_) | Route::Tile { .. } => {
             unreachable!("上で返した")
         }
@@ -776,6 +793,16 @@ mod tests {
         assert_eq!(parse("/scrub/12"), None);
         assert_eq!(parse("/scrub/12/-1"), None);
         assert_eq!(parse("/scrub/12/1/2"), None);
+        assert_eq!(
+            parse("/import-preview/3/12"),
+            Some(Route::ImportPreview {
+                scan_id: 3,
+                index: 12
+            })
+        );
+        assert_eq!(parse("/import-preview/3"), None);
+        assert_eq!(parse("/import-preview/3/-1"), None);
+        assert_eq!(parse("/import-preview/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3"), None);
         assert_eq!(parse("/import-thumb/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3/-1"), None);

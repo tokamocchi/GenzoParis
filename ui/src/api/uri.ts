@@ -31,6 +31,14 @@ export function importThumbUrl(scanId: number, index: number): string {
   return `${base()}/import-thumb/${scanId}/${index}`;
 }
 
+/**
+ * 取り込みの選別画面の、取り込み元のファイルの大きいプレビュー（長辺 2560。走査の番号と、一覧の中の番号。
+ * genzo-app の protocol.rs の import-preview）。
+ */
+export function importPreviewUrl(scanId: number, index: number): string {
+  return `${base()}/import-preview/${scanId}/${index}`;
+}
+
 /** 動画のスクラブ表示のフレーム（VID-05。`index` は 0 から SCRUB_FRAMES − 1。genzo-app の protocol.rs の scrub）。 */
 export function scrubUrl(id: VariantId, index: number): string {
   return `${base()}/scrub/${id}/${index}`;

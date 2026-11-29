@@ -989,6 +989,18 @@ export interface ImportOptions {
    * すべてを取り込む。空の一覧はコアが誤りにする。
    */
   only?: string[] | null;
+  /**
+   * 取り込むファイルを、走査の結果の番号で選ぶ（取り込みの選別画面。IMP-10）。コアが、取り込むフォルダの
+   * ファイルの相対パスに直す（ほかの取り込み元のファイルの番号は読み飛ばす）。only と一緒には指定できない。
+   */
+  only_scan?: ImportScanSelection | null;
+}
+
+/** 走査の結果の番号で選んだファイル（genzo-api の ImportScanSelection）。 */
+export interface ImportScanSelection {
+  scan_id: number;
+  /** 選んだファイルの、一覧の中の番号。 */
+  indexes: number[];
 }
 
 /** 取り込み元のフォルダの、取り込めるファイルの 1 件（genzo-api の ImportSourceFile）。 */
@@ -1002,20 +1014,84 @@ export interface ImportSourceFile {
   size: number | null;
   /** 更新日時（UTC。RFC 3339。撮影日時ではない）。 */
   modified: string | null;
+  /** どの取り込み元のフォルダのファイルか（ImportSourceScan の roots の中の番号）。 */
+  source: number;
+  /** RAW と同時記録の JPEG の組の相手（一覧の中の番号。なければ null）。 */
+  pair: number | null;
 }
 
 /** 取り込み元のフォルダの走査の結果（genzo-api の ImportSourceScan。何も登録していない）。 */
 export interface ImportSourceScan {
   /** この走査の番号（サムネイルの URI に使う。走査し直すと変わる）。 */
   scan_id: number;
+  /** 走査したフォルダ（複数のときは最初の 1 つ）。 */
   root: string;
+  /** 走査した取り込み元のフォルダ（重なるフォルダは外側にまとめた後のもの）。 */
+  roots: string[];
+  /** 取り込めるファイル（scan_import_sources では最初のまとまりだけ。続きは import_source_files）。 */
   files: ImportSourceFile[];
+  /** コアが覚えている一覧の数（上限まで。files はその先頭）。 */
+  listed: number;
   /** 見つけた、取り込めるファイルの数（切り詰める前）。 */
   total: number;
   /** 多すぎて切り詰めたか（そのときは選んで取り込めない）。 */
   truncated: boolean;
   unreadable: number;
   skipped_links: number;
+}
+
+/**
+ * 取り込み元のファイルの詳細（取り込みの選別画面。genzo-api の ImportSourceDetail）。撮影情報と、取り込み済みの
+ * 見込み。
+ */
+export interface ImportSourceDetail {
+  index: number;
+  /**
+   * コピー先のフォルダ・名前に使う日時（現地の時刻。"2026-11-21T10:42:07"。撮影日時。分からなければファイルの
+   * 更新日時）。ファイルを読めなければ null。
+   */
+  when: string | null;
+  /** 撮影日時が分からず、ファイルの更新日時を使ったか。 */
+  by_file_time: boolean;
+  camera: string | null;
+  lens: string | null;
+  iso: number | null;
+  aperture: number | null;
+  shutter_s: number | null;
+  focal_mm: number | null;
+  width: number | null;
+  height: number | null;
+  duration_s: number | null;
+  /** 取り込み済みの見込み（クイックハッシュと大きさが同じ登録済みのファイルがある。確定は取り込みのとき）。 */
+  imported: boolean;
+  /** 読めなかった理由（読めていれば null）。 */
+  error: string | null;
+}
+
+/** コピー先のフォルダの見込みの 1 件（genzo-api の ImportDestinationEntry）。 */
+export interface ImportDestinationEntry {
+  index: number;
+  /** コピー先のフォルダの中の相対パス（区切りは /。コピー先そのものなら ""）。 */
+  folder: string;
+}
+
+/** コピー先のフォルダの見込み（genzo-api の ImportDestinationPlan。詳細を読んだファイルの分だけ）。 */
+export interface ImportDestinationPlan {
+  entries: ImportDestinationEntry[];
+}
+
+/** コピー先の状態（genzo-api の ImportDestinationStatus）。 */
+export interface ImportDestinationStatus {
+  /** コピー先のドライブの空き（バイト。分からなければ null）。 */
+  free_bytes: number | null;
+  /** 渡したフォルダが、すでにあるか（渡した順）。 */
+  existing: boolean[];
+}
+
+/** コピー先での名前の見込み（genzo-api の ImportDestinationName）。 */
+export interface ImportDestinationName {
+  folder: string;
+  name: string;
 }
 
 /** コピー先のフォルダの規則（genzo-api の FolderRule）。 */
@@ -2197,6 +2273,12 @@ export interface SmartRule {
 export type Command =
   | { type: "import_folder"; path: string; recursive: boolean; options?: ImportOptions }
   | { type: "scan_import_source"; path: string; recursive: boolean }
+  | { type: "scan_import_sources"; paths: string[]; recursive: boolean }
+  | { type: "import_source_files"; scan_id: number; offset: number; limit: number }
+  | { type: "import_source_details"; scan_id: number; offset: number; limit: number }
+  | { type: "import_destination_plan"; scan_id: number; copy: CopySettings; offset: number; limit: number }
+  | { type: "import_destination_name"; scan_id: number; copy: CopySettings; index: number; sequence: number }
+  | { type: "import_destination_status"; destination: string; folders: string[] }
   | { type: "job"; job_id: number }
   | { type: "wait_job"; job_id: number; timeout_ms: number | null }
   | { type: "cancel_job"; job_id: number }
@@ -2498,6 +2580,11 @@ export type Response =
   | ({ type: "location_edit_plan" } & LocationEditPlan)
   | ({ type: "gpx_location_plan" } & GpxLocationPlan)
   | ({ type: "import_source" } & ImportSourceScan)
+  | { type: "import_source_files"; files: ImportSourceFile[] }
+  | { type: "import_source_details"; details: ImportSourceDetail[] }
+  | ({ type: "import_destination_plan" } & ImportDestinationPlan)
+  | ({ type: "import_destination_name" } & ImportDestinationName)
+  | ({ type: "import_destination_status" } & ImportDestinationStatus)
   | { type: "location_edits"; edits: LocationEditInfo[] }
   | { type: "location_undone"; undone: LocationUndo | null }
   | ({ type: "timeline" } & Timeline)

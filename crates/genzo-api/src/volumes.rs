@@ -29,6 +29,7 @@ use crate::error::ApiError;
 use crate::paths::{PATH_VOLUME_PREFIX, VolumePath, join_rel, split_volume};
 
 pub use os::OsVolume as VolumeIdentity;
+pub(crate) use os::free_space;
 
 /// ボリュームの問い合わせ（[`crate::CoreHooks::volumes`]。テストでは偽物に差し替えて、ドライブの付け外し・
 /// マウント先の変化を確かめる）。

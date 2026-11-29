@@ -1,39 +1,90 @@
-//! 取り込む前の選択（IMP-02 の残り。implementation_status の「v1 の残り」No.9）: 取り込み元のフォルダの写真・動画を
-//! 一覧にし、サムネイルを見て、取り込むファイルを選べるようにする。
+//! 取り込む前の選択（IMP-02 の残り）と、取り込みの選別画面（IMP-10。`docs/import_review_design.md`）: 取り込み元の
+//! フォルダの写真・動画を一覧にし、サムネイル・撮影情報・コピー先の見込みを見て、取り込むファイルを選べるように
+//! する。ここにある処理は、どれも**何も登録しない・何も書かない**（元のファイルも、コピー先も、カタログも）。
 //!
-//! - [`Core::scan_import_source`] は、フォルダを走査して、取り込める写真・動画の一覧を返す（何も登録しない。走査の
-//!   規則は取り込みと同じ: 隠しファイル・リンク・アプリのデータのフォルダを飛ばす。`import` の `scan`）。多すぎる
-//!   ときは先頭の [`MAX_IMPORT_SCAN_FILES`] 件までにして、切り詰めたことを知らせる（その場合、選んで取り込む
-//!   ことはできず、フォルダの全体を取り込む）。結果はコアが覚える（最後の 1 回分だけ）。
-//! - [`Core::import_source_thumbnail`] は、覚えている一覧の 1 件のサムネイル（ワーカーで作る JPEG。RAW は埋め込みの
-//!   JPEG、動画は代表フレーム。取り込みのときのサムネイルと同じ作り方）。**一覧の番号で指定する**（パスを
-//!   受け取らない。画面からは、走査したフォルダの中の、取り込めるファイルしか読めない）。キャッシュには保存しない
-//!   （まだカタログにないファイルなので）。
-//! - 選んだファイルだけを取り込むには、取り込みの設定の [`crate::ImportOptions::only`] に、一覧の
-//!   [`ImportSourceFile::rel_path`] を渡す（走査し直した結果のうち、渡したものだけを取り込む。なくなっていた
-//!   ファイルは、結果の「登録しなかったファイル」に入る）。
+//! - [`Core::scan_import_sources`] は、取り込み元のフォルダ（複数でもよい）を走査して、取り込める写真・動画の一覧を
+//!   作る（走査の規則は取り込みと同じ: 隠しファイル・リンク・アプリのデータのフォルダを飛ばす。`import` の
+//!   `scan`）。重なるフォルダ（あるフォルダが別のフォルダの中にある）は、外側のフォルダにまとめる（同じファイルを
+//!   2 回並べない）。多すぎるときは先頭の [`MAX_IMPORT_SCAN_FILES`] 件までにして、切り詰めたことを知らせる（その
+//!   場合、選んで取り込むことはできず、フォルダの全体を取り込む）。結果はコアが覚える（最後の 1 回分だけ）。
+//!   応答に入れる一覧は最初のまとまり（[`IMPORT_SCAN_PAGE`] 件）だけで、続きは [`Core::import_source_files`] で
+//!   取る（大きな一覧を 1 回の応答に入れない）。[`Core::scan_import_source`] は 1 つのフォルダの一覧の全体を返す
+//!   （CLI など）。
+//! - [`Core::import_source_thumbnail`]・[`Core::import_source_preview`] は、覚えている一覧の 1 件のサムネイル
+//!   （長辺 320）・大きいプレビュー（長辺 2560）。ワーカーで作る JPEG（RAW は埋め込みの JPEG、動画は代表フレーム。
+//!   取り込みのときのサムネイルと同じ作り方）。**一覧の番号で指定する**（パスを受け取らない。画面からは、走査した
+//!   フォルダの中の、取り込めるファイルしか読めない）。キャッシュには保存しない（まだカタログにないファイルなので）。
+//! - [`Core::import_source_details`] は、一覧の範囲の撮影情報（撮影日時・カメラ・レンズ・露出・画素数・動画の
+//!   長さ）と、**取り込み済みの見込み**を返す。見込みは、クイックハッシュ（大きさ ＋ 先頭と末尾の 64 KiB）と
+//!   大きさが同じ、見つからない状態でない登録済みのファイルがあること（全体の照合はしない。読むのは 1 ファイルに
+//!   つき最大 128 KiB。確定は取り込みのときの照合。IMP-04）。読んだ結果は覚えておく（同じ範囲を頼み直しても
+//!   読み直さない）。
+//! - [`Core::import_destination_plan`] は、詳細を読んだファイルの、コピー先のフォルダの見込み（取り込みと同じ
+//!   [`crate::naming::FolderRule::folder_for`] で決める。RAW と JPEG の組は、取り込みと同じく組の基準の日時を
+//!   使う）。[`Core::import_destination_name`] は 1 件の名前の見込み（連番は画面が数えて渡す。名前の衝突の回避は
+//!   しない）。[`Core::import_destination_status`] は、コピー先の空きと、見込みのフォルダがすでにあるか。
+//! - 選んだファイルだけを取り込むには、取り込みの設定の [`crate::ImportOptions::only`] に一覧の
+//!   [`ImportSourceFile::rel_path`] を渡すか、[`crate::ImportOptions::only_scan`] に走査の番号と一覧の番号を渡す
+//!   （走査し直した結果のうち、渡したものだけを取り込む。なくなっていたファイルは、結果の「登録しなかった
+//!   ファイル」に入る）。
 
-use std::path::{Path, PathBuf};
+use std::collections::HashMap;
+use std::path::{Component, Path, PathBuf};
+use std::time::SystemTime;
 
+use chrono::NaiveDateTime;
+use genzo_catalog::text::path_key;
+use genzo_catalog::{FileFacts, MediaMetadata, PairClass, pair_class};
 use genzo_jobs::CancellationToken;
 use genzo_media::CacheSpec;
-use genzo_model::AssetKind;
-use genzo_worker::Lane;
+use genzo_model::{AssetKind, FileStatus, FolderId};
+use genzo_worker::{Lane, WorkerClientError};
 
-use crate::core::Core;
+use crate::copy_import::{camera_of, date_for, is_inside};
+use crate::core::{Core, Inner};
 use crate::error::ApiError;
-use crate::import::{excluded_dirs, scan};
+use crate::import::{ProbeTarget, excluded_dirs, parallel_map, probe_request, scan};
+use crate::naming::{NameInput, join_extension, render_stem, split_extension};
 use crate::paths::absolute_lexical;
-use crate::types::{ImportSourceFile, ImportSourceScan};
+use crate::types::{
+    CopySettings, ImportDestinationEntry, ImportDestinationName, ImportDestinationPlan,
+    ImportDestinationStatus, ImportScanSelection, ImportSourceDetail, ImportSourceFile,
+    ImportSourceScan,
+};
 
-/// 一覧に入れるファイルの数の上限（**仮置き**: 5,000。応答の大きさと画面の一覧の重さを抑える）。
-pub const MAX_IMPORT_SCAN_FILES: usize = 5_000;
+/// 一覧に入れるファイルの数の上限（**仮置き**: 50,000。コアが覚える一覧と、画面の一覧の重さを抑える。取り込みの
+/// 選別画面の一覧は仮想スクロール）。
+pub const MAX_IMPORT_SCAN_FILES: usize = 50_000;
 
-/// 覚えている走査の結果（サムネイルを番号で引くため）。
+/// 一覧を返すまとまりの大きさ（**仮置き**: 2,000 件。[`Core::scan_import_sources`] の応答に入れる数と、
+/// [`Core::import_source_files`]・[`Core::import_destination_plan`] が 1 回に返す数の上限）。
+pub const IMPORT_SCAN_PAGE: usize = 2_000;
+
+/// 詳細を 1 回に読む数の上限（**仮置き**: 256 件。1 回の呼び出しが長くかかりすぎないように）。
+pub const MAX_IMPORT_DETAIL_BATCH: usize = 256;
+
+/// コピー先の状態を確かめるフォルダの数の上限（**仮置き**: 10,000）。
+pub const MAX_IMPORT_STATUS_FOLDERS: usize = 10_000;
+
+/// 取り込み元のフォルダの数の上限（**仮置き**: 64）。
+pub const MAX_IMPORT_SOURCES: usize = 64;
+
+/// 覚えている一覧の 1 件。
+#[derive(Debug)]
+struct StoredFile {
+    path: PathBuf,
+    file: ImportSourceFile,
+    /// 読んだ詳細（[`Core::import_source_details`]）。
+    detail: Option<ImportSourceDetail>,
+}
+
+/// 覚えている走査の結果（サムネイル・詳細を番号で引くため）。
 #[derive(Debug)]
 pub(crate) struct StoredImportScan {
     id: u64,
-    files: Vec<(PathBuf, AssetKind)>,
+    roots: Vec<PathBuf>,
+    truncated: bool,
+    files: Vec<StoredFile>,
 }
 
 /// 取り込み元のフォルダからの相対パス（区切りは `/`）。フォルダの外・UTF-8 で表せなければ `None`。
@@ -42,94 +93,609 @@ pub(crate) fn rel_path_of(root: &Path, path: &Path) -> Option<String> {
     let mut parts = Vec::new();
     for c in rel.components() {
         match c {
-            std::path::Component::Normal(s) => parts.push(s.to_str()?),
+            Component::Normal(s) => parts.push(s.to_str()?),
             _ => return None,
         }
     }
     (!parts.is_empty()).then(|| parts.join("/"))
 }
 
+/// 相対パス（区切りは `/`）の、フォルダの部分（ファイルが取り込み元の直下なら空文字列）。
+fn dir_of_rel(rel_path: &str) -> &str {
+    rel_path.rsplit_once('/').map_or("", |(dir, _)| dir)
+}
+
+/// 重なる取り込み元をまとめる: 同じフォルダは 1 つにし、サブフォルダも走査するときは、別の取り込み元の中にある
+/// フォルダを除く（外側のフォルダの走査に含まれるため）。順は渡した順のまま。
+fn merge_roots(roots: Vec<PathBuf>, recursive: bool) -> Vec<PathBuf> {
+    let same = |a: &Path, b: &Path| {
+        a == b
+            || matches!(
+                (std::fs::canonicalize(a), std::fs::canonicalize(b)),
+                (Ok(x), Ok(y)) if x == y
+            )
+    };
+    let mut unique: Vec<PathBuf> = Vec::new();
+    for r in roots {
+        if !unique.iter().any(|u| same(u, &r)) {
+            unique.push(r);
+        }
+    }
+    if !recursive {
+        return unique;
+    }
+    let all = unique.clone();
+    unique.retain(|r| !all.iter().any(|outer| is_inside(r, outer)));
+    unique
+}
+
+/// RAW と同時記録の JPEG の組の相手を入れる（同じ取り込み元の同じフォルダで、拡張子を除いた名前の比較キーが
+/// 同じもの。1 つの RAW に 1 つの JPEG。コピー取り込みの `make_groups` と同じ規則）。
+fn mark_pairs(files: &mut [StoredFile]) {
+    let key = |f: &ImportSourceFile| {
+        let (stem, _) = split_extension(&f.name);
+        (f.source, dir_of_rel(&f.rel_path).to_owned(), path_key(stem))
+    };
+    let mut raw_of: HashMap<(u32, String, String), usize> = HashMap::new();
+    let mut jpeg_of: HashMap<(u32, String, String), usize> = HashMap::new();
+    for (i, f) in files.iter().enumerate() {
+        match pair_class(&f.file.name) {
+            PairClass::Raw => {
+                raw_of.entry(key(&f.file)).or_insert(i);
+            }
+            PairClass::Jpeg => {
+                jpeg_of.entry(key(&f.file)).or_insert(i);
+            }
+            PairClass::Other => {}
+        }
+    }
+    for (k, &r) in &raw_of {
+        if let Some(&j) = jpeg_of.get(k) {
+            files[r].file.pair = Some(j as u32);
+            files[j].file.pair = Some(r as u32);
+        }
+    }
+}
+
+/// 読むファイル（ロックの外で使う写し）。
+struct DetailTask {
+    index: u32,
+    path: PathBuf,
+    kind: AssetKind,
+    name: String,
+}
+
+/// 1 件の詳細を読む（撮影情報と、取り込み済みの見込み）。取り消し・ワーカーを起動できない場合は `Err`。
+fn read_detail(inner: &Inner, t: &DetailTask) -> Result<ImportSourceDetail, ApiError> {
+    let mut detail = ImportSourceDetail {
+        index: t.index,
+        when: None,
+        by_file_time: false,
+        camera: None,
+        lens: None,
+        iso: None,
+        aperture: None,
+        shutter_s: None,
+        focal_mm: None,
+        width: None,
+        height: None,
+        duration_s: None,
+        imported: false,
+        error: None,
+    };
+    let facts = match FileFacts::read(&t.path) {
+        Ok(f) => f,
+        Err(e) => {
+            detail.error = Some(format!("ファイルを読めません: {e}"));
+            return Ok(detail);
+        }
+    };
+    let mtime = std::fs::metadata(&t.path)
+        .and_then(|m| m.modified())
+        .unwrap_or(SystemTime::UNIX_EPOCH);
+    // 取り込み済みの見込み（クイックハッシュと大きさが同じ登録済みのファイル。全体は読まない）。
+    detail.imported = inner.with_catalog(|c| {
+        Ok(c.files_with_quick_hash(&facts.quick_hash)?
+            .into_iter()
+            .any(|rec| rec.status != FileStatus::Missing && rec.facts.size == facts.size))
+    })?;
+    let pool = inner.pool()?;
+    let offset = inner.default_offset();
+    let target = ProbeTarget {
+        path: &t.path,
+        kind: t.kind,
+        folder: FolderId::new(0),
+        name: &t.name,
+    };
+    let request = match probe_request(
+        &pool,
+        &target,
+        facts,
+        offset,
+        Lane::Batch,
+        &CancellationToken::new(),
+    ) {
+        Ok(r) => r,
+        Err(WorkerClientError::Cancelled) => return Err(ApiError::Cancelled),
+        Err(e) => return Err(e.into()),
+    };
+    let (when, by_file_time) = date_for(&request, mtime, offset);
+    detail.when = Some(when);
+    detail.by_file_time = by_file_time;
+    detail.error = request.error.clone();
+    match &request.metadata {
+        MediaMetadata::Photo(p) => {
+            detail.camera = camera_of(&request);
+            detail.lens = p.lens.clone().filter(|s| !s.trim().is_empty());
+            detail.iso = p.iso;
+            detail.aperture = p.aperture;
+            detail.shutter_s = p.shutter_s;
+            detail.focal_mm = p.focal_mm;
+            detail.width = p.width;
+            detail.height = p.height;
+        }
+        MediaMetadata::Video(v) => {
+            detail.camera = v
+                .model
+                .as_deref()
+                .or(v.make.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned);
+            detail.width = v.width;
+            detail.height = v.height;
+            detail.duration_s = v.duration_s;
+        }
+        MediaMetadata::None => {}
+    }
+    Ok(detail)
+}
+
+impl StoredImportScan {
+    /// 組の基準（フォルダ・名前に使う日時とカメラ。コピー取り込みの `Group::basis` と同じ: 主（RAW）と相手のうち、
+    /// 撮影日時の分かる最初のもの。なければ主）。`index` の詳細をまだ読んでいなければ `None`。相手の詳細を
+    /// まだ読んでいなければ、自分の詳細を使う（見込み）。
+    fn basis(&self, index: usize) -> Option<&ImportSourceDetail> {
+        let f = self.files.get(index)?;
+        let own = f.detail.as_ref()?;
+        let Some(pair) = f.file.pair.map(|p| p as usize) else {
+            return Some(own);
+        };
+        let Some(other) = self.files.get(pair).and_then(|p| p.detail.as_ref()) else {
+            return Some(own);
+        };
+        // 主は RAW（組の最初）。
+        let (first, second) = if pair_class(&f.file.name) == PairClass::Raw {
+            (own, other)
+        } else {
+            (other, own)
+        };
+        Some(if !first.by_file_time || second.by_file_time {
+            first
+        } else {
+            second
+        })
+    }
+
+    /// コピー先のフォルダの中の相対パスの見込み。
+    fn folder_for(&self, index: usize, settings: &CopySettings) -> Option<String> {
+        let when = self.basis(index)?.when?;
+        // 組は同じフォルダにあるので、元のフォルダは自分のもので決まる。
+        let source_rel = dir_of_rel(&self.files[index].file.rel_path);
+        Some(settings.folder_rule.folder_for(when, source_rel))
+    }
+}
+
 impl Core {
-    /// 取り込み元のフォルダを走査して、取り込める写真・動画の一覧を返す（何も登録しない。モジュールの doc）。
+    /// 取り込み元のフォルダ（複数でもよい）を走査して、取り込める写真・動画の一覧を作る（何も登録しない。
+    /// モジュールの doc）。応答の一覧は最初のまとまり（[`IMPORT_SCAN_PAGE`] 件）だけ。
     ///
-    /// エラー: フォルダを読めなければ [`ApiError::FileAccess`]、フォルダでない・アプリのデータのフォルダなら
-    /// [`ApiError::InvalidArgument`]。
+    /// エラー: フォルダを読めなければ [`ApiError::FileAccess`]、フォルダでない・アプリのデータのフォルダ・
+    /// フォルダが多すぎる・ないなら [`ApiError::InvalidArgument`]。
+    pub fn scan_import_sources(
+        &self,
+        paths: &[PathBuf],
+        recursive: bool,
+    ) -> Result<ImportSourceScan, ApiError> {
+        self.scan_sources(paths, recursive, IMPORT_SCAN_PAGE)
+    }
+
+    /// 1 つの取り込み元のフォルダを走査して、取り込める写真・動画の一覧の全体を返す（何も登録しない。
+    /// [`Core::scan_import_sources`] と同じ走査で、応答に一覧の全体を入れる）。
     pub fn scan_import_source(
         &self,
         path: &Path,
         recursive: bool,
     ) -> Result<ImportSourceScan, ApiError> {
+        self.scan_sources(&[path.to_path_buf()], recursive, usize::MAX)
+    }
+
+    fn scan_sources(
+        &self,
+        paths: &[PathBuf],
+        recursive: bool,
+        page: usize,
+    ) -> Result<ImportSourceScan, ApiError> {
         let inner = &self.inner;
         inner.check_open()?;
-        let root = absolute_lexical(path)?;
-        let meta = std::fs::metadata(&root).map_err(|e| ApiError::FileAccess {
-            path: root.clone(),
-            message: e.to_string(),
-        })?;
-        if !meta.is_dir() {
+        if paths.is_empty() {
+            return Err(ApiError::InvalidArgument(
+                "取り込むフォルダを指定してください".to_owned(),
+            ));
+        }
+        if paths.len() > MAX_IMPORT_SOURCES {
             return Err(ApiError::InvalidArgument(format!(
-                "フォルダではありません: {}",
-                root.display()
+                "取り込むフォルダが多すぎます（{MAX_IMPORT_SOURCES} 個まで）"
             )));
         }
         let excluded = excluded_dirs(inner);
-        if excluded.contains(&root, std::fs::canonicalize(&root).ok().as_deref()) {
-            return Err(ApiError::InvalidArgument(format!(
-                "アプリのデータのフォルダ（プレビューのキャッシュ・バックアップ）は取り込めません: {}",
-                root.display()
-            )));
+        let mut roots = Vec::with_capacity(paths.len());
+        for path in paths {
+            let root = absolute_lexical(path)?;
+            let meta = std::fs::metadata(&root).map_err(|e| ApiError::FileAccess {
+                path: root.clone(),
+                message: e.to_string(),
+            })?;
+            if !meta.is_dir() {
+                return Err(ApiError::InvalidArgument(format!(
+                    "フォルダではありません: {}",
+                    root.display()
+                )));
+            }
+            if excluded.contains(&root, std::fs::canonicalize(&root).ok().as_deref()) {
+                return Err(ApiError::InvalidArgument(format!(
+                    "アプリのデータのフォルダ（プレビューのキャッシュ・バックアップ）は取り込めません: {}",
+                    root.display()
+                )));
+            }
+            roots.push(root);
         }
-        // 走査の相対パスは使わない（ここでは取り込み元のフォルダからの相対パスを求め直す）。
-        let scanned = scan(&root, "", recursive, &excluded, &CancellationToken::new());
-        let total = scanned.files.len() as u64;
-        let mut files = Vec::new();
-        let mut stored = Vec::new();
-        for c in scanned.files.into_iter().take(MAX_IMPORT_SCAN_FILES) {
-            let Some(rel_path) = rel_path_of(&root, &c.path) else {
-                continue;
-            };
-            let meta = std::fs::metadata(&c.path).ok();
-            files.push(ImportSourceFile {
-                index: stored.len() as u32,
-                rel_path,
-                name: c.name,
-                kind: c.kind,
-                size: meta.as_ref().map(std::fs::Metadata::len),
-                modified: meta
-                    .and_then(|m| m.modified().ok())
-                    .map(chrono::DateTime::<chrono::Utc>::from),
-            });
-            stored.push((c.path, c.kind));
+        let roots = merge_roots(roots, recursive);
+        let mut total = 0u64;
+        let mut unreadable = 0u64;
+        let mut skipped_links = 0u64;
+        let mut stored: Vec<StoredFile> = Vec::new();
+        for (source, root) in roots.iter().enumerate() {
+            // 走査の相対パスは使わない（ここでは取り込み元のフォルダからの相対パスを求め直す）。
+            let scanned = scan(root, "", recursive, &excluded, &CancellationToken::new());
+            total += scanned.files.len() as u64;
+            unreadable += scanned.unreadable.len() as u64;
+            skipped_links += scanned.skipped_links;
+            for c in scanned.files {
+                if stored.len() >= MAX_IMPORT_SCAN_FILES {
+                    break;
+                }
+                let Some(rel_path) = rel_path_of(root, &c.path) else {
+                    continue;
+                };
+                let meta = std::fs::metadata(&c.path).ok();
+                stored.push(StoredFile {
+                    file: ImportSourceFile {
+                        index: stored.len() as u32,
+                        rel_path,
+                        name: c.name,
+                        kind: c.kind,
+                        size: meta.as_ref().map(std::fs::Metadata::len),
+                        modified: meta
+                            .and_then(|m| m.modified().ok())
+                            .map(chrono::DateTime::<chrono::Utc>::from),
+                        source: source as u32,
+                        pair: None,
+                    },
+                    path: c.path,
+                    detail: None,
+                });
+            }
         }
+        mark_pairs(&mut stored);
+        let truncated = total > stored.len() as u64;
+        let listed = stored.len() as u64;
+        let files: Vec<ImportSourceFile> =
+            stored.iter().take(page).map(|f| f.file.clone()).collect();
         let scan_id = {
             let mut slot = inner.import_scan.lock();
             let id = slot.as_ref().map_or(1, |s| s.id + 1);
-            *slot = Some(StoredImportScan { id, files: stored });
+            *slot = Some(StoredImportScan {
+                id,
+                roots: roots.clone(),
+                truncated,
+                files: stored,
+            });
             id
         };
         Ok(ImportSourceScan {
             scan_id,
-            root,
-            truncated: total > files.len() as u64,
-            total,
+            root: roots[0].clone(),
+            roots,
             files,
-            unreadable: scanned.unreadable.len() as u64,
-            skipped_links: scanned.skipped_links,
+            listed,
+            truncated,
+            total,
+            unreadable,
+            skipped_links,
         })
     }
 
-    /// 覚えている走査の結果（[`Core::scan_import_source`]）の `index` 番目のファイルのサムネイル（JPEG。長辺 320）。
+    /// 覚えている走査の結果を使う（走査が新しいものに変わっていれば [`ApiError::NotFound`]）。
+    fn with_import_scan<T>(
+        &self,
+        scan_id: u64,
+        f: impl FnOnce(&mut StoredImportScan) -> Result<T, ApiError>,
+    ) -> Result<T, ApiError> {
+        let mut slot = self.inner.import_scan.lock();
+        let scan = slot
+            .as_mut()
+            .filter(|s| s.id == scan_id)
+            .ok_or_else(|| ApiError::NotFound(format!("取り込み元の一覧 {scan_id}")))?;
+        f(scan)
+    }
+
+    /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`IMPORT_SCAN_PAGE`] 件まで）。
+    pub fn import_source_files(
+        &self,
+        scan_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ImportSourceFile>, ApiError> {
+        self.inner.check_open()?;
+        self.with_import_scan(scan_id, |scan| {
+            Ok(scan
+                .files
+                .iter()
+                .skip(offset as usize)
+                .take((limit as usize).min(IMPORT_SCAN_PAGE))
+                .map(|f| f.file.clone())
+                .collect())
+        })
+    }
+
+    /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`MAX_IMPORT_DETAIL_BATCH`] 件まで）の詳細（撮影情報と、
+    /// 取り込み済みの見込み。モジュールの doc）。読んだ結果は覚えておく。
+    ///
+    /// エラー: 走査の結果が新しいものに変わっていれば [`ApiError::NotFound`]。ワーカーを起動できなければ、その
+    /// エラー（1 件ごとのファイル・撮影情報の読み取りの失敗は、詳細の `error` に入れる）。
+    pub fn import_source_details(
+        &self,
+        scan_id: u64,
+        offset: u32,
+        limit: u32,
+    ) -> Result<Vec<ImportSourceDetail>, ApiError> {
+        let inner = &self.inner;
+        inner.check_open()?;
+        let limit = (limit as usize).min(MAX_IMPORT_DETAIL_BATCH);
+        let (mut known, tasks) = self.with_import_scan(scan_id, |scan| {
+            let mut known = Vec::new();
+            let mut tasks = Vec::new();
+            for f in scan.files.iter().skip(offset as usize).take(limit) {
+                match &f.detail {
+                    Some(d) => known.push(d.clone()),
+                    None => tasks.push(DetailTask {
+                        index: f.file.index,
+                        path: f.path.clone(),
+                        kind: f.file.kind,
+                        name: f.file.name.clone(),
+                    }),
+                }
+            }
+            Ok((known, tasks))
+        })?;
+        if tasks.is_empty() {
+            return Ok(known);
+        }
+        let threads = inner.pool()?.worker_count(Lane::Batch);
+        let read = parallel_map(&tasks, threads, |t| read_detail(inner, t));
+        let mut fresh = Vec::with_capacity(read.len());
+        for r in read {
+            fresh.push(r?);
+        }
+        // 走査が新しいものに変わっていたら、覚えない（結果も返さない。番号が別のファイルを指す）。
+        self.with_import_scan(scan_id, |scan| {
+            for d in &fresh {
+                if let Some(f) = scan.files.get_mut(d.index as usize) {
+                    f.detail = Some(d.clone());
+                }
+            }
+            Ok(())
+        })?;
+        known.extend(fresh);
+        known.sort_by_key(|d| d.index);
+        Ok(known)
+    }
+
+    /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`IMPORT_SCAN_PAGE`] 件まで）の、コピー先のフォルダの
+    /// 見込み（詳細を読んだファイルの分だけ。モジュールの doc）。
+    pub fn import_destination_plan(
+        &self,
+        scan_id: u64,
+        settings: &CopySettings,
+        offset: u32,
+        limit: u32,
+    ) -> Result<ImportDestinationPlan, ApiError> {
+        self.inner.check_open()?;
+        self.with_import_scan(scan_id, |scan| {
+            let end = (offset as usize)
+                .saturating_add((limit as usize).min(IMPORT_SCAN_PAGE))
+                .min(scan.files.len());
+            let entries = (offset as usize..end)
+                .filter_map(|i| {
+                    scan.folder_for(i, settings)
+                        .map(|folder| ImportDestinationEntry {
+                            index: i as u32,
+                            folder,
+                        })
+                })
+                .collect();
+            Ok(ImportDestinationPlan { entries })
+        })
+    }
+
+    /// 覚えている一覧の `index` 番目のファイルの、コピー先での名前の見込み（連番は `sequence`。開始番号を足した
+    /// 後の値を画面が数えて渡す。名前の衝突の回避（`-1` など）はしない）。
+    ///
+    /// エラー: 詳細をまだ読んでいない・番号が範囲の外なら [`ApiError::NotFound`]、テンプレートの誤りは
+    /// [`ApiError::InvalidArgument`]。
+    pub fn import_destination_name(
+        &self,
+        scan_id: u64,
+        settings: &CopySettings,
+        index: u32,
+        sequence: u64,
+    ) -> Result<ImportDestinationName, ApiError> {
+        self.inner.check_open()?;
+        let parts = settings
+            .rename
+            .as_ref()
+            .map(crate::naming::RenameRule::parse)
+            .transpose()?;
+        self.with_import_scan(scan_id, |scan| {
+            let i = index as usize;
+            let missing =
+                || ApiError::NotFound(format!("取り込み元の一覧 {scan_id} の {index} 番目の詳細"));
+            let basis = scan.basis(i).ok_or_else(missing)?;
+            let when: NaiveDateTime = basis.when.ok_or_else(missing)?;
+            let folder = scan.folder_for(i, settings).ok_or_else(missing)?;
+            let f = &scan.files[i].file;
+            // 名前は、組の主（RAW）の元の名前から作る（取り込みと同じ）。拡張子は自分のもの。
+            let main = match f.pair {
+                Some(p) if pair_class(&f.name) != PairClass::Raw => scan
+                    .files
+                    .get(p as usize)
+                    .map_or(f.name.as_str(), |m| m.file.name.as_str()),
+                _ => f.name.as_str(),
+            };
+            let (original_stem, _) = split_extension(main);
+            let (_, ext) = split_extension(&f.name);
+            let stem = match (&settings.rename, &parts) {
+                (Some(rule), Some(parts)) => render_stem(
+                    parts,
+                    rule,
+                    &NameInput {
+                        original_stem,
+                        when,
+                        camera: basis.camera.as_deref(),
+                        sequence,
+                    },
+                ),
+                _ => original_stem.to_owned(),
+            };
+            Ok(ImportDestinationName {
+                folder,
+                name: join_extension(&stem, ext),
+            })
+        })
+    }
+
+    /// コピー先のフォルダ `destination` のあるドライブの空きと、その中のフォルダ `folders`（相対パス。区切りは
+    /// `/`）がすでにあるか（渡した順。[`MAX_IMPORT_STATUS_FOLDERS`] 個まで）。コピー先の外を指す相対パス（`..`・
+    /// 絶対パスなど）は「ない」とする。何も作らない。
+    pub fn import_destination_status(
+        &self,
+        destination: &Path,
+        folders: &[String],
+    ) -> Result<ImportDestinationStatus, ApiError> {
+        self.inner.check_open()?;
+        if folders.len() > MAX_IMPORT_STATUS_FOLDERS {
+            return Err(ApiError::InvalidArgument(format!(
+                "確かめるフォルダが多すぎます（{MAX_IMPORT_STATUS_FOLDERS} 個まで）"
+            )));
+        }
+        if destination.as_os_str().is_empty() {
+            return Ok(ImportDestinationStatus {
+                free_bytes: None,
+                existing: vec![false; folders.len()],
+            });
+        }
+        let destination = absolute_lexical(destination)?;
+        let existing = folders
+            .iter()
+            .map(|rel| {
+                if rel.is_empty() {
+                    return destination.is_dir();
+                }
+                let inside = rel.split('/').all(|part| {
+                    let mut components = Path::new(part).components();
+                    matches!(components.next(), Some(Component::Normal(_)))
+                        && components.next().is_none()
+                });
+                inside && destination.join(rel).is_dir()
+            })
+            .collect();
+        Ok(ImportDestinationStatus {
+            free_bytes: crate::volumes::free_space(&destination),
+            existing,
+        })
+    }
+
+    /// 走査の結果の番号で選んだファイル（[`crate::ImportOptions::only_scan`]）を、取り込むフォルダ `path` からの
+    /// 相対パスの一覧（[`crate::ImportOptions::only`]）に直す。
+    ///
+    /// エラー（[`ApiError::InvalidArgument`]）: 走査の結果が新しいものに変わっている・一覧を切り詰めている・
+    /// `path` が走査した取り込み元でない。
+    pub(crate) fn resolve_scan_selection(
+        &self,
+        path: &Path,
+        selection: &ImportScanSelection,
+    ) -> Result<Vec<String>, ApiError> {
+        let root = absolute_lexical(path)?;
+        let slot = self.inner.import_scan.lock();
+        let Some(scan) = slot.as_ref().filter(|s| s.id == selection.scan_id) else {
+            return Err(ApiError::InvalidArgument(
+                "取り込み元の一覧が変わっています。取り込むファイルを選び直してください".to_owned(),
+            ));
+        };
+        if scan.truncated {
+            return Err(ApiError::InvalidArgument(
+                "取り込めるファイルが多すぎるため、選んで取り込めません（フォルダを分けてください）"
+                    .to_owned(),
+            ));
+        }
+        let Some(source) = scan.roots.iter().position(|r| *r == root) else {
+            return Err(ApiError::InvalidArgument(format!(
+                "選んだ一覧の取り込み元ではありません: {}",
+                root.display()
+            )));
+        };
+        Ok(selection
+            .indexes
+            .iter()
+            .filter_map(|&i| scan.files.get(i as usize))
+            .filter(|f| f.file.source as usize == source)
+            .map(|f| f.file.rel_path.clone())
+            .collect())
+    }
+
+    /// 覚えている走査の結果（[`Core::scan_import_sources`]）の `index` 番目のファイルのサムネイル（JPEG。長辺 320）。
     ///
     /// エラー: 走査の結果が新しいものに変わっている・番号が範囲の外なら [`ApiError::NotFound`]。ファイルを
     /// 読めない・サムネイルを作れなければ、ワーカーのエラー。
     pub fn import_source_thumbnail(&self, scan_id: u64, index: u32) -> Result<Vec<u8>, ApiError> {
+        self.import_source_image(scan_id, index, CacheSpec::L0_THUMBNAIL, Lane::Batch)
+    }
+
+    /// 覚えている走査の結果の `index` 番目のファイルの大きいプレビュー（JPEG。長辺 2560。取り込みの選別画面の
+    /// 1 枚表示。RAW は埋め込みの JPEG から作る。現像はしない）。エラーは [`Core::import_source_thumbnail`] と同じ。
+    ///
+    /// 対話用のワーカーで作る（バッチ用のワーカーは、裏で読んでいる撮影情報・サムネイルで埋まっていることがあり、
+    /// その後ろで待たせない。選別画面を開いている間は、現像・表示が対話用のワーカーを使っていない）。
+    pub fn import_source_preview(&self, scan_id: u64, index: u32) -> Result<Vec<u8>, ApiError> {
+        self.import_source_image(scan_id, index, CacheSpec::L1_PREVIEW, Lane::Interactive)
+    }
+
+    fn import_source_image(
+        &self,
+        scan_id: u64,
+        index: u32,
+        spec: CacheSpec,
+        lane: Lane,
+    ) -> Result<Vec<u8>, ApiError> {
         let inner = &self.inner;
         inner.check_open()?;
         let (path, kind) = {
             let slot = inner.import_scan.lock();
             slot.as_ref()
                 .filter(|s| s.id == scan_id)
-                .and_then(|s| s.files.get(index as usize).cloned())
+                .and_then(|s| s.files.get(index as usize))
+                .map(|f| (f.path.clone(), f.file.kind))
                 .ok_or_else(|| {
                     ApiError::NotFound(format!("取り込み元の一覧 {scan_id} の {index} 番目"))
                 })?
@@ -137,12 +703,8 @@ impl Core {
         let pool = inner.pool()?;
         let token = CancellationToken::new();
         let thumb = match kind {
-            AssetKind::Photo => {
-                pool.thumbnail(Lane::Batch, &path, CacheSpec::L0_THUMBNAIL, &token)?
-            }
-            AssetKind::Video => {
-                pool.video_thumbnail(Lane::Batch, &path, CacheSpec::L0_THUMBNAIL, &token)?
-            }
+            AssetKind::Photo => pool.thumbnail(lane, &path, spec, &token)?,
+            AssetKind::Video => pool.video_thumbnail(lane, &path, spec, &token)?,
         };
         Ok(thumb.jpeg)
     }
@@ -166,5 +728,119 @@ mod tests {
         assert_eq!(rel_path_of(root, root), None);
         assert_eq!(rel_path_of(root, Path::new("/photos/other/C.jpg")), None);
         assert_eq!(rel_path_of(root, &root.join("..").join("C.jpg")), None);
+    }
+
+    #[test]
+    fn folder_part_of_a_relative_path() {
+        assert_eq!(dir_of_rel("DCIM/100MSDCF/A.ARW"), "DCIM/100MSDCF");
+        assert_eq!(dir_of_rel("B.jpg"), "");
+    }
+
+    #[test]
+    fn nested_and_repeated_roots_are_merged_only_when_recursive() {
+        let dir = tempfile::tempdir().unwrap();
+        let outer = dir.path().join("card");
+        let inner = outer.join("DCIM");
+        let other = dir.path().join("other");
+        for d in [&inner, &other] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        let all = vec![inner.clone(), outer.clone(), other.clone(), outer.clone()];
+        assert_eq!(
+            merge_roots(all.clone(), true),
+            vec![outer.clone(), other.clone()]
+        );
+        assert_eq!(merge_roots(all, false), vec![inner, outer, other]);
+    }
+
+    fn stored(index: u32, source: u32, rel_path: &str) -> StoredFile {
+        let name = rel_path.rsplit('/').next().unwrap().to_owned();
+        StoredFile {
+            path: PathBuf::from(rel_path),
+            file: ImportSourceFile {
+                index,
+                rel_path: rel_path.to_owned(),
+                name,
+                kind: AssetKind::Photo,
+                size: None,
+                modified: None,
+                source,
+                pair: None,
+            },
+            detail: None,
+        }
+    }
+
+    #[test]
+    fn raw_and_jpeg_pair_within_the_same_source_and_folder() {
+        let mut files = vec![
+            stored(0, 0, "a/DSC1.ARW"),
+            stored(1, 0, "a/DSC1.JPG"),
+            stored(2, 0, "b/DSC1.JPG"),
+            stored(3, 1, "a/DSC1.JPG"),
+            stored(4, 0, "a/DSC2.ARW"),
+        ];
+        mark_pairs(&mut files);
+        let pairs: Vec<Option<u32>> = files.iter().map(|f| f.file.pair).collect();
+        assert_eq!(pairs, vec![Some(1), Some(0), None, None, None]);
+    }
+
+    fn detail(index: u32, when: &str, by_file_time: bool) -> ImportSourceDetail {
+        ImportSourceDetail {
+            index,
+            when: Some(when.parse().unwrap()),
+            by_file_time,
+            camera: None,
+            lens: None,
+            iso: None,
+            aperture: None,
+            shutter_s: None,
+            focal_mm: None,
+            width: None,
+            height: None,
+            duration_s: None,
+            imported: false,
+            error: None,
+        }
+    }
+
+    #[test]
+    fn destination_folders_follow_the_rule_and_the_pair_basis() {
+        let mut files = vec![
+            stored(0, 0, "DCIM/DSC1.ARW"),
+            stored(1, 0, "DCIM/DSC1.JPG"),
+            stored(2, 0, "DCIM/DSC2.JPG"),
+        ];
+        mark_pairs(&mut files);
+        // RAW は撮影日時が分からず（更新日時）、JPEG は分かる: 組の基準は JPEG の日時。
+        files[0].detail = Some(detail(0, "2026-11-23T09:00:00", true));
+        files[1].detail = Some(detail(1, "2026-11-21T10:42:07", false));
+        let scan = StoredImportScan {
+            id: 1,
+            roots: vec![PathBuf::from("/card")],
+            truncated: false,
+            files,
+        };
+        let settings = |folder_rule| CopySettings {
+            destination: PathBuf::from("/photos"),
+            folder_rule,
+            rename: None,
+        };
+        let by_date = settings(crate::naming::FolderRule::YearDate);
+        assert_eq!(
+            scan.folder_for(0, &by_date).as_deref(),
+            Some("2026/2026-11-21")
+        );
+        assert_eq!(
+            scan.folder_for(1, &by_date).as_deref(),
+            Some("2026/2026-11-21")
+        );
+        // 詳細をまだ読んでいないファイルは、見込みを出さない。
+        assert_eq!(scan.folder_for(2, &by_date), None);
+        assert_eq!(
+            scan.folder_for(0, &settings(crate::naming::FolderRule::Source))
+                .as_deref(),
+            Some("DCIM")
+        );
     }
 }

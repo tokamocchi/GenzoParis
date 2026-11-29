@@ -1,0 +1,351 @@
+import { describe, expect, it } from "vitest";
+
+import type { ImportSourceDetail, ImportSourceFile } from "../api/types";
+import {
+  DETAIL_CHUNK,
+  NO_FILTER,
+  type ReviewData,
+  checkState,
+  dayCounts,
+  dayLabel,
+  describeImported,
+  describeReview,
+  destinationBreakdown,
+  exposureText,
+  flattenTree,
+  folderRequests,
+  isUnder,
+  nextDetailChunk,
+  percent,
+  reviewCounts,
+  reviewItems,
+  reviewNotes,
+  reviewRows,
+  selectEverything,
+  sequenceRank,
+  setFiles,
+  setItems,
+  sourceKey,
+  sourceTree,
+  statusCounts,
+  visibleItems,
+  whenOf,
+} from "./importReviewLogic";
+
+function file(index: number, rel_path: string, over: Partial<ImportSourceFile> = {}): ImportSourceFile {
+  return {
+    index,
+    rel_path,
+    name: rel_path.split("/").pop() ?? rel_path,
+    kind: "photo",
+    size: 1000,
+    modified: null,
+    source: 0,
+    pair: null,
+    ...over,
+  };
+}
+
+function detail(index: number, when: string | null, over: Partial<ImportSourceDetail> = {}): ImportSourceDetail {
+  return {
+    index,
+    when,
+    by_file_time: false,
+    camera: null,
+    lens: null,
+    iso: null,
+    aperture: null,
+    shutter_s: null,
+    focal_mm: null,
+    width: null,
+    height: null,
+    duration_s: null,
+    imported: false,
+    error: null,
+    ...over,
+  };
+}
+
+// 取り込み元 0（カード）: RAW と JPEG の組、別の日の JPEG、動画。取り込み元 1: 1 枚。
+const FILES: ImportSourceFile[] = [
+  file(0, "DCIM/100/DSC1.ARW", { pair: 1, size: 3000 }),
+  file(1, "DCIM/100/DSC1.JPG", { pair: 0, size: 500 }),
+  file(2, "DCIM/100/DSC2.JPG", { size: 400 }),
+  file(3, "DCIM/101/DSC3.JPG", { size: 300 }),
+  file(4, "CLIP/C0001.MP4", { kind: "video", size: 9000 }),
+  file(5, "X.JPG", { source: 1, size: 200 }),
+];
+const DETAILS: (ImportSourceDetail | undefined)[] = [
+  detail(0, "2026-11-21T10:00:00"),
+  detail(1, "2026-11-21T10:00:00"),
+  detail(2, "2026-11-22T09:00:00", { imported: true }),
+  detail(3, "2026-11-21T08:00:00"),
+  undefined,
+  detail(5, "2026-11-20T12:00:00"),
+];
+const FOLDERS: (string | undefined)[] = [
+  "2026/2026-11-21",
+  "2026/2026-11-21",
+  "2026/2026-11-22",
+  "2026/2026-11-21",
+  undefined,
+  "2026/2026-11-20",
+];
+const DATA: ReviewData = { files: FILES, details: DETAILS, folders: FOLDERS };
+const ALL = selectEverything(FILES);
+
+describe("並べる単位と選択", () => {
+  it("RAW と JPEG の組は、まとめる設定のときだけ 1 つにする（代表は RAW）", () => {
+    expect(reviewItems(FILES, true).map((i) => i.members)).toEqual([[0, 1], [2], [3], [4], [5]]);
+    expect(reviewItems(FILES, false).map((i) => i.members)).toEqual([[0], [1], [2], [3], [4], [5]]);
+  });
+
+  it("組は、選ぶ・外すも一緒に行う", () => {
+    const items = reviewItems(FILES, true);
+    const off = setItems(ALL, [items[0]], false);
+    expect([...off].sort()).toEqual([2, 3, 4, 5]);
+    expect([...setItems(off, [items[0]], true)].sort()).toEqual([0, 1, 2, 3, 4, 5]);
+    expect([...setFiles(ALL, [4, 5], false)].sort()).toEqual([0, 1, 2, 3]);
+  });
+});
+
+describe("絞り込みと並べ方", () => {
+  const items = reviewItems(FILES, true);
+
+  it("日時の順（詳細の日時。まだなら更新日時。分からないものは最後）", () => {
+    const order = visibleItems(DATA, items, ALL, NO_FILTER, "time").map((i) => i.primary);
+    expect(order).toEqual([5, 3, 0, 2, 4]);
+    expect(visibleItems(DATA, items, ALL, NO_FILTER, "name").map((i) => i.primary)).toEqual([0, 2, 3, 4, 5]);
+  });
+
+  it("状態・種類・フォルダ・日付・コピー先で絞り込む", () => {
+    const ids = (f: Partial<typeof NO_FILTER>, sel = ALL) =>
+      visibleItems(DATA, items, sel, { ...NO_FILTER, ...f }, "name").map((i) => i.primary);
+    expect(ids({ status: "imported" })).toEqual([2]);
+    expect(ids({ status: "new" })).toEqual([0, 3, 4, 5]);
+    expect(ids({ status: "excluded" }, setFiles(ALL, [3], false))).toEqual([3]);
+    expect(ids({ kind: "video" })).toEqual([4]);
+    expect(ids({ sourceKey: sourceKey(0, "DCIM") })).toEqual([0, 2, 3]);
+    expect(ids({ sourceKey: sourceKey(0, "DCIM/101") })).toEqual([3]);
+    expect(ids({ sourceKey: sourceKey(1, "") })).toEqual([5]);
+    expect(ids({ day: "2026-11-21" })).toEqual([0, 3]);
+    expect(ids({ destination: "2026" })).toEqual([0, 2, 3, 5]);
+    expect(ids({ destination: "2026/2026-11-22" })).toEqual([2]);
+  });
+
+  it("フォルダの名前が前方一致するだけの別のフォルダは含めない", () => {
+    expect(isUnder("DCIM/1000", "DCIM/100")).toBe(false);
+    expect(isUnder("DCIM/100/sub", "DCIM/100")).toBe(true);
+    expect(isUnder("DCIM", "")).toBe(true);
+  });
+
+  it("日付の見出しで区切って、1 段ごとの行にする", () => {
+    const visible = visibleItems(DATA, items, ALL, NO_FILTER, "time");
+    const rows = reviewRows(DATA, visible, 2, true);
+    expect(rows.map((r) => (r.kind === "day" ? `# ${r.day}（${r.items.length}）` : r.items.map((i) => i.primary).join(",")))).toEqual([
+      "# 2026-11-20（1）",
+      "5",
+      "# 2026-11-21（2）",
+      "3,0",
+      "# 2026-11-22（1）",
+      "2",
+      "# （1）",
+      "4",
+    ]);
+    // 見出しなしなら、続けて並べる。段の最初の位置を持つ。
+    const flat = reviewRows(DATA, visible, 2, false);
+    expect(flat.map((r) => (r.kind === "items" ? r.start : -1))).toEqual([0, 2, 4]);
+  });
+
+  it("日時は詳細を優先し、日付の見出しに曜日を付ける", () => {
+    expect(whenOf(FILES[0], DETAILS[0])).toBe("2026-11-21T10:00:00");
+    expect(whenOf(FILES[4], undefined)).toBe("");
+    expect(dayLabel("2026-11-21")).toBe("2026-11-21（土）");
+    expect(dayLabel("")).toBe("日付不明");
+  });
+});
+
+describe("数", () => {
+  it("取り込む見込みは、選んでいる数から、重複を取り込まない設定なら取り込み済みの見込みを除く", () => {
+    const c = reviewCounts(DATA, ALL, true);
+    expect([c.total, c.photos, c.videos]).toEqual([6, 5, 1]);
+    expect([c.selected, c.excluded, c.imported, c.selectedImported]).toEqual([6, 0, 1, 1]);
+    expect(c.willImport).toBe(5);
+    // 3000 + 500 + 300 + 9000 + 200（取り込み済みの見込みの 400 を除く）
+    expect(c.bytes).toBe(13000);
+    expect(c.detailed).toBe(5);
+    const keep = reviewCounts(DATA, ALL, false);
+    expect([keep.willImport, keep.bytes]).toEqual([6, 13400]);
+    const some = reviewCounts(DATA, setFiles(ALL, [0, 1, 2], false), true);
+    expect([some.selected, some.excluded, some.selectedImported, some.willImport, some.bytes]).toEqual([3, 3, 0, 3, 9500]);
+  });
+
+  it("状態ごとの数・撮影日ごとの数", () => {
+    const sel = setFiles(ALL, [3], false);
+    expect(statusCounts(DATA, sel)).toEqual({ all: 6, new: 5, imported: 1, excluded: 1 });
+    expect(dayCounts(DATA, sel).map((d) => [d.day, d.selected, d.total])).toEqual([
+      ["2026-11-20", 1, 1],
+      ["2026-11-21", 2, 3],
+      ["2026-11-22", 1, 1],
+      ["", 1, 1],
+    ]);
+  });
+
+  it("下の帯の文", () => {
+    const skip = reviewCounts(DATA, ALL, true);
+    expect(describeReview(skip)).toBe("5 / 6 件を取り込みます（写真 5・動画 1）");
+    expect(describeImported(skip, true)).toBe(
+      "取り込み済みの見込みの 1 件は数に入れていません（取り込みのときに照合して、同じなら取り込みません）",
+    );
+    const keep = reviewCounts(DATA, ALL, false);
+    expect(describeReview(keep)).toBe("6 / 6 件を取り込みます（写真 5・動画 1）");
+    expect(describeImported(keep, false)).toBe(
+      "取り込み済みの見込みの 1 件も取り込みます（設定により、別の写真として登録します）",
+    );
+    // 取り込み済みの見込みを外していれば、注記は出さない。
+    expect(describeImported(reviewCounts(DATA, setFiles(ALL, [2], false), true), true)).toBe("");
+  });
+});
+
+describe("フォルダの木", () => {
+  it("取り込み元の木: 下のフォルダの分を含めて「選んだ数 / 全体」を数える", () => {
+    const sel = setFiles(ALL, [2, 3], false);
+    const tops = sourceTree(["E:\\", "D:\\other"], FILES, sel);
+    const rows = flattenTree(tops, new Set()).map((n) => `${"  ".repeat(n.depth)}${n.name} ${n.selected}/${n.total}`);
+    expect(rows).toEqual([
+      "E:\\ 3/5",
+      "  CLIP 1/1",
+      "  DCIM 2/4",
+      "    100 2/3",
+      "    101 0/1",
+      "D:\\other 1/1",
+    ]);
+    const dcim = tops[0].children[1];
+    expect(dcim.key).toBe(sourceKey(0, "DCIM"));
+    expect(dcim.path).toBe("E:\\DCIM");
+    expect(dcim.indexes).toEqual([0, 1, 2, 3]);
+    expect([checkState(tops[0]), checkState(dcim.children[1]), checkState(tops[1])]).toEqual(["some", "none", "all"]);
+    // 閉じた行の下は並べない。
+    expect(flattenTree(tops, new Set([dcim.key])).map((n) => n.name)).toEqual(["E:\\", "CLIP", "DCIM", "D:\\other"]);
+  });
+
+  it("コピー先の木: 取り込む見込みのファイルを、フォルダの見込みごとに数える", () => {
+    const existing = new Map([
+      ["2026", true],
+      ["2026/2026-11-21", false],
+    ]);
+    const b = destinationBreakdown(DATA, ALL, true, "/photos", existing);
+    const rows = flattenTree([b.root], new Set()).map(
+      (n) => `${"  ".repeat(n.depth)}${n.name} ${n.total}${n.exists === false ? " 新規" : ""}`,
+    );
+    // 取り込み済みの見込みの 1 件（11-22）は数えない。動画は撮影情報がまだなので、見込みがまだ。
+    expect(rows).toEqual(["/photos 4", "  2026 4", "    2026-11-20 1", "    2026-11-21 3 新規"]);
+    expect(b.pending).toBe(1);
+    expect(b.folders).toEqual(["2026", "2026/2026-11-20", "2026/2026-11-21"]);
+    expect(b.root.children[0].path).toBe("/photos/2026");
+    // 重複も取り込む設定なら、取り込み済みの見込みも数える。
+    const keep = destinationBreakdown(DATA, ALL, false, "/photos", existing);
+    expect([keep.root.total, keep.pending]).toEqual([5, 1]);
+    // 1 つのフォルダ（規則「1 つのフォルダ」）: コピー先そのものに入る。
+    const single: ReviewData = { ...DATA, folders: FILES.map(() => "") };
+    const s = destinationBreakdown(single, ALL, false, "/photos", new Map());
+    expect([s.root.total, s.root.children.length, s.pending]).toEqual([6, 0, 0]);
+  });
+
+  it("割合", () => {
+    expect([percent(96, 412), percent(204, 412), percent(112, 412)]).toEqual([23, 50, 27]);
+    expect([percent(0, 0), percent(5, 4)]).toEqual([0, 100]);
+  });
+});
+
+describe("名前の見込みの連番", () => {
+  it("取り込み元の順、その中は日時の順に、組を 1 つと数える", () => {
+    // 取り込み元 0: 3（11-21 08:00）→ 0・1 の組（11-21 10:00）→ 2（11-22）→ 4（日時不明は先頭: 仮の値 ""）。
+    // 取り込み元 1: 5。
+    expect(sequenceRank(DATA, ALL, false, 4)).toBe(0);
+    expect(sequenceRank(DATA, ALL, false, 3)).toBe(1);
+    expect(sequenceRank(DATA, ALL, false, 0)).toBe(2);
+    expect(sequenceRank(DATA, ALL, false, 1)).toBe(2);
+    expect(sequenceRank(DATA, ALL, false, 2)).toBe(3);
+    expect(sequenceRank(DATA, ALL, false, 5)).toBe(4);
+  });
+
+  it("取り込まないもの（外したもの・重複のため取り込まない見込みのもの）は数えない", () => {
+    expect(sequenceRank(DATA, setFiles(ALL, [3, 4], false), false, 0)).toBe(0);
+    expect(sequenceRank(DATA, ALL, true, 5)).toBe(3);
+  });
+});
+
+describe("取り込みの指定", () => {
+  const scan = { scan_id: 7, roots: ["/card"], truncated: false };
+  const one = FILES.filter((f) => f.source === 0);
+
+  it("すべて選んでいれば、フォルダの全体を取り込む（何も足さない）", () => {
+    expect(folderRequests(scan, one, selectEverything(one))).toEqual([{ folder: "/card", extra: {} }]);
+  });
+
+  it("取り込み元が 1 つなら、走査の番号と一覧の番号で渡す", () => {
+    expect(folderRequests(scan, one, new Set([0, 1, 3]))).toEqual([
+      { folder: "/card", extra: { only_scan: { scan_id: 7, indexes: [0, 1, 3] } } },
+    ]);
+    expect(folderRequests(scan, one, new Set())).toEqual([]);
+  });
+
+  it("取り込み元が複数なら、フォルダごとの相対パスで渡し、選んだものがないフォルダは除く", () => {
+    const two = { scan_id: 7, roots: ["/card", "/other"], truncated: false };
+    expect(folderRequests(two, FILES, new Set([3, 5]))).toEqual([
+      { folder: "/card", extra: { only: ["DCIM/101/DSC3.JPG"] } },
+      { folder: "/other", extra: { only: ["X.JPG"] } },
+    ]);
+    expect(folderRequests(two, FILES, new Set([3]))).toEqual([{ folder: "/card", extra: { only: ["DCIM/101/DSC3.JPG"] } }]);
+  });
+
+  it("一覧を切り詰めているときは選べない（フォルダの全体を取り込む）", () => {
+    expect(folderRequests({ ...scan, truncated: true }, one, new Set([0]))).toEqual([{ folder: "/card", extra: {} }]);
+  });
+});
+
+describe("詳細を読む順", () => {
+  it("見えているまとまりを先に、なければ先頭から", () => {
+    const total = DETAIL_CHUNK * 3;
+    const details: (ImportSourceDetail | undefined)[] = new Array(total).fill(undefined);
+    expect(nextDetailChunk(details, total, DETAIL_CHUNK * 2 + 5)).toBe(DETAIL_CHUNK * 2);
+    for (let i = DETAIL_CHUNK * 2; i < total; i++) details[i] = detail(i, null);
+    expect(nextDetailChunk(details, total, DETAIL_CHUNK * 2 + 5)).toBe(0);
+    for (let i = 0; i < DETAIL_CHUNK; i++) details[i] = detail(i, null);
+    expect(nextDetailChunk(details, total, null)).toBe(DETAIL_CHUNK);
+    // 読めなかったまとまりは、もう頼まない。
+    expect(nextDetailChunk(details, total, null, new Set([DETAIL_CHUNK]))).toBe(null);
+    for (let i = DETAIL_CHUNK; i < DETAIL_CHUNK * 2; i++) details[i] = detail(i, null);
+    expect(nextDetailChunk(details, total, 3)).toBe(null);
+  });
+});
+
+describe("表示の文", () => {
+  it("露出", () => {
+    expect(exposureText(detail(0, null, { shutter_s: 0.004, aperture: 4, iso: 200, focal_mm: 35.2 }))).toBe(
+      "1/250　f/4　ISO 200　35mm",
+    );
+    expect(exposureText(detail(0, null, { shutter_s: 2.5, aperture: 2.8 }))).toBe("2.5秒　f/2.8");
+    expect(exposureText(undefined)).toBe("");
+  });
+
+  it("一覧についての注意", () => {
+    const scan = {
+      scan_id: 1,
+      root: "/card",
+      roots: ["/card"],
+      files: [],
+      listed: 50000,
+      total: 61234,
+      truncated: true,
+      unreadable: 2,
+      skipped_links: 0,
+    };
+    const notes = reviewNotes(scan, 2);
+    expect(notes).toHaveLength(3);
+    expect(notes[0]).toContain("61,234 件");
+    expect(notes[0]).toContain("先頭の 50,000 件");
+    expect(reviewNotes({ ...scan, truncated: false, unreadable: 0 }, 1)).toEqual([]);
+  });
+});

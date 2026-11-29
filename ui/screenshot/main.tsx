@@ -6,6 +6,9 @@
 // - 写真の画像は genzo:// の URI（Windows の形 http://genzo.localhost/...）で読み、shoot.cjs が合成の画像で応える。
 // - 現像のプレビュー（develop_frame）は、その画像を canvas で RGBA にして返す（現像の処理はしない）。
 // - URL の ?sections=develop.curve=1,... で、右のパネルの節の開閉（components/Section.tsx の保存の値）を決める。
+// - URL の ?import=1 で、取り込みの選別画面（IMP-10）を、架空の SD カード（530 件）で開く。取り込み元の画像
+//   （import-thumb・import-preview）は shoot.cjs が合成の画像で応える。応えるものがないとき（Vite の開発サーバーを
+//   ブラウザで直接開いたとき）は、色の付いた仮の画像に差し替える。
 
 import { createRoot } from "react-dom/client";
 
@@ -13,8 +16,10 @@ import { installBridge } from "../src/api/bridge";
 import {
   MOCK_COLLECTIONS,
   MOCK_CORE_SETTINGS,
+  MOCK_IMPORT_PREFERENCES,
   MOCK_IPTC,
   MOCK_KEYWORDS,
+  MOCK_NAME_PREVIEW,
   mockAppStatus,
   mockDevelopPresets,
   mockDevelopSettings,
@@ -199,8 +204,160 @@ function details(id: number) {
   };
 }
 
+// --- 取り込みの選別画面（IMP-10）の見本: 架空の SD カード（数は架空） ---------------------------------
+//
+// 530 件（写真 518・動画 12）。DCIM/100MSDCF に ARW 498、DCIM/101MSDCF に RAW と JPEG の組 10（20 件）、
+// PRIVATE/M4ROOT/CLIP に動画 12。撮影日は 11-21 が 120、11-22 が 262（動画 12 を含む）、11-23 が 148。
+// 11-22 の先頭の 84 件は、取り込み済みの見込み。
+
+const IMPORT_OPEN = new URLSearchParams(location.search).get("import") !== null;
+const IMPORT_ROOT = "E:\\";
+
+interface ImportMockFile {
+  file: Any;
+  detail: Any;
+  day: number;
+}
+
+const IMPORT_MOCK: ImportMockFile[] = (() => {
+  const out: ImportMockFile[] = [];
+  let photo = 0;
+  const add = (rel_path: string, kind: "photo" | "video", size: number, shot: number, pair: number | null) => {
+    const index = out.length;
+    // 写真の通し番号（組は同じ番号）から、撮影日と時刻を決める。
+    const day = kind === "video" ? 22 : shot < 120 ? 21 : shot < 370 ? 22 : 23;
+    const minute = kind === "video" ? 14 * 60 + index : 8 * 60 + ((shot * 3) % 540);
+    const when = `2026-11-${day}T${pad(Math.floor(minute / 60) % 24)}:${pad(minute % 60)}:${pad((shot * 7) % 60)}`;
+    out.push({
+      day,
+      file: {
+        index,
+        rel_path,
+        name: rel_path.split("/").pop(),
+        kind,
+        size,
+        modified: new Date(`${when}+09:00`).toISOString(),
+        source: 0,
+        pair,
+      },
+      detail: {
+        index,
+        when,
+        by_file_time: false,
+        camera: "ILCE-7M4",
+        lens: kind === "video" ? null : LENSES[shot % 3],
+        iso: kind === "video" ? null : [100, 200, 400, 800, 1600][shot % 5],
+        aperture: kind === "video" ? null : [2.8, 4, 5.6, 8][shot % 4],
+        shutter_s: kind === "video" ? null : [1 / 2000, 1 / 500, 1 / 250, 1 / 60][shot % 4],
+        focal_mm: kind === "video" ? null : [24, 35, 50, 70, 135][shot % 5],
+        width: kind === "video" ? 3840 : 7008,
+        height: kind === "video" ? 2160 : 4672,
+        duration_s: kind === "video" ? 12 + index % 40 : null,
+        imported: kind === "photo" && shot >= 120 && shot < 204,
+        error: null,
+      },
+    });
+  };
+  for (let i = 0; i < 498; i++) add(`DCIM/100MSDCF/DSC0${4000 + i}.ARW`, "photo", 35_000_000 + (i % 7) * 400_000, photo++, null);
+  for (let i = 0; i < 10; i++) {
+    const at = out.length;
+    add(`DCIM/101MSDCF/DSC0${4498 + i}.ARW`, "photo", 35_600_000, photo, at + 1);
+    add(`DCIM/101MSDCF/DSC0${4498 + i}.JPG`, "photo", 9_200_000, photo, at);
+    // 日付の数を上の内訳に合わせるため、組も 2 件として通し番号を進める。
+    photo += 2;
+  }
+  for (let i = 0; i < 12; i++) add(`PRIVATE/M4ROOT/CLIP/C${pad(i + 1, 4)}.MP4`, "video", 180_000_000 + i * 9_000_000, 0, null);
+  return out;
+})();
+
+/** コピー先のフォルダの見込み（genzo-api の FolderRule::folder_for と同じ形）。 */
+function importFolderOf(m: ImportMockFile, rule: string): string {
+  const d = pad(m.day);
+  switch (rule) {
+    case "year_month_day":
+      return `2026/11/${d}`;
+    case "year_month":
+      return "2026/2026-11";
+    case "date":
+      return `2026-11-${d}`;
+    case "date_compact":
+      return `202611${d}`;
+    case "single":
+      return "";
+    case "source":
+      return m.file.rel_path.split("/").slice(0, -1).join("/");
+    default:
+      return `2026/2026-11-${d}`;
+  }
+}
+
+/** 少し待ってから応える（撮影情報を裏で読む様子を見せる）。 */
+const later = (value: Any, ms: number) => new Promise((r) => setTimeout(() => r(value), ms));
+
+/** 取り込みの選別画面のコマンドの応答（当てはまらなければ undefined）。 */
+function importCore(c: Any): Any {
+  switch (c.type) {
+    case "scan_import_sources":
+      return {
+        type: "import_source",
+        scan_id: 1,
+        root: IMPORT_ROOT,
+        roots: [IMPORT_ROOT],
+        files: IMPORT_MOCK.slice(0, 200).map((m) => m.file),
+        listed: IMPORT_MOCK.length,
+        total: IMPORT_MOCK.length,
+        truncated: false,
+        unreadable: 0,
+        skipped_links: 0,
+      };
+    case "import_source_files":
+      return { type: "import_source_files", files: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => m.file) };
+    case "import_source_details":
+      return later(
+        { type: "import_source_details", details: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => m.detail) },
+        IMPORT_OPEN ? 120 : 0,
+      );
+    case "import_destination_plan":
+      return {
+        type: "import_destination_plan",
+        entries: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => ({
+          index: m.file.index,
+          folder: importFolderOf(m, c.copy.folder_rule ?? "year_date"),
+        })),
+      };
+    case "import_destination_name": {
+      const m = IMPORT_MOCK[c.index];
+      const ext = m.file.name.split(".").pop();
+      const stem = m.file.name.replace(/\.[^.]+$/, "");
+      const rule = c.copy.rename;
+      const name = rule
+        ? rule.template
+            .replace("{date}", `202611${pad(m.day)}`)
+            .replace("{time}", m.detail.when.slice(11).replace(/:/g, ""))
+            .replace("{seq}", pad(c.sequence, rule.sequence_digits))
+            .replace("{text}", rule.custom_text)
+            .replace("{camera}", m.detail.camera)
+            .replace("{name}", stem)
+        : stem;
+      return { type: "import_destination_name", folder: importFolderOf(m, c.copy.folder_rule ?? "year_date"), name: `${name}.${ext}` };
+    }
+    case "import_destination_status":
+      return {
+        type: "import_destination_status",
+        free_bytes: 412_000_000_000,
+        // 年のフォルダ（2026）とコピー先そのものはあり、日付のフォルダは新しく作る。
+        existing: c.folders.map((f: string) => f === "" || f === "2026"),
+      };
+    case "import_name_preview":
+      return { type: "name_preview", ...MOCK_NAME_PREVIEW };
+  }
+  return undefined;
+}
+
 /** コア（core_execute）の応答。 */
 function core(c: Any): Any {
+  const imported = importCore(c);
+  if (imported !== undefined) return imported;
   switch (c.type) {
     case "search":
       return { type: "search", generation: 1, count: N };
@@ -396,6 +553,8 @@ installBridge({
       case "save_import_preferences":
       case "update_app_settings":
         return status.settings;
+      case "path_kinds":
+        return ((args?.paths as string[]) ?? []).map(() => "dir") as T;
     }
     W.__unknown.push(command);
     return undefined as T;
@@ -415,3 +574,48 @@ const { App } = await import("../src/App");
 await import("../src/styles/base.css");
 const root = document.getElementById("root");
 if (root) createRoot(root).render(<App />);
+
+// 取り込みの選別画面（?import=1）: コピー取り込みの設定で、架空の SD カードを開く。
+if (IMPORT_OPEN) {
+  // 取り込み元の画像に応えるものがないときは、色の付いた仮の画像に差し替える（番号から色を決める）。
+  document.addEventListener(
+    "error",
+    (e) => {
+      const img = e.target;
+      if (!(img instanceof HTMLImageElement) || img.dataset.fake) return;
+      const m = /\/import-(thumb|preview)\/\d+\/(\d+)/.exec(img.src);
+      if (!m) return;
+      img.dataset.fake = "1";
+      const big = m[1] === "preview";
+      const canvas = document.createElement("canvas");
+      canvas.width = big ? 2560 : 320;
+      canvas.height = big ? 1707 : 213;
+      const g = canvas.getContext("2d");
+      if (!g) return;
+      const hue = (Number(m[2]) * 37) % 360;
+      const fill = g.createLinearGradient(0, 0, canvas.width, canvas.height);
+      fill.addColorStop(0, `hsl(${hue} 35% 38%)`);
+      fill.addColorStop(1, `hsl(${(hue + 50) % 360} 30% 16%)`);
+      g.fillStyle = fill;
+      g.fillRect(0, 0, canvas.width, canvas.height);
+      g.fillStyle = "rgba(255,255,255,0.55)";
+      g.font = `${big ? 96 : 22}px sans-serif`;
+      g.fillText(m[2], canvas.width * 0.06, canvas.height * 0.9);
+      img.src = canvas.toDataURL("image/jpeg", 0.8);
+    },
+    true,
+  );
+  status.settings.import = {
+    ...MOCK_IMPORT_PREFERENCES,
+    destination: "D:\\Photos",
+    rename_rule: { template: "{date}_{seq}", custom_text: "", sequence_start: 1, sequence_digits: 4 },
+    metadata: { keywords: [["旅行", "京都"]], fields: { creator: "岡本" } },
+    develop_preset: null,
+  };
+  const { offerImportFolders } = await import("../src/dialogs/importDrop");
+  const { actions } = await import("../src/state/app");
+  setTimeout(() => {
+    offerImportFolders([IMPORT_ROOT]);
+    actions.openDialog({ kind: "import" });
+  }, 1200);
+}

@@ -1370,7 +1370,16 @@ export function continueSequence(options: ImportOptions | undefined, info: JobIn
  * ときも残りをやめる（利用者の取り消しのほか、カタログを閉じるときにコアが取り消して、閉じ終わる前に
  * 知らせてくることがあるため）。
  */
-async function importFolders(folders: readonly string[], recursive: boolean, options?: ImportOptions): Promise<void> {
+async function importFolders(
+  folders: readonly string[],
+  recursive: boolean,
+  options?: ImportOptions,
+  /**
+   * フォルダごとに足す指定（`folders` と同じ順。取り込みの選別画面で選んだファイル。IMP-10）。連番の続き
+   * （continueSequence）は、これを足す前の共通の指定で引き継ぐ。
+   */
+  extras?: readonly (Pick<ImportOptions, "only" | "only_scan"> | undefined)[],
+): Promise<void> {
   const session = catalogSession;
   const stop = (reason: string, rest: number) => {
     if (rest > 0) notify("info", `${reason}ため、残りの ${rest.toLocaleString()} 個のフォルダは取り込みませんでした`);
@@ -1381,7 +1390,12 @@ async function importFolders(folders: readonly string[], recursive: boolean, opt
       stop("カタログを閉じた", folders.length - i);
       return;
     }
-    const info = await importFolder(folders[i], recursive, current);
+    const extra = extras?.[i];
+    const info = await importFolder(
+      folders[i],
+      recursive,
+      extra && Object.keys(extra).length > 0 ? { ...current, ...extra } : current,
+    );
     // コピー取り込みの連番は、次のフォルダで続きから付ける（IMP-03。フォルダごとに 1 から始め直さない）。
     current = continueSequence(current, info);
     const rest = folders.length - i - 1;

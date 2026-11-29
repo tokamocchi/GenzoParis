@@ -1022,6 +1022,209 @@ fn json_commands_for_copy_import_and_name_preview() {
     core.close().unwrap();
 }
 
+/// 取り込みの選別画面（IMP-10）: 複数の取り込み元をまとめて走査し（重なるフォルダは外側にまとめる）、撮影情報・
+/// 取り込み済みの見込み・コピー先のフォルダと名前の見込み・コピー先の状態を、何も登録せず・何も作らずに読める。
+/// 走査の結果の番号で選んだファイルだけを、取り込み元ごとに取り込める。
+#[test]
+fn sources_can_be_reviewed_before_importing() {
+    let env = Env::new();
+    let card = env.dir.path().join("card");
+    let other = env.dir.path().join("other");
+    let dest = env.dir.path().join("library");
+    std::fs::create_dir_all(dest.join("2026")).unwrap();
+    write_jpeg(
+        &card.join("DCIM").join("A.jpg"),
+        (48, 32),
+        1,
+        Some(&exif(Some("2026-11-21 10:42:07"), Some(540), None)),
+    );
+    write_jpeg(
+        &card.join("DCIM").join("B.jpg"),
+        (48, 32),
+        2,
+        Some(&exif(Some("2026-11-22 08:00:00"), Some(540), None)),
+    );
+    write_jpeg(&card.join("C.jpg"), (48, 32), 3, None);
+    write_jpeg(
+        &other.join("D.jpg"),
+        (48, 32),
+        4,
+        Some(&exif(Some("2026-11-22 09:00:00"), Some(540), None)),
+    );
+    let core = env.open();
+
+    // 重なるフォルダ（card/DCIM は card の中）は外側にまとめる。一覧は取り込み元の順。
+    let scan = core
+        .scan_import_sources(&[card.join("DCIM"), card.clone(), other.clone()], true)
+        .unwrap();
+    assert_eq!(scan.roots, [card.clone(), other.clone()]);
+    let listed: Vec<(u32, &str)> = scan
+        .files
+        .iter()
+        .map(|f| (f.source, f.rel_path.as_str()))
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            (0, "C.jpg"),
+            (0, "DCIM/A.jpg"),
+            (0, "DCIM/B.jpg"),
+            (1, "D.jpg")
+        ]
+    );
+    assert_eq!((scan.listed, scan.total, scan.truncated), (4, 4, false));
+    // 一覧の続きは、番号の範囲で取る。
+    let rest = core.import_source_files(scan.scan_id, 2, 10).unwrap();
+    assert_eq!(
+        rest.iter().map(|f| f.index).collect::<Vec<_>>(),
+        [2, 3],
+        "{rest:?}"
+    );
+
+    // 詳細: 撮影日時（なければ更新日時）と画素数。まだ何も登録していないので、取り込み済みの見込みはない。
+    let details = core.import_source_details(scan.scan_id, 0, 10).unwrap();
+    assert_eq!(details.len(), 4);
+    assert!(details[0].by_file_time, "{details:?}");
+    assert_eq!(
+        details[1].when,
+        Some("2026-11-21T10:42:07".parse().unwrap())
+    );
+    assert!(!details[1].by_file_time);
+    assert_eq!((details[1].width, details[1].height), (Some(48), Some(32)));
+    assert!(details.iter().all(|d| !d.imported && d.error.is_none()));
+    // 読んだ結果は覚えている（同じ範囲の一部を頼み直しても同じ）。
+    assert_eq!(
+        core.import_source_details(scan.scan_id, 1, 1).unwrap(),
+        [details[1].clone()]
+    );
+
+    // コピー先のフォルダの見込み（取り込みと同じ規則）と、名前の見込み。
+    let copy = CopySettings {
+        destination: dest.clone(),
+        folder_rule: FolderRule::YearDate,
+        rename: Some(RenameRule {
+            template: "{date}_{seq}".to_owned(),
+            ..RenameRule::default()
+        }),
+    };
+    let plan = core
+        .import_destination_plan(scan.scan_id, &copy, 1, 10)
+        .unwrap();
+    let folders: Vec<(u32, &str)> = plan
+        .entries
+        .iter()
+        .map(|e| (e.index, e.folder.as_str()))
+        .collect();
+    assert_eq!(
+        folders,
+        [
+            (1, "2026/2026-11-21"),
+            (2, "2026/2026-11-22"),
+            (3, "2026/2026-11-22")
+        ]
+    );
+    let name = core
+        .import_destination_name(scan.scan_id, &copy, 1, 7)
+        .unwrap();
+    assert_eq!(
+        (name.folder.as_str(), name.name.as_str()),
+        ("2026/2026-11-21", "20261121_0007.jpg")
+    );
+    // コピー先の状態: あるフォルダ・ないフォルダ。コピー先の外を指す相対パスは「ない」。何も作らない。
+    let status = core
+        .import_destination_status(
+            &dest,
+            &[
+                "2026".to_owned(),
+                "2026/2026-11-21".to_owned(),
+                "..".to_owned(),
+                String::new(),
+            ],
+        )
+        .unwrap();
+    assert_eq!(status.existing, [true, false, false, true]);
+    assert!(status.free_bytes.is_some_and(|b| b > 0), "{status:?}");
+    assert!(!dest.join("2026").join("2026-11-21").exists());
+    // 大きいプレビューも、番号で引く（JPEG）。
+    let jpeg = core.import_source_preview(scan.scan_id, 0).unwrap();
+    assert_eq!(&jpeg[..2], [0xFF, 0xD8]);
+    assert!(all_items(&core).is_empty());
+
+    // 番号で選んで取り込む: 取り込み元ごとに、その取り込み元のファイルだけを使う（ほかの番号は読み飛ばす）。
+    let options = ImportOptions {
+        only_scan: Some(genzo_api::ImportScanSelection {
+            scan_id: scan.scan_id,
+            indexes: vec![1, 3],
+        }),
+        ..ImportOptions::default()
+    };
+    let first = import_with(&core, &card, &options);
+    assert_eq!((first.files_found, first.added), (1, 1), "{first:?}");
+    let second = import_with(&core, &other, &options);
+    assert_eq!((second.files_found, second.added), (1, 1), "{second:?}");
+    let mut names: Vec<String> = all_items(&core)
+        .iter()
+        .map(|i| i.file_name.clone())
+        .collect();
+    names.sort();
+    assert_eq!(names, ["A.jpg", "D.jpg"]);
+    // 取り込んだファイルは、読み直すと「取り込み済みの見込み」になる（走査し直すと、詳細も読み直す）。
+    let again = core
+        .scan_import_sources(std::slice::from_ref(&card), true)
+        .unwrap();
+    let details = core.import_source_details(again.scan_id, 0, 10).unwrap();
+    assert_eq!(
+        details.iter().map(|d| d.imported).collect::<Vec<_>>(),
+        [false, true, false]
+    );
+    // 古い走査の番号・走査していないフォルダ・only との併用は誤り。
+    assert!(core.import_folder_with(&card, true, &options).is_err());
+    let stale = |indexes: Vec<u32>| ImportOptions {
+        only_scan: Some(genzo_api::ImportScanSelection {
+            scan_id: again.scan_id,
+            indexes,
+        }),
+        ..ImportOptions::default()
+    };
+    assert!(
+        core.import_folder_with(&other, true, &stale(vec![0]))
+            .is_err()
+    );
+    assert!(
+        core.import_folder_with(
+            &card,
+            true,
+            &ImportOptions {
+                only: Some(vec!["C.jpg".to_owned()]),
+                ..stale(vec![0])
+            }
+        )
+        .is_err()
+    );
+    // JSON のコマンドでも同じ形。
+    let v: serde_json::Value = serde_json::from_str(
+        &core.execute_json(
+            &serde_json::json!({"type": "scan_import_sources", "paths": [card, other], "recursive": true})
+                .to_string(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(v["ok"]["type"], "import_source", "{v}");
+    assert_eq!(v["ok"]["files"][3]["source"], 1, "{v}");
+    let scan_id = v["ok"]["scan_id"].as_u64().unwrap();
+    let v: serde_json::Value = serde_json::from_str(
+        &core.execute_json(
+            &serde_json::json!({"type": "import_source_details", "scan_id": scan_id, "offset": 1, "limit": 1})
+                .to_string(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(v["ok"]["type"], "import_source_details", "{v}");
+    assert_eq!(v["ok"]["details"][0]["when"], "2026-11-21T10:42:07", "{v}");
+    assert_eq!(v["ok"]["details"][0]["imported"], true, "{v}");
+    core.close().unwrap();
+}
+
 /// 取り込む前の選択（IMP-02 の残り）: 取り込み元のフォルダの一覧とサムネイルを、何も登録せずに読める。選んだ
 /// ファイルだけを取り込める（その場で登録する取り込みでも、コピー取り込みでも）。選んだのに見つからない
 /// ファイルは「登録しなかったファイル」に出る。JSON のコマンドでも同じ形。
