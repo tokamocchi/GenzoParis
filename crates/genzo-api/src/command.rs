@@ -445,6 +445,69 @@ pub enum Command {
         /// サブフォルダも走査するか。
         recursive: bool,
     },
+    /// 取り込み元のフォルダ（複数でもよい）を走査して、取り込める写真・動画の一覧を作る（取り込みの選別画面。
+    /// IMP-10。何も登録しない。[`crate::Core::scan_import_sources`]）。応答の一覧は最初のまとまりだけで、続きは
+    /// [`Command::ImportSourceFiles`] で取る。→ [`Response::ImportSource`]
+    ScanImportSources {
+        /// 取り込み元のフォルダ。
+        paths: Vec<PathBuf>,
+        /// サブフォルダも走査するか。
+        recursive: bool,
+    },
+    /// 覚えている走査の結果の一覧の続き（[`crate::Core::import_source_files`]）。→ [`Response::ImportSourceFiles`]
+    ImportSourceFiles {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 何番目から。
+        offset: u32,
+        /// 最大の件数。
+        limit: u32,
+    },
+    /// 覚えている走査の結果の、撮影情報と取り込み済みの見込み（[`crate::Core::import_source_details`]。何も
+    /// 登録しない）。→ [`Response::ImportSourceDetails`]
+    ImportSourceDetails {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 何番目から。
+        offset: u32,
+        /// 最大の件数。
+        limit: u32,
+    },
+    /// 覚えている走査の結果の、コピー先のフォルダの見込み（[`crate::Core::import_destination_plan`]。何も
+    /// 作らない）。→ [`Response::ImportDestinationPlan`]
+    ImportDestinationPlan {
+        /// 走査の番号。
+        scan_id: u64,
+        /// コピーの設定。
+        copy: CopySettings,
+        /// 何番目から。
+        offset: u32,
+        /// 最大の件数。
+        limit: u32,
+    },
+    /// 覚えている走査の結果の 1 件の、コピー先での名前の見込み（[`crate::Core::import_destination_name`]）。
+    /// → [`Response::ImportDestinationName`]
+    ImportDestinationName {
+        /// 走査の番号。
+        scan_id: u64,
+        /// コピーの設定。
+        copy: CopySettings,
+        /// 一覧の中の番号。
+        index: u32,
+        /// 連番（開始番号を足した後の値）。
+        sequence: u64,
+        /// RAW と JPEG の組の相手を取り込まないか（自分の日時・名前で決める）。
+        #[serde(default)]
+        alone: bool,
+    },
+    /// コピー先の空きと、見込みのフォルダがすでにあるか（[`crate::Core::import_destination_status`]。何も
+    /// 作らない）。→ [`Response::ImportDestinationStatus`]
+    ImportDestinationStatus {
+        /// コピー先のフォルダ。
+        destination: PathBuf,
+        /// コピー先の中のフォルダ（相対パス。区切りは `/`）。
+        folders: Vec<String>,
+    },
     /// サムネイル・プレビューを作り直す（P3 のジョブ）。→ [`Response::JobStarted`]
     RegeneratePreviews {
         /// variant。
@@ -1549,6 +1612,22 @@ pub enum Response {
     GpxLocationPlan(GpxLocationPlan),
     /// 取り込み元のフォルダの走査の結果（取り込む前の選択）。
     ImportSource(Box<ImportSourceScan>),
+    /// 取り込み元の一覧の続き。
+    ImportSourceFiles {
+        /// ファイル。
+        files: Vec<crate::types::ImportSourceFile>,
+    },
+    /// 取り込み元のファイルの詳細。
+    ImportSourceDetails {
+        /// 詳細（一覧の番号の順）。
+        details: Vec<crate::types::ImportSourceDetail>,
+    },
+    /// コピー先のフォルダの見込み。
+    ImportDestinationPlan(crate::types::ImportDestinationPlan),
+    /// コピー先での名前の見込み。
+    ImportDestinationName(crate::types::ImportDestinationName),
+    /// コピー先の状態。
+    ImportDestinationStatus(crate::types::ImportDestinationStatus),
     /// 位置の変更の履歴（新しい順）。
     LocationEdits {
         /// 履歴。
@@ -1813,6 +1892,46 @@ impl Core {
             },
             C::ScanImportSource { path, recursive } => {
                 R::ImportSource(Box::new(self.scan_import_source(&path, recursive)?))
+            }
+            C::ScanImportSources { paths, recursive } => {
+                R::ImportSource(Box::new(self.scan_import_sources(&paths, recursive)?))
+            }
+            C::ImportSourceFiles {
+                scan_id,
+                offset,
+                limit,
+            } => R::ImportSourceFiles {
+                files: self.import_source_files(scan_id, offset, limit)?,
+            },
+            C::ImportSourceDetails {
+                scan_id,
+                offset,
+                limit,
+            } => R::ImportSourceDetails {
+                details: self.import_source_details(scan_id, offset, limit)?,
+            },
+            C::ImportDestinationPlan {
+                scan_id,
+                copy,
+                offset,
+                limit,
+            } => R::ImportDestinationPlan(
+                self.import_destination_plan(scan_id, &copy, offset, limit)?,
+            ),
+            C::ImportDestinationName {
+                scan_id,
+                copy,
+                index,
+                sequence,
+                alone,
+            } => R::ImportDestinationName(
+                self.import_destination_name(scan_id, &copy, index, sequence, alone)?,
+            ),
+            C::ImportDestinationStatus {
+                destination,
+                folders,
+            } => {
+                R::ImportDestinationStatus(self.import_destination_status(&destination, &folders)?)
             }
             C::RegeneratePreviews { variant_ids } => R::JobStarted {
                 job_id: self.regenerate_previews(&variant_ids)?,
@@ -2929,6 +3048,45 @@ mod tests {
                     folder_rule: crate::FolderRule::Single,
                     rename: None,
                 },
+            },
+            Command::ScanImportSources {
+                paths: vec!["/sd".into(), "/sd2".into()],
+                recursive: true,
+            },
+            Command::ImportSourceFiles {
+                scan_id: 3,
+                offset: 2000,
+                limit: 2000,
+            },
+            Command::ImportSourceDetails {
+                scan_id: 3,
+                offset: 0,
+                limit: 64,
+            },
+            Command::ImportDestinationPlan {
+                scan_id: 3,
+                copy: CopySettings {
+                    destination: "/photos".into(),
+                    folder_rule: crate::FolderRule::YearDate,
+                    rename: None,
+                },
+                offset: 0,
+                limit: 2000,
+            },
+            Command::ImportDestinationName {
+                scan_id: 3,
+                copy: CopySettings {
+                    destination: "/photos".into(),
+                    folder_rule: crate::FolderRule::YearDate,
+                    rename: Some(crate::RenameRule::default()),
+                },
+                index: 7,
+                sequence: 12,
+                alone: true,
+            },
+            Command::ImportDestinationStatus {
+                destination: "/photos".into(),
+                folders: vec!["2026/2026-11-21".to_owned()],
             },
             Command::CaptureDevices,
             Command::CaptureDeviceOf {

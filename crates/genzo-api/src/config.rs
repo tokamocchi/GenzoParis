@@ -204,6 +204,10 @@ pub struct CoreConfig {
     /// バッチ用のワーカーの数（1〜2）。`None` なら genzo-worker の既定値。
     #[serde(default)]
     pub batch_workers: Option<usize>,
+    /// 軽い処理用のワーカー（サムネイル・撮影情報の読み取り。取り込みの選別画面）の数（0〜8。0 ならバッチ用を
+    /// 使う）。`None` なら genzo-worker の既定値（論理 CPU の数の半分。2〜8）。必要になったときに起動する。
+    #[serde(default)]
+    pub light_workers: Option<usize>,
     /// P3 のジョブのスレッドの数。`None` なら [`DEFAULT_BACKGROUND_THREADS`]。
     #[serde(default)]
     pub background_threads: Option<usize>,
@@ -261,6 +265,7 @@ impl CoreConfig {
             background_hashing: false,
             background_file_check: false,
             batch_workers: None,
+            light_workers: None,
             background_threads: None,
             worker_test_hooks: false,
             worker_shm_dir: None,

@@ -47,7 +47,7 @@ use genzo_media::{
     MediaError, RgbImage, RgbImage8, Sample, SourceProfile, SrgbAssumption,
     cache_jpeg_from_decoded, cache_jpeg_from_encoded, render_cache_jpeg,
 };
-use genzo_model::{Orientation, PhotoMetadata, WatermarkContent};
+use genzo_model::{PhotoMetadata, WatermarkContent};
 use genzo_raw::{CfaPattern, RawError, RawImage, ThumbnailFormat};
 
 use crate::limits;
@@ -872,6 +872,12 @@ fn probe_photo(path: &Path) -> JobResult {
     }))
 }
 
+/// 「小さなサムネイル」とみなす長辺の上限（これ以下の長辺を頼まれたら、JPEG は Exif の小さなサムネイルを使う。
+/// カメラが Exif に入れるサムネイルは通常 160 × 120）。
+const TINY_THUMBNAIL_EDGE: u32 = 160;
+/// Exif の小さなサムネイルとして使う、長辺の下限（**仮置き**: 64。これより小さいものは使わず、画像から作る）。
+const MIN_TINY_THUMBNAIL_EDGE: u32 = 64;
+
 /// 写真（RAW の埋め込みサムネイル、または RAW 以外の画像そのもの）から B5 の JPEG を作る。
 fn photo_thumbnail(
     path: &Path,
@@ -879,16 +885,25 @@ fn photo_thumbnail(
 ) -> Result<(CacheJpeg, ThumbnailSource), WorkerError> {
     let format = detect_photo_format(path)?;
     if format != PhotoFormat::Raw {
+        // 小さなサムネイル（取り込みの選別画面の、最初に出す画像。IMP-10）: Exif に埋め込まれた小さな JPEG が
+        // あれば、ファイルの先頭だけを読んでそれを使う（画像の全体をデコードしない）。なければ下の通常の作り方。
+        if spec.long_edge <= TINY_THUMBNAIL_EDGE
+            && let Some((jpeg, orientation)) = genzo_media::exif_thumbnail_file(path)
+            && let Ok(cache) = cache_jpeg_from_encoded(&jpeg, Some(orientation), spec)
+            && cache.width.max(cache.height) >= MIN_TINY_THUMBNAIL_EDGE
+        {
+            return Ok((cache, ThumbnailSource::EmbeddedJpeg));
+        }
         let decoded = genzo_media::decode_image_file(path).map_err(media_err)?;
         let cache = cache_jpeg_from_decoded(&decoded, None, spec).map_err(media_err)?;
         return Ok((cache, ThumbnailSource::Image));
     }
-    let thumb = genzo_raw::extract_thumbnail(path).map_err(raw_err)?;
-    thumb.validate().map_err(raw_err)?;
+    // 埋め込みの画像と向きを、ファイルを 1 回開いて取り出す。埋め込みの画像が複数あれば、頼まれた長辺以上で最も
+    // 小さいものを使う（小さなサムネイルのために、大きなプレビューを読んでデコードしない。なければ最も大きいもの）。
     // 埋め込みの画像には向きが記録されていないことが多いので、RAW の向きを使う（4 章）。
-    let orientation = genzo_raw::read_metadata(path)
-        .map(|m| m.orientation)
-        .unwrap_or(Orientation::Normal);
+    let (thumb, orientation) =
+        genzo_raw::extract_thumbnail_sized(path, Some(spec.long_edge)).map_err(raw_err)?;
+    thumb.validate().map_err(raw_err)?;
     match thumb.format {
         ThumbnailFormat::Jpeg => {
             let cache =

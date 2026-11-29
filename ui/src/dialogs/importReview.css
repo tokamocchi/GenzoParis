@@ -1,0 +1,591 @@
+/* 取り込みの選別画面（ImportReview.tsx。IMP-10）。ウィンドウ全体を覆う。
+ * 見た目の決まりは styles/base.css の「暗室」に合わせる（色みのない面。色は状態の小さな印にだけ使う）。 */
+
+.imp-review {
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  display: grid;
+  grid-template-columns: 264px minmax(0, 1fr) 348px;
+  grid-template-rows: var(--topbar-h) minmax(0, 1fr) auto;
+  grid-template-areas:
+    "top top top"
+    "left center right"
+    "foot foot foot";
+  background: var(--bg-1);
+  color: var(--fg-0);
+  --surface: var(--bg-1);
+}
+.imp-grow {
+  flex: 1 1 auto;
+}
+
+/* 上の帯 */
+.imp-top {
+  grid-area: top;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px 0 14px;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+.imp-title {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.imp-top-path {
+  color: var(--fg-2);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.imp-seg {
+  display: flex;
+  gap: 2px;
+}
+
+/* 左右のパネル */
+.imp-left,
+.imp-right {
+  overflow-y: auto;
+  padding: 10px 12px 16px;
+  min-width: 0;
+}
+.imp-left {
+  grid-area: left;
+  border-right: 1px solid var(--line);
+}
+.imp-right {
+  grid-area: right;
+  border-left: 1px solid var(--line);
+}
+.imp-section {
+  margin-bottom: 16px;
+}
+.imp-section > h3,
+.imp-settings > summary {
+  margin: 0 0 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+.imp-settings > summary {
+  cursor: pointer;
+}
+.imp-row {
+  display: flex;
+  gap: 6px;
+  margin-top: 8px;
+}
+.imp-path {
+  font-size: 12px;
+  color: var(--fg-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-left .dlg-warn,
+.imp-right .dlg-warn,
+.imp-right .dlg-note {
+  margin-top: 8px;
+  font-size: 12px;
+}
+
+/* 右のパネルの設定: 幅が狭いので、項目名と入力を縦に並べる。 */
+.imp-settings .field {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+  margin: 8px 0;
+}
+.imp-settings .field > span:first-child:empty {
+  display: none;
+}
+.imp-settings .dlg-section {
+  margin: 10px 0 14px;
+}
+.imp-settings select,
+.imp-settings input[type="text"],
+.imp-settings textarea {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* フォルダの木 */
+.imp-tree {
+  margin: 0 -6px;
+}
+.imp-tree-row {
+  padding: 2px 6px 3px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.imp-tree-row:hover {
+  background: var(--bg-2);
+}
+.imp-tree-row.on {
+  background: var(--bg-4);
+}
+.imp-tree-row.marked .imp-tree-name {
+  color: var(--fg-0);
+  font-weight: 600;
+}
+.imp-tree-main {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 22px;
+  min-width: 0;
+}
+/* 階層の字下げと線（1 段 14px。親子をつなぐ縦の線を、段ごとに引く）。 */
+.imp-tree-indent {
+  flex: none;
+  display: flex;
+  align-self: stretch;
+  margin: -2px 0 -6px;
+}
+.imp-tree-guide {
+  flex: none;
+  width: 14px;
+  border-left: 1px solid var(--line-strong);
+  margin-left: 6px;
+  margin-right: -6px;
+}
+.imp-tree-chev {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+.imp-tree-chev:disabled {
+  cursor: default;
+}
+.imp-tree-check {
+  flex: none;
+  margin: 0;
+}
+.imp-tree-row .icon {
+  flex: none;
+  color: var(--fg-2);
+}
+.imp-tree-row .icon.imp-new-icon {
+  color: var(--ok);
+}
+.imp-tree-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--fg-1);
+}
+.imp-tree-count {
+  flex: none;
+  font-size: 12px;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.imp-new {
+  flex: none;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--ok);
+  background: rgba(87, 184, 114, 0.14);
+}
+/* 数の割合の細い帯。 */
+.imp-tree-bar {
+  display: block;
+  height: 2px;
+  margin-top: 1px;
+  border-radius: 1px;
+  background: var(--bg-3);
+  overflow: hidden;
+}
+.imp-tree-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--fg-2);
+}
+.imp-sum {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+  font-size: 12px;
+  color: var(--fg-1);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 撮影日・絞り込み */
+.imp-days {
+  margin: 0 -6px;
+}
+.imp-day {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 24px;
+  padding: 0 6px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.imp-day:hover {
+  background: var(--bg-2);
+}
+.imp-day.on {
+  background: var(--bg-4);
+}
+.imp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+
+/* 中央 */
+.imp-center {
+  grid-area: center;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg-0);
+}
+.imp-toolbar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 10px;
+  background: var(--bg-1);
+  border-bottom: 1px solid var(--line);
+}
+.imp-size {
+  width: 110px;
+}
+.imp-grid {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 0 8px;
+}
+.imp-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  min-height: 200px;
+  padding: 20px;
+  color: var(--fg-2);
+  text-align: center;
+}
+.imp-keys {
+  flex: none;
+  margin: 0;
+  padding: 5px 10px;
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.imp-dayrow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 10px 0;
+}
+.imp-dayrow-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+  color: var(--fg-1);
+}
+.imp-tiles {
+  display: grid;
+  gap: 8px;
+  padding: 0 8px;
+  align-content: start;
+}
+
+/* サムネイル */
+.imp-tile {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  cursor: pointer;
+}
+.imp-tile-img {
+  position: relative;
+  aspect-ratio: 3 / 2;
+  border-radius: 4px;
+  background: var(--bg-2);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  overflow: hidden;
+}
+.imp-tile-img > img:first-child {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.3;
+}
+.imp-tile.on .imp-tile-img > img:first-child {
+  opacity: 1;
+}
+/* 取り込み済みの見込み: 選んでいても、少し薄くする。 */
+.imp-tile.on.imported .imp-tile-img > img:first-child {
+  opacity: 0.6;
+}
+.imp-tile.focus .imp-tile-img {
+  outline-color: var(--select);
+}
+.imp-tile-img input {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  margin: 0;
+}
+.imp-tile-marks {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  display: flex;
+  gap: 3px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.imp-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--fg-0);
+  background: rgba(0, 0, 0, 0.66);
+  white-space: nowrap;
+}
+.imp-mark.imported {
+  color: var(--warn);
+}
+.imp-mark.warn {
+  color: var(--danger);
+}
+.imp-tile-name {
+  height: 20px;
+  line-height: 20px;
+  font-size: 11px;
+  color: var(--fg-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.imp-tile.on .imp-tile-name {
+  color: var(--fg-1);
+}
+
+/* 1 枚表示 */
+.imp-loupe {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.imp-loupe-name {
+  font-weight: 600;
+}
+.imp-loupe-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
+.imp-loupe-view {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+.imp-loupe-img {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: zoom-in;
+}
+.imp-loupe-img > img:first-child {
+  max-width: 100%;
+  max-height: 100%;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.imp-loupe-img.off > img:first-child {
+  opacity: 0.35;
+}
+/* 等倍: 画像の画素のままの大きさで、はみ出す分は送って見る。 */
+.imp-loupe-view.zoomed .imp-loupe-img {
+  display: block;
+  overflow: auto;
+  cursor: zoom-out;
+}
+.imp-loupe-view.zoomed .imp-loupe-img > img:first-child {
+  max-width: none;
+  max-height: none;
+  width: auto;
+  height: auto;
+}
+.imp-preload {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  opacity: 0;
+  pointer-events: none;
+}
+.imp-loupe-note {
+  position: absolute;
+  left: 50%;
+  bottom: 10px;
+  transform: translateX(-50%);
+  padding: 2px 8px;
+  border-radius: 10px;
+  font-size: 12px;
+  color: var(--fg-1);
+  background: rgba(0, 0, 0, 0.66);
+}
+.imp-nav {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 48px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius);
+  color: var(--fg-0);
+  background: rgba(0, 0, 0, 0.45);
+  cursor: pointer;
+}
+.imp-nav:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+.imp-nav.prev {
+  left: 8px;
+}
+.imp-nav.next {
+  right: 8px;
+}
+.imp-strip {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  height: 64px;
+  padding: 6px 8px;
+  background: var(--bg-1);
+  border-top: 1px solid var(--line);
+  overflow: hidden;
+}
+.imp-strip-item {
+  flex: none;
+  width: 76px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 3px;
+  background: var(--bg-2);
+  outline: 2px solid transparent;
+  outline-offset: -2px;
+  overflow: hidden;
+  cursor: pointer;
+}
+.imp-strip-item img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  opacity: 0.3;
+}
+.imp-strip-item.on img {
+  opacity: 1;
+}
+.imp-strip-item.focus {
+  outline-color: var(--select);
+}
+
+/* 情報 */
+.imp-info {
+  display: grid;
+  grid-template-columns: 84px minmax(0, 1fr);
+  gap: 3px 8px;
+  margin: 0;
+  font-size: 12px;
+}
+.imp-info dt {
+  color: var(--fg-2);
+}
+.imp-info dd {
+  margin: 0;
+  color: var(--fg-0);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  user-select: text;
+}
+
+/* 下の帯 */
+.imp-foot {
+  grid-area: foot;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+.imp-foot-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.imp-foot-note {
+  display: block;
+  font-size: 12px;
+  color: var(--fg-2);
+}
+.imp-foot-error {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 12px;
+}
+.imp-foot .btn {
+  flex: none;
+  min-width: 84px;
+}

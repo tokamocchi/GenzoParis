@@ -1335,6 +1335,8 @@ impl ImportArgs {
             develop_preset: None,
             only: (!self.only.is_empty())
                 .then(|| self.only.iter().map(|p| p.replace('\\', "/")).collect()),
+            // 走査の結果の番号で選ぶのは、画面（取り込みの選別画面。IMP-10）だけ。
+            only_scan: None,
         }
     }
 }

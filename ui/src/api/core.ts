@@ -59,6 +59,11 @@ import type {
   HistoryEntryId,
   HistoryItem,
   ImportOptions,
+  ImportDestinationName,
+  ImportDestinationPlan,
+  ImportDestinationStatus,
+  ImportSourceDetail,
+  ImportSourceFile,
   ImportSourceScan,
   IndexOf,
   IptcMetadata,
@@ -207,6 +212,53 @@ export const checkFiles = async (variant_ids: VariantId[]): Promise<FileCheckRep
  */
 export const scanImportSource = async (path: string, recursive: boolean): Promise<ImportSourceScan> =>
   strip(await execute({ type: "scan_import_source", path, recursive }, "import_source"));
+
+// --- 取り込みの選別画面（IMP-10。どれも何も登録しない・何も作らない） ---
+
+/**
+ * 取り込み元のフォルダ（複数でもよい）を走査して、取り込める写真・動画の一覧を作る。応答の一覧は最初のまとまり
+ * だけ（続きは importSourceFiles）。重なるフォルダは外側にまとめる。
+ */
+export const scanImportSources = async (paths: string[], recursive: boolean): Promise<ImportSourceScan> =>
+  strip(await execute({ type: "scan_import_sources", paths, recursive }, "import_source"));
+/** 走査の結果の一覧の続き（offset 番目から最大 limit 件）。 */
+export const importSourceFiles = async (scan_id: number, offset: number, limit: number): Promise<ImportSourceFile[]> =>
+  (await execute({ type: "import_source_files", scan_id, offset, limit }, "import_source_files")).files;
+/** 走査の結果の、撮影情報と取り込み済みの見込み（offset 番目から最大 limit 件）。 */
+export const importSourceDetails = async (
+  scan_id: number,
+  offset: number,
+  limit: number,
+): Promise<ImportSourceDetail[]> =>
+  (await execute({ type: "import_source_details", scan_id, offset, limit }, "import_source_details")).details;
+/** コピー先のフォルダの見込み（詳細を読んだファイルの分だけ）。 */
+export const importDestinationPlan = async (
+  scan_id: number,
+  copy: CopySettings,
+  offset: number,
+  limit: number,
+): Promise<ImportDestinationPlan> =>
+  strip(await execute({ type: "import_destination_plan", scan_id, copy, offset, limit }, "import_destination_plan"));
+/**
+ * 1 件の、コピー先での名前の見込み（sequence は開始番号を足した後の連番）。alone は、RAW と JPEG の組の相手を
+ * 取り込まないとき（自分の日時・名前で決める）。
+ */
+export const importDestinationName = async (
+  scan_id: number,
+  copy: CopySettings,
+  index: number,
+  sequence: number,
+  alone = false,
+): Promise<ImportDestinationName> =>
+  strip(
+    await execute({ type: "import_destination_name", scan_id, copy, index, sequence, alone }, "import_destination_name"),
+  );
+/** コピー先の空きと、見込みのフォルダ（コピー先の中の相対パス）がすでにあるか。 */
+export const importDestinationStatus = async (
+  destination: string,
+  folders: string[],
+): Promise<ImportDestinationStatus> =>
+  strip(await execute({ type: "import_destination_status", destination, folders }, "import_destination_status"));
 
 /** 条件に合う写真の数（表示中の検索結果は変えない。スマートコレクションの条件の編集中の件数など）。 */
 export const count = async (filter: SearchFilter) => (await execute({ type: "count", filter }, "count")).count;

@@ -25,7 +25,7 @@ import {
 } from "./FileDialogs";
 import { GeotagDialog } from "./GeotagDialog";
 import { GpxDialog } from "./GpxDialog";
-import { ImportDialog } from "./ImportDialog";
+import { ImportReview } from "./ImportReview";
 import { offerImportFolders } from "./importDrop";
 import { splitDroppedPaths } from "./importLogic";
 import { listenDragDrop } from "./native";
@@ -116,7 +116,7 @@ export function Dialogs() {
   let body = null;
   switch (dialog?.kind) {
     case "import":
-      body = <ImportDialog />;
+      body = <ImportReview />;
       break;
     case "export":
       body = <ExportDialog variantIds={dialog.variantIds} />;

@@ -9,6 +9,8 @@
 //! | `genzo://localhost/tile/{z}/{x}/{y}` / `http://genzo.localhost/tile/...` | 地図のタイル（PNG。オンラインの地図が有効なときだけ。LIB-21。[`reply_tile`]） |
 //! | `genzo://localhost/scrub/{variant_id}/{index}` / `http://genzo.localhost/scrub/...` | 動画のスクラブ表示のフレーム（VID-05。JPEG。`index` は 0 から genzo-api の `SCRUB_FRAMES` − 1。利用者の ffmpeg で作る。作っている間のほかの要求は 503） |
 //! | `genzo://localhost/import-thumb/{scan_id}/{index}` / `http://genzo.localhost/import-thumb/...` | 取り込む前の選択の、取り込み元のファイルのサムネイル（JPEG。コアが覚えている走査の結果の番号で指定する。パスは受け取らない。genzo-api の `Core::import_source_thumbnail`） |
+//! | `genzo://localhost/import-tiny/{scan_id}/{index}` / `http://genzo.localhost/import-tiny/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの小さなサムネイル（JPEG。長辺 160 まで。カメラが埋め込んだ小さな画像を使う。番号で指定する。先に出して、import-thumb に差し替える） |
+//! | `genzo://localhost/import-preview/{scan_id}/{index}` / `http://genzo.localhost/import-preview/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの大きいプレビュー（JPEG。長辺 2560。番号で指定する。パスは受け取らない） |
 //!
 //! 動画（[`reply_media`]）:
 //!
@@ -71,8 +73,9 @@ use crate::state::AppState;
 
 /// 要求を処理するスレッドの数。
 ///
-/// **仮置き**: 4（サムネイルは JPEG のバイト列を返すだけで軽い。標準プレビューの読み込みも 1 MB 程度）。
-pub const PROTOCOL_THREADS: usize = 4;
+/// **仮置き**: 8（取り込みの選別画面のサムネイルを、軽い処理用のワーカーの数まで同時に作れるように。ライブラリの
+/// サムネイルは JPEG のバイト列を返すだけで軽い。標準プレビューの読み込みも 1 MB 程度）。
+pub const PROTOCOL_THREADS: usize = 8;
 
 /// 動画の 1 回の応答の本文の上限（バイト。**仮置き**: 4 MiB。100 Mbps（4K の HEVC の上限の目安）の動画でも
 /// 1 秒あたり 3〜4 回の要求で済み、1 回の読み込みのメモリを抑える大きさ）。
@@ -116,6 +119,20 @@ impl Reply {
             cache_control: "no-store",
             headers: Vec::new(),
             body: Vec::new(),
+        }
+    }
+
+    /// 取り込みの選別画面の、取り込み元の画像（サムネイル・プレビュー）。WebView に 1 時間まで覚えさせる
+    /// （**仮置き**）: 走査の番号は走査ごと・アプリの起動ごとに違う（genzo-api の import_scan）ので、同じ URI は
+    /// 同じ走査の同じファイルを指す。スクロールで戻ったとき・小さなサムネイルから差し替えるときに、作り直さない。
+    /// 取り込み元のファイルは外で変わりうるので、ずっとは覚えさせない。
+    fn import_jpeg(body: Vec<u8>) -> Self {
+        Self {
+            status: 200,
+            content_type: "image/jpeg",
+            cache_control: "private, max-age=3600",
+            headers: Vec::new(),
+            body,
         }
     }
 
@@ -167,6 +184,20 @@ pub enum Route {
         /// 一覧の中の番号。
         index: u32,
     },
+    /// 取り込みの選別画面の、取り込み元のファイルの小さなサムネイル（走査の番号と、一覧の中の番号）。
+    ImportTiny {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 一覧の中の番号。
+        index: u32,
+    },
+    /// 取り込みの選別画面の、取り込み元のファイルの大きいプレビュー（走査の番号と、一覧の中の番号）。
+    ImportPreview {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 一覧の中の番号。
+        index: u32,
+    },
     /// 地図のタイル（ズーム `z` の `(x, y)`。オンラインの地図が有効なときだけ。カタログによらない）。
     Tile {
         /// ズーム。
@@ -194,15 +225,16 @@ pub fn parse(path: &str) -> Option<Route> {
             index,
         });
     }
-    if kind == "import-thumb" {
+    if kind == "import-thumb" || kind == "import-tiny" || kind == "import-preview" {
         // 10 進の数字だけ（符号・空は受け付けない）。
         let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
         let scan_id = parts.next().filter(|s| digits(s))?.parse().ok()?;
         let index = parts.next().filter(|s| digits(s))?.parse().ok()?;
-        return parts
-            .next()
-            .is_none()
-            .then_some(Route::ImportThumb { scan_id, index });
+        return parts.next().is_none().then_some(match kind {
+            "import-thumb" => Route::ImportThumb { scan_id, index },
+            "import-tiny" => Route::ImportTiny { scan_id, index },
+            _ => Route::ImportPreview { scan_id, index },
+        });
     }
     let id: i64 = parts.next()?.parse().ok()?;
     if parts.next().is_some() || id <= 0 {
@@ -566,9 +598,26 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
         },
         Route::ImportThumb { scan_id, index } => match core.import_source_thumbnail(scan_id, index)
         {
-            Ok(jpeg) => Reply::jpeg(jpeg, false),
+            Ok(jpeg) => Reply::import_jpeg(jpeg),
             Err(e) => {
                 tracing::debug!(%e, scan_id, index, "取り込み元のサムネイルを返せない");
+                Reply::empty(error_status(&e))
+            }
+        },
+        Route::ImportTiny { scan_id, index } => {
+            match core.import_source_thumbnail_tiny(scan_id, index) {
+                Ok(jpeg) => Reply::import_jpeg(jpeg),
+                Err(e) => {
+                    tracing::debug!(%e, scan_id, index, "取り込み元の小さなサムネイルを返せない");
+                    Reply::empty(error_status(&e))
+                }
+            }
+        }
+        Route::ImportPreview { scan_id, index } => match core.import_source_preview(scan_id, index)
+        {
+            Ok(jpeg) => Reply::import_jpeg(jpeg),
+            Err(e) => {
+                tracing::debug!(%e, scan_id, index, "取り込み元のプレビューを返せない");
                 Reply::empty(error_status(&e))
             }
         },
@@ -776,6 +825,24 @@ mod tests {
         assert_eq!(parse("/scrub/12"), None);
         assert_eq!(parse("/scrub/12/-1"), None);
         assert_eq!(parse("/scrub/12/1/2"), None);
+        assert_eq!(
+            parse("/import-tiny/3/12"),
+            Some(Route::ImportTiny {
+                scan_id: 3,
+                index: 12
+            })
+        );
+        assert_eq!(parse("/import-tiny/3"), None);
+        assert_eq!(
+            parse("/import-preview/3/12"),
+            Some(Route::ImportPreview {
+                scan_id: 3,
+                index: 12
+            })
+        );
+        assert_eq!(parse("/import-preview/3"), None);
+        assert_eq!(parse("/import-preview/3/-1"), None);
+        assert_eq!(parse("/import-preview/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3"), None);
         assert_eq!(parse("/import-thumb/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3/-1"), None);

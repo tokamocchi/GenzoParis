@@ -561,6 +561,7 @@ fn pool_acquire_can_be_cancelled_while_waiting() {
     let pool = WorkerPool::new(PoolConfig {
         worker: config(root.path()),
         batch_workers: 1,
+        light_workers: 0,
     })
     .unwrap();
     let lease = pool.acquire(Lane::Interactive, &token()).unwrap();
@@ -588,6 +589,7 @@ fn pool_shares_failures_between_workers() {
     let pool = WorkerPool::new(PoolConfig {
         worker: config(root.path()),
         batch_workers: 2,
+        light_workers: 0,
     })
     .unwrap();
     // 1 回目は対話用、2 回目はバッチ用のワーカーで失敗しても、続けての失敗として数える。
@@ -699,6 +701,7 @@ fn shutdown_is_graceful() {
     let pool = WorkerPool::new(PoolConfig {
         worker: config(root.path()),
         batch_workers: 2,
+        light_workers: 0,
     })
     .unwrap();
     assert_eq!(pool.worker_count(Lane::Interactive), 1);

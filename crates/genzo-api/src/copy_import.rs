@@ -167,7 +167,7 @@ impl CopyPlan {
 }
 
 /// `dir` が `parent` の中（`parent` そのものは含まない）か（字面の絶対パスか、解決した実際のパスで）。
-fn is_inside(dir: &Path, parent: &Path) -> bool {
+pub(crate) fn is_inside(dir: &Path, parent: &Path) -> bool {
     let lexical = dir != parent && dir.starts_with(parent);
     let canonical = match (fs::canonicalize(dir), fs::canonicalize(parent)) {
         (Ok(d), Ok(p)) => d != p && d.starts_with(&p),
@@ -205,7 +205,7 @@ enum Prepared {
 }
 
 /// 撮影日時（現地の時刻）か、なければファイルの更新日時を既定のタイムゾーンで読んだ時刻。
-fn date_for(
+pub(crate) fn date_for(
     request: &RegisterFile,
     mtime: SystemTime,
     offset: FixedOffset,
@@ -222,7 +222,7 @@ fn date_for(
 }
 
 /// カメラの機種（なければメーカー）。
-fn camera_of(request: &RegisterFile) -> Option<String> {
+pub(crate) fn camera_of(request: &RegisterFile) -> Option<String> {
     match &request.metadata {
         MediaMetadata::Photo(p) => p
             .model

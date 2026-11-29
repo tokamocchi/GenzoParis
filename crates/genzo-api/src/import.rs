@@ -1324,6 +1324,25 @@ impl Core {
                     .unwrap_or(s.import_separate_raw_jpeg),
             }
         };
+        // 走査の結果の番号で選んだファイル（取り込みの選別画面。IMP-10）は、ここで相対パスの一覧に直す。
+        let resolved_selection;
+        let options = match &options.only_scan {
+            None => options,
+            Some(selection) => {
+                if options.only.is_some() {
+                    return Err(ApiError::InvalidArgument(
+                        "取り込むファイルの選び方（only と only_scan）は、どちらか 1 つだけ指定してください"
+                            .to_owned(),
+                    ));
+                }
+                resolved_selection = ImportOptions {
+                    only: Some(self.resolve_scan_selection(path, selection)?),
+                    only_scan: None,
+                    ..options.clone()
+                };
+                &resolved_selection
+            }
+        };
         let apply = ImportApply::new(inner, options)?;
         let root = path.to_path_buf();
         let Some(copy) = options.copy.clone() else {

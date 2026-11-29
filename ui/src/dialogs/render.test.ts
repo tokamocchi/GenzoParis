@@ -23,8 +23,8 @@ import { CrashReportsDialog } from "./CrashReportsDialog";
 import { DeleteDialog } from "./DeleteDialog";
 import { Dialogs } from "./Dialogs";
 import { ExportDialog } from "./ExportDialog";
-import { ImportDialog } from "./ImportDialog";
 import { offerImportFolders } from "./importDrop";
+import { ImportReview } from "./ImportReview";
 import { JobsIndicator } from "./JobsIndicator";
 import { PasteSettingsDialog } from "./PasteSettingsDialog";
 import { clearResults, recordResult } from "./resultLog";
@@ -128,7 +128,7 @@ describe("ダイアログ", () => {
   });
 
   it("取り込み（ffprobe がないときの注意）", () => {
-    const html = render(createElement(ImportDialog));
+    const html = render(createElement(ImportReview));
     expect(html).toContain("サブフォルダも含める");
     expect(html).toContain("ffprobe");
     // 重複と思われるもの（IMP-04）・RAW と JPEG（IMP-06）の選択。初めの値はカタログの設定。
@@ -139,7 +139,7 @@ describe("ダイアログ", () => {
   });
 
   it("取り込み（既定はその場で追加。コピーの欄は出さない）", () => {
-    const html = render(createElement(ImportDialog));
+    const html = render(createElement(ImportReview));
     expect(html).toMatch(/<input type="radio" name="import-mode" checked=""\/><span class="title">その場で追加/);
     expect(html).toContain("コピーして追加");
     expect(html).not.toContain("import-folder-rule");
@@ -149,7 +149,7 @@ describe("ダイアログ", () => {
 
   it("取り込み（アプリに保存したコピーの設定: コピー先・規則・名前・付けるもの。IMP-02・03・05）", () => {
     appStore.set({ status: { ...status, settings: { ...status.settings, import: MOCK_IMPORT_PREFERENCES } } });
-    const html = render(createElement(ImportDialog));
+    const html = render(createElement(ImportReview));
     expect(html).toMatch(/<input type="radio" name="import-mode" checked=""\/><span class="title">コピーして追加/);
     expect(html).toContain("/home/u/写真");
     expect(html).toContain('<option value="year_date" selected="">撮影日別（2026/2026-10-13）</option>');
@@ -167,16 +167,17 @@ describe("ダイアログ", () => {
     appStore.set({
       status: { ...status, settings: { ...status.settings, import: { ...MOCK_IMPORT_PREFERENCES, destination: null } } },
     });
-    const empty = render(createElement(ImportDialog));
+    const empty = render(createElement(ImportReview));
     expect(empty).toContain("コピー先のフォルダを選んでください");
-    expect(empty).toMatch(/<button class="btn primary" disabled="">コピーして取り込む<\/button>/);
+    expect(empty).toMatch(/<span class="imp-foot-error warn-text"[^>]*>コピー先のフォルダを選んでください<\/span>/);
+    expect(empty).toMatch(/<button type="button" class="btn primary" disabled="">コピーして取り込む<\/button>/);
   });
 
   it("取り込み（当てる現像プリセット。IMP-07）", () => {
     presetsStore.set({ develop: mockDevelopPresets(), errors: {} });
     try {
       appStore.set({ status: { ...status, settings: { ...status.settings, import: MOCK_IMPORT_PREFERENCES } } });
-      const html = render(createElement(ImportDialog));
+      const html = render(createElement(ImportReview));
       expect(html).toContain("取り込み時に当てる現像プリセット");
       expect(html).toContain('<option value="0000000000000001" selected="">明るく</option>');
       expect(html).toContain('<optgroup label="ルック"><option value="0000000000000002">フィルム風</option></optgroup>');
@@ -191,10 +192,10 @@ describe("ダイアログ", () => {
           settings: { ...status.settings, import: { ...MOCK_IMPORT_PREFERENCES, develop_preset: "0000000000000009" } },
         },
       });
-      const missing = render(createElement(ImportDialog));
+      const missing = render(createElement(ImportReview));
       expect(missing).toContain("（見つからないプリセット）");
       expect(missing).toContain("選んでいた現像プリセットが見つかりません");
-      expect(missing).toContain('<div class="dlg-warn"><div>選んでいた現像プリセットが見つかりません');
+      expect(missing).toMatch(/<span class="imp-foot-error warn-text"[^>]*>選んでいた現像プリセットが見つかりません/);
     } finally {
       presetsStore.set({ develop: null });
     }
@@ -203,11 +204,24 @@ describe("ダイアログ", () => {
   it("取り込み（点を含む名前のフォルダに、名前だけで注意を出さない）", () => {
     // 種類はアプリの path_kinds で確かめてから注意を出す（useEffect は動かないので、ここでは確かめる前）。
     offerImportFolders(["/p/DCIM", "/p/2024.Kyoto"]);
-    const html = render(createElement(ImportDialog));
-    expect(html).toContain("フォルダ（2 個）");
+    const html = render(createElement(ImportReview));
+    expect(html).toContain("/p/DCIM");
     expect(html).toContain("2024.Kyoto");
     expect(html).not.toContain("フォルダではありません");
-    expect(html).toContain("除く");
+    expect(html).toContain("追加…");
+  });
+
+  it("取り込みの選別画面（フォルダを選ぶ前: 3 列の枠組みと、選ぶまでの案内。IMP-10）", () => {
+    const html = render(createElement(ImportReview));
+    expect(html).toContain('role="dialog" aria-modal="true" aria-label="取り込みの選別"');
+    expect(html).toContain("取り込み元");
+    expect(html).toContain("フォルダを選んでください（ウィンドウへドロップしても選べます）");
+    expect(html).toContain("情報");
+    expect(html).toContain("登録するフォルダ");
+    expect(html).toContain("取り込みの設定");
+    // フォルダを選ぶまでは取り込めない。
+    expect(html).toContain("取り込むフォルダを選んでください");
+    expect(html).toMatch(/<button type="button" class="btn primary" disabled="">取り込む<\/button>/);
   });
 
   it("書き出し", () => {

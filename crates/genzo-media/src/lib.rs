@@ -99,7 +99,7 @@ pub use decode::{
     probe_image_bytes, probe_image_file,
 };
 pub use error::{MediaError, Result};
-pub use exif_read::AdobeRgbBasis;
+pub use exif_read::{AdobeRgbBasis, exif_thumbnail_bytes, exif_thumbnail_file};
 pub use exif_write::{EXIF_SOFTWARE, ExifData, exif_tiff_bytes};
 pub use export::{
     EXPORT_ICC_VERSION, encode_export, export_icc_profile, export_image, export_image_cancellable,

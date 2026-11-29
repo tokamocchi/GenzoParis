@@ -337,6 +337,20 @@ describe("取り込み", () => {
     // 設定を省くと、コマンドにも載せない（カタログの設定に従う）。
     await actions.importFolders(["/p/SD"], true);
     expect(sent[1]).not.toHaveProperty("options");
+    // フォルダごとに足す指定（取り込みの選別画面で選んだファイル。IMP-10）は、そのフォルダの取り込みにだけ載せる。
+    await actions.importFolders(["/p/A", "/p/B", "/p/C"], true, { skip_duplicates: true }, [
+      { only: ["x.jpg"] },
+      {},
+      { only_scan: { scan_id: 3, indexes: [1, 2] } },
+    ]);
+    expect(sent[2]).toMatchObject({ path: "/p/A", options: { skip_duplicates: true, only: ["x.jpg"] } });
+    expect(sent[3]).toMatchObject({ path: "/p/B", options: { skip_duplicates: true } });
+    expect((sent[3].options as Record<string, unknown>).only).toBeUndefined();
+    expect(sent[4]).toMatchObject({
+      path: "/p/C",
+      options: { skip_duplicates: true, only_scan: { scan_id: 3, indexes: [1, 2] } },
+    });
+    expect((sent[4].options as Record<string, unknown>).only).toBeUndefined();
   });
 });
 

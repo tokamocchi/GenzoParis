@@ -146,6 +146,82 @@ fn capture(e: &Exif) -> CaptureInfo {
     CaptureInfo::default()
 }
 
+/// Exif の小さなサムネイルを探すために読む、ファイルの先頭の大きさ（**仮置き**: 256 KiB。Exif は JPEG の先頭の
+/// APP1 にあり、1 つの区画は 64 KiB まで）。
+pub const EXIF_HEAD_BYTES: u64 = 256 * 1024;
+
+/// JPEG のバイト列（先頭だけでもよい）から、Exif の区画（APP1。先頭の `"Exif\0\0"` を除いた TIFF の構造）を探す。
+/// 画像のデータ（SOS）より前だけを見る。なければ `None`。
+fn jpeg_exif_segment(bytes: &[u8]) -> Option<&[u8]> {
+    if !bytes.starts_with(&[0xFF, 0xD8]) {
+        return None;
+    }
+    let mut pos = 2usize;
+    loop {
+        let marker = *bytes.get(pos + 1)?;
+        if *bytes.get(pos)? != 0xFF {
+            return None;
+        }
+        match marker {
+            // 詰めものの 0xFF。
+            0xFF => pos += 1,
+            // 長さのない印。
+            0x01 | 0xD0..=0xD8 => pos += 2,
+            // 画像のデータの始まり・終わり。
+            0xDA | 0xD9 => return None,
+            _ => {
+                let len = usize::from(u16::from_be_bytes([
+                    *bytes.get(pos + 2)?,
+                    *bytes.get(pos + 3)?,
+                ]));
+                if len < 2 {
+                    return None;
+                }
+                let body = bytes.get(pos + 4..pos + 2 + len)?;
+                if marker == 0xE1
+                    && let Some(tiff) = body.strip_prefix(b"Exif\0\0")
+                {
+                    return Some(tiff);
+                }
+                pos += 2 + len;
+            }
+        }
+    }
+}
+
+/// JPEG のバイト列（先頭だけでもよい）から、Exif に埋め込まれた小さなサムネイル（IFD1 の JPEG。カメラは通常
+/// 160 × 120 を入れる）と、画像の向きを取り出す。なければ `None`。
+///
+/// 一覧に小さく並べるために、画像の全体をデコードしないで済ませる（取り込みの選別画面。IMP-10）。サムネイルは
+/// 上下・左右に黒い帯が付いていることがある（縦横比が 4:3 に固定のカメラ）。信頼できない入力なので、取り出した
+/// JPEG のデコードはワーカーで行う（SEC-05）。
+pub fn exif_thumbnail_bytes(bytes: &[u8]) -> Option<(Vec<u8>, Orientation)> {
+    let exif = parse_exif(jpeg_exif_segment(bytes)?.to_vec())?;
+    let uint_at = |tag: Tag| {
+        exif.get_field(tag, In::THUMBNAIL)
+            .and_then(|f| f.value.get_uint(0))
+            .and_then(|v| usize::try_from(v).ok())
+    };
+    let offset = uint_at(Tag::JPEGInterchangeFormat)?;
+    let len = uint_at(Tag::JPEGInterchangeFormatLength)?;
+    let jpeg = exif.buf().get(offset..offset.checked_add(len)?)?;
+    jpeg.starts_with(&[0xFF, 0xD8])
+        .then(|| (jpeg.to_vec(), exif_orientation(&exif)))
+}
+
+/// JPEG のファイルの先頭（[`EXIF_HEAD_BYTES`] まで）だけを読んで、Exif の小さなサムネイルと向きを取り出す
+/// （[`exif_thumbnail_bytes`]）。読めない・ない場合は `None`。
+pub fn exif_thumbnail_file(path: &std::path::Path) -> Option<(Vec<u8>, Orientation)> {
+    use std::io::Read;
+    let mut head = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(EXIF_HEAD_BYTES)
+        .read_to_end(&mut head)
+        .ok()?;
+    exif_thumbnail_bytes(&head)
+}
+
 /// 向き（Orientation）。1〜8 以外・なしは [`Orientation::Normal`]。
 pub fn exif_orientation(e: &Exif) -> Orientation {
     uint(e, Tag::Orientation)
@@ -465,5 +541,63 @@ mod tests {
         assert_eq!(hint(None, None), None);
         // このアプリの書き出しの Exif（sRGB）。
         assert_eq!(adobe_rgb_hint(&parse_exif(write(&sample())).unwrap()), None);
+    }
+
+    /// Exif（向き 6）と、IFD1 の小さな JPEG（`thumb`）を持つ JPEG の先頭を作る。
+    fn jpeg_with_exif_thumbnail(thumb: &[u8]) -> Vec<u8> {
+        let mut tiff: Vec<u8> = Vec::new();
+        tiff.extend_from_slice(b"II*\0");
+        tiff.extend_from_slice(&8u32.to_le_bytes());
+        // IFD0（8〜26）: 向き（0x0112・SHORT・1 個・6）。次の IFD は 26。
+        tiff.extend_from_slice(&1u16.to_le_bytes());
+        tiff.extend_from_slice(&0x0112u16.to_le_bytes());
+        tiff.extend_from_slice(&3u16.to_le_bytes());
+        tiff.extend_from_slice(&1u32.to_le_bytes());
+        tiff.extend_from_slice(&6u32.to_le_bytes());
+        tiff.extend_from_slice(&26u32.to_le_bytes());
+        // IFD1（26〜56）: JPEGInterchangeFormat（0x0201）= 56、JPEGInterchangeFormatLength（0x0202）。
+        tiff.extend_from_slice(&2u16.to_le_bytes());
+        for (tag, value) in [(0x0201u16, 56u32), (0x0202u16, thumb.len() as u32)] {
+            tiff.extend_from_slice(&tag.to_le_bytes());
+            tiff.extend_from_slice(&4u16.to_le_bytes());
+            tiff.extend_from_slice(&1u32.to_le_bytes());
+            tiff.extend_from_slice(&value.to_le_bytes());
+        }
+        tiff.extend_from_slice(&0u32.to_le_bytes());
+        assert_eq!(tiff.len(), 56);
+        tiff.extend_from_slice(thumb);
+        let mut jpeg = vec![0xFF, 0xD8];
+        // ほかの区画（APP0）の後に Exif（APP1）がある。
+        jpeg.extend_from_slice(&[0xFF, 0xE0, 0x00, 0x04, b'J', b'F']);
+        let body_len = 2 + 6 + tiff.len();
+        jpeg.extend_from_slice(&[0xFF, 0xE1]);
+        jpeg.extend_from_slice(&(body_len as u16).to_be_bytes());
+        jpeg.extend_from_slice(b"Exif\0\0");
+        jpeg.extend_from_slice(&tiff);
+        // 画像のデータの始まり（ここから後ろは見ない）。
+        jpeg.extend_from_slice(&[0xFF, 0xDA, 0x00, 0x02]);
+        jpeg
+    }
+
+    #[test]
+    fn exif_thumbnail_is_read_from_the_head_of_a_jpeg() {
+        let thumb = [0xFF, 0xD8, 0x01, 0x02, 0x03, 0xFF, 0xD9];
+        let jpeg = jpeg_with_exif_thumbnail(&thumb);
+        let (bytes, orientation) = exif_thumbnail_bytes(&jpeg).unwrap();
+        assert_eq!(bytes, thumb);
+        assert_eq!(Some(orientation), Orientation::from_exif(6));
+        // 先頭だけ（画像のデータの前まで）でも読める。途中で切れていれば、ない扱い。
+        assert!(exif_thumbnail_bytes(&jpeg[..jpeg.len() - 4]).is_some());
+        assert_eq!(exif_thumbnail_bytes(&jpeg[..40]), None);
+        // JPEG でない・Exif がない・サムネイルが JPEG でない。
+        assert_eq!(exif_thumbnail_bytes(b"not a jpeg"), None);
+        assert_eq!(
+            exif_thumbnail_bytes(&[0xFF, 0xD8, 0xFF, 0xDA, 0x00, 0x02]),
+            None
+        );
+        assert_eq!(
+            exif_thumbnail_bytes(&jpeg_with_exif_thumbnail(&[0, 1, 2, 3])),
+            None
+        );
     }
 }

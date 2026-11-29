@@ -54,6 +54,59 @@ pub fn mounted() -> Vec<OsVolume> {
     imp::mounted()
 }
 
+/// 実在するフォルダ `path` のあるボリュームの、今の利用者が使える空き（バイト。分からなければ `None`）。
+/// 取り込みの選別画面（IMP-10）の、コピー先の空きの表示に使う（目安。書き込む直前の空きは保証しない）。
+pub fn free_space(path: &Path) -> Option<u64> {
+    std::fs::symlink_metadata(path).ok()?;
+    free_space_imp(path)
+}
+
+#[cfg(windows)]
+fn free_space_imp(path: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let abs = std::path::absolute(path).ok()?;
+    let mut wide: Vec<u16> = abs.as_os_str().encode_wide().collect();
+    if wide.contains(&0) {
+        return None;
+    }
+    wide.push(0);
+    let mut free: u64 = 0;
+    // SAFETY: `wide` は NUL で終わる有効な文字列で、`free` は呼び出しの間だけ使う書き込み先。ほかの 2 つの
+    // 出力は要らないので null を渡す（API が許している）。
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(unix)]
+fn free_space_imp(path: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `statvfs` は全体をゼロで埋めてよい構造体で、`c` は NUL で終わる有効なパス。
+    let mut st: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: `c`・`st` は呼び出しの間だけ使う、有効なポインタ。
+    let r = unsafe { libc::statvfs(c.as_ptr(), &mut st) };
+    if r != 0 {
+        return None;
+    }
+    // `f_bavail`・`f_frsize` の型は OS で違う（Linux は u64、macOS は u32 と c_ulong）ので、u64 にそろえる。
+    #[allow(clippy::unnecessary_cast)]
+    let free = (st.f_bavail as u64).saturating_mul(st.f_frsize as u64);
+    Some(free)
+}
+
+#[cfg(not(any(windows, unix)))]
+fn free_space_imp(_path: &Path) -> Option<u64> {
+    None
+}
+
 /// `/proc/self/mountinfo` などの 8 進数のエスケープ（`\040` = 空白など）を戻す。
 #[cfg_attr(not(any(target_os = "linux", target_os = "android")), allow(dead_code))]
 pub(crate) fn unescape_octal(s: &str) -> String {

@@ -431,11 +431,8 @@ int32_t genzo_lr_decoder_name(genzo_lr *h, char *dst, size_t dst_len) {
   }
 }
 
-int32_t genzo_lr_unpack_thumb(genzo_lr *h, genzo_lr_thumb *out) {
-  if (!h || !h->raw || !out) return GENZO_LR_E_NULL_ARG;
-  try {
-    std::memset(out, 0, sizeof *out);
-    const int rc = h->raw->unpack_thumb();
+/* unpack_thumb・unpack_thumb_ex の後の確認と、結果の書き出し（rc は LibRaw の戻り値）。 */
+static int32_t finish_thumb(genzo_lr *h, int rc, genzo_lr_thumb *out) {
     if (rc != LIBRAW_SUCCESS) return rc;
     const libraw_thumbnail_t &t = h->raw->imgdata.thumbnail;
     /* LibRaw 0.21 の unpack_thumb は、ファイルの終わりを THUMB_READ_BEYOND（16 KiB）まで
@@ -460,6 +457,53 @@ int32_t genzo_lr_unpack_thumb(genzo_lr *h, genzo_lr_thumb *out) {
     out->length = t.tlength;
     out->colors = t.tcolors;
     return 0;
+}
+
+int32_t genzo_lr_unpack_thumb(genzo_lr *h, genzo_lr_thumb *out) {
+  if (!h || !h->raw || !out) return GENZO_LR_E_NULL_ARG;
+  try {
+    std::memset(out, 0, sizeof *out);
+    return finish_thumb(h, h->raw->unpack_thumb(), out);
+  } catch (const std::bad_alloc &) {
+    return GENZO_LR_E_BAD_ALLOC;
+  } catch (...) {
+    return GENZO_LR_E_EXCEPTION;
+  }
+}
+
+int32_t genzo_lr_thumb_count(genzo_lr *h) {
+  if (!h || !h->raw) return GENZO_LR_E_NULL_ARG;
+  try {
+    const int n = h->raw->imgdata.thumbs_list.thumbcount;
+    if (n < 0) return 0;
+    return n > LIBRAW_THUMBNAIL_MAXCOUNT ? LIBRAW_THUMBNAIL_MAXCOUNT : n;
+  } catch (...) {
+    return GENZO_LR_E_EXCEPTION;
+  }
+}
+
+int32_t genzo_lr_thumb_info(genzo_lr *h, int32_t index, genzo_lr_thumb *out) {
+  if (!h || !h->raw || !out) return GENZO_LR_E_NULL_ARG;
+  try {
+    std::memset(out, 0, sizeof *out);
+    const libraw_thumbnail_list_t &list = h->raw->imgdata.thumbs_list;
+    if (index < 0 || index >= list.thumbcount || index >= LIBRAW_THUMBNAIL_MAXCOUNT) {
+      return LIBRAW_REQUEST_FOR_NONEXISTENT_THUMBNAIL;
+    }
+    out->width = list.thumblist[index].twidth;
+    out->height = list.thumblist[index].theight;
+    out->length = list.thumblist[index].tlength;
+    return 0;
+  } catch (...) {
+    return GENZO_LR_E_EXCEPTION;
+  }
+}
+
+int32_t genzo_lr_unpack_thumb_at(genzo_lr *h, int32_t index, genzo_lr_thumb *out) {
+  if (!h || !h->raw || !out) return GENZO_LR_E_NULL_ARG;
+  try {
+    std::memset(out, 0, sizeof *out);
+    return finish_thumb(h, h->raw->unpack_thumb_ex(index), out);
   } catch (const std::bad_alloc &) {
     return GENZO_LR_E_BAD_ALLOC;
   } catch (...) {

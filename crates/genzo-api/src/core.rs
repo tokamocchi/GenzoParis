@@ -283,6 +283,9 @@ pub(crate) struct Inner {
     pub scrub: crate::video_frames::ScrubState,
     /// 取り込む前の選択のために覚えている、最後の取り込み元の走査の結果（`import_scan` の doc）。
     pub import_scan: Mutex<Option<crate::import_scan::StoredImportScan>>,
+    /// 作っている途中の、取り込み元の画像（サムネイル・プレビュー）の数（`import_scan` の doc。作っている間は、
+    /// 裏の撮影情報の読み取りがワーカーを譲る）。
+    pub import_images: std::sync::atomic::AtomicUsize,
     /// 見つからない写真の確認のジョブの状態（`relink` の doc）。
     pub check: Mutex<crate::relink::CheckJobState>,
     pub settings: Mutex<CoreSettings>,
@@ -594,6 +597,7 @@ impl Core {
             file_ops: Mutex::new(()),
             import_run: Mutex::new(()),
             import_scan: Mutex::new(None),
+            import_images: std::sync::atomic::AtomicUsize::new(0),
             scrub: crate::video_frames::ScrubState::default(),
             check: Mutex::new(crate::relink::CheckJobState::default()),
             settings: Mutex::new(settings),
@@ -1164,6 +1168,9 @@ fn pool_config(config: &CoreConfig) -> Result<PoolConfig, ApiError> {
     };
     if let Some(n) = config.batch_workers {
         pool.batch_workers = n;
+    }
+    if let Some(n) = config.light_workers {
+        pool.light_workers = n;
     }
     Ok(pool)
 }
