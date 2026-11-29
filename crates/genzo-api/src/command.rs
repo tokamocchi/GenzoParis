@@ -1641,10 +1641,7 @@ pub enum Response {
         details: Vec<crate::types::ImportSourceDetail>,
     },
     /// 取り込み元の写真の画像の特徴を読んだ。
-    ImportSourceFeatures {
-        /// この呼び出しで読んだ数。
-        read: u32,
-    },
+    ImportSourceFeatures(crate::types::ImportFeatureProgress),
     /// 取り込み元の、連写のまとまり。
     ImportSourceGroups(crate::types::ImportSourceGroups),
     /// コピー先のフォルダの見込み。
@@ -1939,9 +1936,7 @@ impl Core {
                 scan_id,
                 offset,
                 limit,
-            } => R::ImportSourceFeatures {
-                read: self.import_source_features(scan_id, offset, limit)?,
-            },
+            } => R::ImportSourceFeatures(self.import_source_features(scan_id, offset, limit)?),
             C::ImportSourceGroups { scan_id, options } => {
                 R::ImportSourceGroups(self.import_source_groups(scan_id, &options)?)
             }

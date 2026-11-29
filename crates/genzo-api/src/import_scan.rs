@@ -26,7 +26,8 @@
 //! - [`Core::import_source_features`] は、一覧の範囲の写真の画像の特徴（似た写真を見分ける dHash と、シャープさ。
 //!   `culling` と同じ計算）を、サムネイル（長辺 320）を作って求め、覚える。[`Core::import_source_thumbnail`] で
 //!   作ったサムネイルからも、ついでに求めて覚える。[`Core::import_source_groups`] は、撮影情報と特徴を読み終えた
-//!   写真から、**連写のまとまり**（同じカメラで、撮影日時の順に続く、時刻が近くて見た目の近い写真）と、その中で
+//!   写真から、**連写のまとまり**（同じカメラで、撮影日時の順に続く、時刻が近くて見た目の近い写真。カメラの
+//!   分からない写真は、同じ取り込み元の同じフォルダのものどうしだけ）と、その中で
 //!   いちばんシャープな見込みの写真・ピントの甘い見込みの写真を返す（`docs/burst_and_focus_design.md`。選別支援
 //!   （ORG-06）と同じ規則に、同じカメラの条件を足したもの）。RAW と JPEG の組は RAW の側だけを調べる。
 //! - 選んだファイルだけを取り込むには、取り込みの設定の [`crate::ImportOptions::only`] に一覧の
@@ -55,8 +56,8 @@ use crate::naming::{NameInput, join_extension, render_stem, split_extension};
 use crate::paths::absolute_lexical;
 use crate::types::{
     CopySettings, CullingOptions, ImportDestinationEntry, ImportDestinationName,
-    ImportDestinationPlan, ImportDestinationStatus, ImportScanSelection, ImportSourceDetail,
-    ImportSourceFile, ImportSourceGroup, ImportSourceGroups, ImportSourceScan,
+    ImportDestinationPlan, ImportDestinationStatus, ImportFeatureProgress, ImportScanSelection,
+    ImportSourceDetail, ImportSourceFile, ImportSourceGroup, ImportSourceGroups, ImportSourceScan,
 };
 
 /// 一覧に入れるファイルの数の上限（**仮置き**: 50,000。コアが覚える一覧と、画面の一覧の重さを抑える。取り込みの
@@ -900,16 +901,18 @@ impl Core {
 
     /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`MAX_IMPORT_FEATURE_BATCH`] 件まで）の写真の画像の
     /// 特徴を読んで覚える（モジュールの doc。サムネイル（長辺 320）を作って求める）。すでに読んだもの・動画・
-    /// RAW と JPEG の組の JPEG は飛ばす。戻り値は、この呼び出しで読んだ数（読めなかったものを含む）。
+    /// RAW と JPEG の組の JPEG は飛ばす。戻り値は、この呼び出しで読んだ数（読めなかったものを含む）と、範囲に
+    /// 残っている、まだ読んでいない数（0 でなければ、同じ範囲を頼み直すと読み直す）。
     ///
     /// エラー: 走査の結果が新しいものに変わっていれば [`ApiError::NotFound`]。ワーカーを起動できなければ、その
-    /// エラー（1 件ごとの失敗は「読めなかった」と覚える。ワーカーが落ちた・取り消しは覚えず、頼み直せば読み直す）。
+    /// エラー（1 件ごとの失敗は「読めなかった」と覚える。ワーカーが落ちた・時間切れ・取り消しは覚えず、
+    /// 「まだ読んでいない数」に入る）。
     pub fn import_source_features(
         &self,
         scan_id: u64,
         offset: u32,
         limit: u32,
-    ) -> Result<u32, ApiError> {
+    ) -> Result<ImportFeatureProgress, ApiError> {
         let inner = &self.inner;
         inner.check_open()?;
         let limit = (limit as usize).min(MAX_IMPORT_FEATURE_BATCH);
@@ -924,7 +927,7 @@ impl Core {
                 .collect())
         })?;
         if tasks.is_empty() {
-            return Ok(0);
+            return Ok(ImportFeatureProgress::default());
         }
         let pool = inner.pool()?;
         // 詳細と同じく、軽い処理用のワーカーの半分まで使う（残りは、画面に見えるサムネイルのために空けておく）。
@@ -944,21 +947,25 @@ impl Core {
                 Err(e) => feature_failure(&e),
             }
         });
-        let mut done = 0u32;
+        let mut progress = ImportFeatureProgress::default();
         self.with_import_scan(scan_id, |scan| {
             for ((index, _), state) in tasks.iter().zip(read) {
-                let (Some(state), Some(f)) = (state, scan.files.get_mut(*index as usize)) else {
+                let Some(f) = scan.files.get_mut(*index as usize) else {
                     continue;
                 };
                 // 待っている間に、画面のサムネイルの側で読めていたら、そちらを残す。
-                if f.features == FeatureState::Unread {
+                if let (Some(state), FeatureState::Unread) = (state, f.features) {
                     f.features = state;
                 }
-                done += 1;
+                if f.features == FeatureState::Unread {
+                    progress.unread += 1;
+                } else {
+                    progress.read += 1;
+                }
             }
             Ok(())
         })?;
-        Ok(done)
+        Ok(progress)
     }
 
     /// 覚えている一覧の、連写のまとまり（モジュールの doc。何も変えない）。撮影情報（[`Core::import_source_details`]）と
@@ -990,13 +997,24 @@ fn feature_failure(e: &WorkerClientError) -> Option<FeatureState> {
     .then_some(FeatureState::Failed)
 }
 
+/// 連写のまとまりを分ける鍵（[`StoredImportScan::groups`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+enum CameraKey<'a> {
+    /// カメラの機種（なければメーカー）。
+    Known(&'a str),
+    /// カメラが分からない: 取り込み元の番号と、その中のフォルダ。
+    Unknown(u32, &'a str),
+}
+
 impl StoredImportScan {
     /// 連写のまとまり（[`Core::import_source_groups`]）。
     fn groups(&self, options: &CullingOptions) -> ImportSourceGroups {
         let mut out = ImportSourceGroups::default();
         // カメラごとに、(撮影日時（現地の時刻のミリ秒）, 一覧の番号, 特徴)。別のカメラの写真を挟んでも、まとまりが
-        // 切れない・混ざらないように分ける。
-        let mut by_camera: HashMap<Option<&str>, Vec<(i64, u32, Features)>> = HashMap::new();
+        // 切れない・混ざらないように分ける。カメラの分からない写真は、「同じカメラ」とみなさない: 同じ取り込み元の
+        // 同じフォルダのものどうしだけを比べる（別の取り込み元・別のフォルダの、関係のない写真を 1 つのまとまりに
+        // しない）。
+        let mut by_camera: HashMap<CameraKey<'_>, Vec<(i64, u32, Features)>> = HashMap::new();
         for f in self.files.iter().filter(|f| analyzed_for_groups(&f.file)) {
             let Some(detail) = &f.detail else {
                 out.pending += 1;
@@ -1012,10 +1030,15 @@ impl StoredImportScan {
                 FeatureState::Failed => out.skipped += 1,
                 FeatureState::Known(features) => {
                     out.analyzed += 1;
-                    by_camera
-                        .entry(detail.camera.as_deref())
-                        .or_default()
-                        .push((when.and_utc().timestamp_millis(), f.file.index, features));
+                    let key = match detail.camera.as_deref() {
+                        Some(camera) => CameraKey::Known(camera),
+                        None => CameraKey::Unknown(f.file.source, dir_of_rel(&f.file.rel_path)),
+                    };
+                    by_camera.entry(key).or_default().push((
+                        when.and_utc().timestamp_millis(),
+                        f.file.index,
+                        features,
+                    ));
                 }
             }
         }
@@ -1293,6 +1316,32 @@ mod tests {
             }]
         );
         assert_eq!((got.analyzed, got.pending, got.skipped), (6, 0, 0));
+    }
+
+    #[test]
+    fn photos_without_a_camera_are_grouped_only_within_the_same_source_folder() {
+        let mut files = vec![
+            // 同じ取り込み元の同じフォルダ（カメラなし）: まとまる。
+            shot(0, "scan/a1.jpg", "10:00:00", "", 3, 10.0),
+            shot(1, "scan/a2.jpg", "10:00:01", "", 3, 10.0),
+            // 別のフォルダ・別の取り込み元（カメラなし）: 時刻と見た目が近くても、混ぜない。
+            shot(2, "other/b1.jpg", "10:00:02", "", 3, 10.0),
+            shot(3, "scan/c1.jpg", "10:00:03", "", 3, 10.0),
+        ];
+        for f in &mut files {
+            f.detail.as_mut().unwrap().camera = None;
+        }
+        files[3].file.source = 1;
+        let got = scan_of(files).groups(&CullingOptions::default());
+        assert_eq!(
+            got.groups,
+            vec![ImportSourceGroup {
+                indexes: vec![0, 1],
+                sharpest: 0,
+                soft: vec![],
+            }]
+        );
+        assert_eq!((got.analyzed, got.pending, got.skipped), (4, 0, 0));
     }
 
     #[test]

@@ -83,6 +83,7 @@ import {
   destinationBreakdown,
   dirOf,
   exposureText,
+  featureChunkStep,
   flattenTree,
   folderRequests,
   importsAlone,
@@ -121,6 +122,8 @@ const FOLD_KEY = "import.foldBursts";
 const FEATURE_CHUNK = 32;
 /** 画像の特徴を続けて読めなかったときに、あきらめる回数。 */
 const FEATURE_MAX_ERRORS = 3;
+/** 画像の特徴の読み残しを、読み直すまでの待ち（ワーカーの起動し直しを待つ）。 */
+const FEATURE_RETRY_WAIT_MS = 500;
 
 /** 名前の例・見込みを作り直すまでの待ち（入力の途中で毎回コアに問い合わせない）。 */
 const PREVIEW_DELAY_MS = 150;
@@ -525,6 +528,8 @@ export function ImportReview() {
   const [zoomed, setZoomed] = useState(false);
   // 連写のまとまり（docs/burst_and_focus_design.md。コアが、撮影情報と画像の特徴を読み終えた写真から作る）。
   const [groups, setGroups] = useState<(ImportSourceGroups & { scanId: number }) | null>(null);
+  /** 連写のまとまりのために、画像の特徴を裏で読んでいる途中か（読み終えた・あきらめた後は false）。 */
+  const [burstBusy, setBurstBusy] = useState(false);
   /** 連写を 1 つに畳んで並べるか。 */
   const [fold, setFold] = useState<boolean>(() => loadStored(FOLD_KEY) !== false);
   /** 開いている連写のまとまり（まとまりの鍵）。 */
@@ -573,6 +578,7 @@ export function ImportReview() {
     setView("grid");
     setConfirmClose(false);
     setGroups(null);
+    setBurstBusy(false);
     setOpenBursts(new Set());
     const [paths, recursive] = JSON.parse(scanKey) as [string[], boolean];
     if (paths.length === 0) {
@@ -726,21 +732,35 @@ export function ImportReview() {
         if (alive) setGroups({ ...g, scanId });
       };
       let errors = 0;
+      setBurstBusy(true);
       try {
         await refresh();
-        for (let offset = 0; alive && offset < cur.files.length; offset += FEATURE_CHUNK) {
+        let attempt = 1;
+        for (let offset = 0; alive && offset < cur.files.length; ) {
           try {
-            const read = await core.importSourceFeatures(scanId, offset, FEATURE_CHUNK);
+            const progress = await core.importSourceFeatures(scanId, offset, FEATURE_CHUNK);
             errors = 0;
-            if (alive && read > 0) await refresh();
+            if (alive && progress.read > 0) await refresh();
+            // ワーカーが落ちた・時間切れなどで読み残しがあれば、少し待って同じ範囲を読み直す（進んでしまうと、
+            // その写真はまだ読んでいないままになり、連写のまとまりに入らない）。上限まで読み直しても残れば、進む。
+            if (featureChunkStep(progress.unread, attempt) === "retry") {
+              attempt++;
+              await new Promise((r) => setTimeout(r, FEATURE_RETRY_WAIT_MS));
+              continue;
+            }
           } catch (e) {
             console.warn("連写のまとまりのための画像を読めません", e);
             if (++errors >= FEATURE_MAX_ERRORS) break;
           }
+          attempt = 1;
+          offset += FEATURE_CHUNK;
         }
         if (alive) await refresh();
       } catch (e) {
         console.warn("連写のまとまりを読めません", e);
+      } finally {
+        // 読み終えた・あきらめた後は、読み残しがあっても「調べています」を出し続けない。
+        if (alive) setBurstBusy(false);
       }
     })();
     return () => {
@@ -1403,7 +1423,7 @@ export function ImportReview() {
                 </button>
               )}
               <span className="imp-grow" />
-              {groups !== null && groups.pending > 0 && <span className="muted">連写を調べています…</span>}
+              {burstBusy && <span className="muted">連写を調べています…</span>}
               {bursts.keyOf.size > 0 && (
                 <label
                   className="imp-loupe-check"

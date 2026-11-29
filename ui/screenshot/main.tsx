@@ -322,7 +322,7 @@ function importCore(c: Any): Any {
         IMPORT_OPEN ? 120 : 0,
       );
     case "import_source_features":
-      return { type: "import_source_features", read: 0 };
+      return { type: "import_source_features", read: 0, unread: 0 };
     case "import_source_groups":
       // 架空の連写: 先頭の 5 枚（3 枚目がいちばんシャープ、5 枚目が甘い）、その先の 3 枚、RAW と JPEG の組の 2 組。
       return {

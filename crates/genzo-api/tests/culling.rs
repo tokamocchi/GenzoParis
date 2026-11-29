@@ -169,8 +169,10 @@ fn bursts_are_found_in_the_import_source_before_importing() {
     core.import_source_details(scan.scan_id, 0, 10).unwrap();
     core.import_source_thumbnail(scan.scan_id, at("A1.jpg"))
         .unwrap();
-    assert_eq!(core.import_source_features(scan.scan_id, 0, 10).unwrap(), 4);
-    assert_eq!(core.import_source_features(scan.scan_id, 0, 10).unwrap(), 0);
+    let first = core.import_source_features(scan.scan_id, 0, 10).unwrap();
+    assert_eq!((first.read, first.unread), (4, 0));
+    let again = core.import_source_features(scan.scan_id, 0, 10).unwrap();
+    assert_eq!((again.read, again.unread), (0, 0));
 
     let got = core.import_source_groups(scan.scan_id, &options).unwrap();
     assert_eq!(got.groups.len(), 1, "{got:?}");
@@ -197,6 +199,7 @@ fn bursts_are_found_in_the_import_source_before_importing() {
     ))
     .unwrap();
     assert_eq!(v["ok"]["read"], 0, "{v}");
+    assert_eq!(v["ok"]["unread"], 0, "{v}");
     assert!(matches!(
         core.import_source_groups(
             scan.scan_id,

@@ -15,6 +15,7 @@ import {
   destinationFolderOf,
   destinationBreakdown,
   exposureText,
+  featureChunkStep,
   flattenTree,
   importsAlone,
   folderRequests,
@@ -505,6 +506,13 @@ describe("連写のまとまり", () => {
     expect(withoutBest).toHaveLength(1);
     expect(withoutBest[0].primary).toBe(0);
     expect(withoutBest[0].members).toEqual([0, 2]);
+  });
+
+  it("特徴の読み残しは、上限まで同じ範囲を読み直してから、次へ進む", () => {
+    expect(featureChunkStep(0, 1)).toBe("next");
+    expect(featureChunkStep(3, 1)).toBe("retry");
+    expect(featureChunkStep(3, 2)).toBe("retry");
+    expect(featureChunkStep(3, 3)).toBe("next");
   });
 
   it("畳んだまとまりの選ばれ方と、甘い見込みのファイル", () => {

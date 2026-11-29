@@ -1040,6 +1040,14 @@ export interface ImportSourceScan {
   skipped_links: number;
 }
 
+/** 取り込み元の写真の画像の特徴を読んだ結果（genzo-api の ImportFeatureProgress）。 */
+export interface ImportFeatureProgress {
+  /** この呼び出しで読んだ数（サムネイルを作れず「読めなかった」と覚えたものを含む）。 */
+  read: number;
+  /** 頼んだ範囲に残っている、まだ読んでいない写真の数（同じ範囲を頼み直せば読み直す）。 */
+  unread: number;
+}
+
 /** 取り込み元の、連写のまとまりの 1 つ（genzo-api の ImportSourceGroup）。 */
 export interface ImportSourceGroup {
   /** まとまりのファイルの、一覧の中の番号（撮影日時の順。RAW と JPEG の組は、調べた側（RAW）のすぐ後に相手）。 */
@@ -2619,7 +2627,7 @@ export type Response =
   | ({ type: "import_source" } & ImportSourceScan)
   | { type: "import_source_files"; files: ImportSourceFile[] }
   | { type: "import_source_details"; details: ImportSourceDetail[] }
-  | { type: "import_source_features"; read: number }
+  | ({ type: "import_source_features" } & ImportFeatureProgress)
   | ({ type: "import_source_groups" } & ImportSourceGroups)
   | ({ type: "import_destination_plan" } & ImportDestinationPlan)
   | ({ type: "import_destination_name" } & ImportDestinationName)

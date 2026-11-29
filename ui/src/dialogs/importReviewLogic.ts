@@ -208,6 +208,18 @@ export function softFiles(files: readonly ImportSourceFile[], bursts: BurstIndex
   return [...out].sort((a, b) => a - b);
 }
 
+/** 画像の特徴の、同じ範囲を読み直す回数の上限（ワーカーが落ちた・時間切れなどで、読み残しがあるとき）。 */
+export const FEATURE_RETRIES = 2;
+
+/**
+ * 画像の特徴を 1 回読んだ後に、次にすること: 読み残し（`unread`）があり、まだ読み直せる（`attempt` は、この範囲を
+ * 読んだ回数。1 から）なら同じ範囲を読み直す（"retry"）。なければ次の範囲へ進む（"next"）。読み直しても残った
+ * 範囲は、あきらめて進む（その写真は、連写のまとまりに入らない）。
+ */
+export function featureChunkStep(unread: number, attempt: number): "retry" | "next" {
+  return unread > 0 && attempt <= FEATURE_RETRIES ? "retry" : "next";
+}
+
 /** 並べる単位の選ばれ方（含むファイルの、すべて・一部・なし）。 */
 export function itemState(selection: ReviewSelection, item: ReviewItem): "all" | "some" | "none" {
   let on = 0;

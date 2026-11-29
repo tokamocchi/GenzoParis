@@ -361,6 +361,16 @@ pub struct ImportSourceDetail {
     pub error: Option<String>,
 }
 
+/// 取り込み元の写真の画像の特徴を読んだ結果（[`crate::Core::import_source_features`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportFeatureProgress {
+    /// この呼び出しで読んだ数（サムネイルを作れず「読めなかった」と覚えたものを含む）。
+    pub read: u32,
+    /// 頼んだ範囲に残っている、まだ読んでいない写真の数（ワーカーが落ちた・時間切れなどで、この呼び出しでは
+    /// 読めなかったもの。同じ範囲を頼み直せば読み直す）。
+    pub unread: u32,
+}
+
 /// 取り込み元の、連写のまとまりの 1 つ（[`ImportSourceGroups`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportSourceGroup {
