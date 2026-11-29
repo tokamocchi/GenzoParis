@@ -84,6 +84,7 @@ import {
   isFiltered,
   itemSelected,
   nextDetailChunk,
+  pairPartnersOutside,
   percent,
   reviewCounts,
   reviewItems,
@@ -645,6 +646,11 @@ export function ImportReview() {
           loadedRef.current = merge(loadedRef.current);
           if (details.length === 0) failed.add(start);
           await fetchPlan(scanId, start, DETAIL_CHUNK);
+          // RAW と JPEG の組が、まとまりの境をまたぐことがある。相手のコピー先は、組の基準の日時で決まるので、
+          // 今読んだ分の相手（まとまりの外にあるもの）のコピー先も作り直す。
+          for (const partner of pairPartnersOutside(loadedRef.current?.files ?? [], start, DETAIL_CHUNK)) {
+            await fetchPlan(scanId, partner, 1);
+          }
         } catch (e) {
           if (!alive) return;
           failed.add(start);

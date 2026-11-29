@@ -739,6 +739,21 @@ export function nextDetailChunk(
   return null;
 }
 
+/**
+ * 一覧の `start` 番目から `count` 件のファイルの、RAW と JPEG の組の相手のうち、その範囲の外にあるものの番号
+ * （小さい順。重複なし）。組のコピー先は組の基準の日時で決まるので、片方の撮影情報を読んだら、範囲の外にある
+ * 相手のコピー先の見込みも作り直す。
+ */
+export function pairPartnersOutside(files: readonly ImportSourceFile[], start: number, count: number): number[] {
+  const end = Math.min(files.length, start + count);
+  const out = new Set<number>();
+  for (let i = Math.max(0, start); i < end; i++) {
+    const pair = files[i]?.pair ?? null;
+    if (pair !== null && (pair < start || pair >= end) && pair >= 0 && pair < files.length) out.add(pair);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+
 // ---------------------------------------------------------------------------
 // 表示の文
 // ---------------------------------------------------------------------------

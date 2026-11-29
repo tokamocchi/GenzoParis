@@ -18,6 +18,7 @@ import {
   folderRequests,
   isUnder,
   nextDetailChunk,
+  pairPartnersOutside,
   percent,
   reviewCounts,
   reviewItems,
@@ -375,6 +376,16 @@ describe("詳細を読む順", () => {
     expect(nextDetailChunk(details, total, null, new Set([DETAIL_CHUNK]))).toBe(null);
     for (let i = DETAIL_CHUNK; i < DETAIL_CHUNK * 2; i++) details[i] = detail(i, null);
     expect(nextDetailChunk(details, total, 3)).toBe(null);
+  });
+});
+
+describe("組の相手", () => {
+  it("読んだ範囲の外にある、組の相手の番号を返す", () => {
+    // 0（RAW）と 1（JPEG）が組。範囲が 0 だけなら相手は 1、範囲が 1〜3 なら相手は 0。組が範囲の中なら、なし。
+    expect(pairPartnersOutside(FILES, 0, 1)).toEqual([1]);
+    expect(pairPartnersOutside(FILES, 1, 3)).toEqual([0]);
+    expect(pairPartnersOutside(FILES, 0, 2)).toEqual([]);
+    expect(pairPartnersOutside(FILES, 2, 10)).toEqual([]);
   });
 });
 
