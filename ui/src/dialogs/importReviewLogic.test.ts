@@ -3,8 +3,11 @@ import { describe, expect, it } from "vitest";
 import type { ImportSourceDetail, ImportSourceFile } from "../api/types";
 import {
   DETAIL_CHUNK,
+  NO_BURSTS,
   NO_FILTER,
   type ReviewData,
+  burstExtras,
+  burstIndex,
   checkState,
   dayCounts,
   dayLabel,
@@ -13,10 +16,12 @@ import {
   destinationFolderOf,
   destinationBreakdown,
   exposureText,
+  featureChunkStep,
   flattenTree,
   importsAlone,
   folderRequests,
   isUnder,
+  itemState,
   mergePairSelection,
   nextDetailChunk,
   pairPartnersOutside,
@@ -29,11 +34,14 @@ import {
   sequenceRank,
   setFiles,
   setItems,
+  shouldRefreshGroups,
+  softFiles,
   sourceKey,
   sourceTree,
   statusCounts,
   visibleItems,
   whenOf,
+  withBursts,
 } from "./importReviewLogic";
 
 function file(index: number, rel_path: string, over: Partial<ImportSourceFile> = {}): ImportSourceFile {
@@ -439,5 +447,100 @@ describe("表示の文", () => {
     expect(notes[0]).toContain("61,234 件");
     expect(notes[0]).toContain("先頭の 50,000 件");
     expect(reviewNotes({ ...scan, truncated: false, unreadable: 0 }, 1)).toEqual([]);
+  });
+});
+
+describe("連写のまとまり", () => {
+  // 0〜2 は連写（1 がいちばんシャープ、2 が甘い）。3 は単独。4・5 は RAW と JPEG の組、6・7 も組で、2 組が連写。
+  const files = [
+    file(0, "A1.JPG"),
+    file(1, "A2.JPG"),
+    file(2, "A3.JPG"),
+    file(3, "B1.JPG"),
+    file(4, "C1.ARW", { pair: 5 }),
+    file(5, "C1.JPG", { pair: 4 }),
+    file(6, "C2.ARW", { pair: 7 }),
+    file(7, "C2.JPG", { pair: 6 }),
+  ];
+  const bursts = burstIndex([
+    { indexes: [0, 1, 2], sharpest: 1, soft: [2] },
+    { indexes: [4, 5, 6, 7], sharpest: 6, soft: [4] },
+  ]);
+
+  it("まとまりがなければ、何も変えない", () => {
+    const items = reviewItems(files, true);
+    expect(withBursts(items, NO_BURSTS, true)).toBe(items);
+    expect(burstIndex([]).keyOf.size).toBe(0);
+  });
+
+  it("畳むと、まとまりは最初の位置の 1 つになり、代表はいちばんシャープな見込みの写真", () => {
+    const folded = withBursts(reviewItems(files, true), bursts, true);
+    expect(folded.map((it) => it.primary)).toEqual([1, 3, 6]);
+    expect(folded[0].members).toEqual([1, 0, 2]);
+    expect(folded[0].burst).toEqual({ key: 0, size: 3, folded: true, soft: false });
+    expect(folded[1].burst).toBeUndefined();
+    // 組は 1 つの単位（2 組で 2）。含むファイルは 4 件。
+    expect(folded[2].members).toEqual([6, 7, 4, 5]);
+    expect(folded[2].burst).toEqual({ key: 4, size: 2, folded: true, soft: false });
+  });
+
+  it("畳まない・開いたまとまりは 1 つずつ並べ、印と甘い見込みを付ける", () => {
+    const open = withBursts(reviewItems(files, true), bursts, true, new Set([0]));
+    expect(open.map((it) => it.primary)).toEqual([0, 1, 2, 3, 6]);
+    expect(open[2].burst).toEqual({ key: 0, size: 3, folded: false, soft: true });
+    expect(open[1].burst?.soft).toBe(false);
+    const flat = withBursts(reviewItems(files, true), bursts, false);
+    expect(flat.map((it) => it.primary)).toEqual([0, 1, 2, 3, 4, 6]);
+    // 組は、RAW の側が甘い見込みなら、組として甘い見込み。
+    expect(flat[4].burst).toEqual({ key: 4, size: 2, folded: false, soft: true });
+    // 組を別々に並べるときは、JPEG の側も同じまとまり。
+    const separate = withBursts(reviewItems(files, false), bursts, true);
+    expect(separate.map((it) => it.primary)).toEqual([1, 3, 6]);
+    expect(separate[2].members).toEqual([6, 4, 5, 7]);
+    expect(separate[2].burst?.size).toBe(4);
+  });
+
+  it("絞り込みで一覧に 1 つしかないまとまりには印を付けず、代表が一覧になければ最初のものを代表にする", () => {
+    const items = reviewItems(files, true);
+    const one = withBursts([items[0], items[3]], bursts, true);
+    expect(one.map((it) => it.burst)).toEqual([undefined, undefined]);
+    const withoutBest = withBursts([items[0], items[2]], bursts, true);
+    expect(withoutBest).toHaveLength(1);
+    expect(withoutBest[0].primary).toBe(0);
+    expect(withoutBest[0].members).toEqual([0, 2]);
+  });
+
+  it("いちばんシャープな 1 枚だけ残すときに外すのは、まとまりのほかのファイル（組の相手は残す）", () => {
+    // 0〜2 のまとまりは 1 を残す。4〜7 のまとまりは 6 と、その組の相手の 7 を残す。単独の 3 は関係ない。
+    expect(burstExtras(files, bursts)).toEqual([0, 2, 4, 5]);
+    expect([...setFiles(selectEverything(files), burstExtras(files, bursts), false)].sort()).toEqual([1, 3, 6, 7]);
+    expect(burstExtras(files, NO_BURSTS)).toEqual([]);
+    // 組でない相手（片方だけが組と言っている）は、残さない。
+    const broken = files.map((f) => (f.index === 7 ? { ...f, pair: null } : f));
+    expect(burstExtras(broken, bursts)).toEqual([0, 2, 4, 5, 7]);
+  });
+
+  it("まとまりは、新しく読めた特徴があって、間隔が空いたときだけ求め直す", () => {
+    expect(shouldRefreshGroups(32, 10_000, 8_000)).toBe(true);
+    expect(shouldRefreshGroups(32, 10_000, 8_001)).toBe(false);
+    expect(shouldRefreshGroups(0, 10_000, 0)).toBe(false);
+  });
+
+  it("特徴の読み残しは、上限まで同じ範囲を読み直してから、次へ進む", () => {
+    expect(featureChunkStep(0, 1)).toBe("next");
+    expect(featureChunkStep(3, 1)).toBe("retry");
+    expect(featureChunkStep(3, 2)).toBe("retry");
+    expect(featureChunkStep(3, 3)).toBe("next");
+  });
+
+  it("畳んだまとまりの選ばれ方と、甘い見込みのファイル", () => {
+    const folded = withBursts(reviewItems(files, true), bursts, true);
+    expect(itemState(new Set([0, 1, 2]), folded[0])).toBe("all");
+    expect(itemState(new Set([1]), folded[0])).toBe("some");
+    expect(itemState(new Set([3]), folded[0])).toBe("none");
+    // 畳んだまとまりを外すと、含むファイルがすべて外れる。
+    expect([...setItems(selectEverything(files), [folded[0]], false)].sort()).toEqual([3, 4, 5, 6, 7]);
+    // 甘い見込みは、組の相手も含む。
+    expect(softFiles(files, bursts)).toEqual([2, 4, 5]);
   });
 });

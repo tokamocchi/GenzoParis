@@ -361,6 +361,41 @@ pub struct ImportSourceDetail {
     pub error: Option<String>,
 }
 
+/// 取り込み元の写真の画像の特徴を読んだ結果（[`crate::Core::import_source_features`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportFeatureProgress {
+    /// この呼び出しで読んだ数（サムネイルを作れず「読めなかった」と覚えたものを含む）。
+    pub read: u32,
+    /// 頼んだ範囲に残っている、まだ読んでいない写真の数（ワーカーが落ちた・時間切れなどで、この呼び出しでは
+    /// 読めなかったもの。同じ範囲を頼み直せば読み直す）。
+    pub unread: u32,
+}
+
+/// 取り込み元の、連写のまとまりの 1 つ（[`ImportSourceGroups`]）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ImportSourceGroup {
+    /// まとまりのファイルの、一覧の中の番号（撮影日時の順。RAW と JPEG の組は、調べた側（RAW）のすぐ後に相手）。
+    pub indexes: Vec<u32>,
+    /// いちばんシャープな見込みのファイルの番号（調べた側）。
+    pub sharpest: u32,
+    /// ピントの甘い（ぼけ・ブレの）見込みのファイルの番号（調べた側。いちばんシャープな写真より明らかに甘いもの）。
+    pub soft: Vec<u32>,
+}
+
+/// 取り込み元の、連写のまとまり（取り込みの選別画面。[`crate::Core::import_source_groups`]。何も変えていない）。
+/// 撮影情報と画像の特徴を読み終えた写真だけから作るので、読み進むと変わる。
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct ImportSourceGroups {
+    /// まとまり（先頭の写真の撮影日時の順。2 枚以上のものだけ）。
+    pub groups: Vec<ImportSourceGroup>,
+    /// 調べ終えた写真の数（RAW と JPEG の組は 1 枚）。
+    pub analyzed: u32,
+    /// まだ調べていない写真の数（撮影情報か画像の特徴をまだ読んでいない。RAW と JPEG の組は 1 枚）。
+    pub pending: u32,
+    /// 調べられなかった写真の数（撮影日時が分からない・サムネイルを作れない。RAW と JPEG の組は 1 枚）。
+    pub skipped: u32,
+}
+
 /// コピー先のフォルダの見込みの 1 件（[`ImportDestinationPlan`]）。
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImportDestinationEntry {

@@ -473,6 +473,24 @@ pub enum Command {
         /// 最大の件数。
         limit: u32,
     },
+    /// 覚えている走査の結果の、写真の画像の特徴を読んで覚える（[`crate::Core::import_source_features`]。連写の
+    /// まとまりのため。何も登録しない）。→ [`Response::ImportSourceFeatures`]
+    ImportSourceFeatures {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 何番目から。
+        offset: u32,
+        /// 最大の件数。
+        limit: u32,
+    },
+    /// 覚えている走査の結果の、連写のまとまり（[`crate::Core::import_source_groups`]。何も変えない）。
+    /// → [`Response::ImportSourceGroups`]
+    ImportSourceGroups {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 設定（選別支援と同じ）。
+        options: crate::types::CullingOptions,
+    },
     /// 覚えている走査の結果の、コピー先のフォルダの見込み（[`crate::Core::import_destination_plan`]。何も
     /// 作らない）。→ [`Response::ImportDestinationPlan`]
     ImportDestinationPlan {
@@ -1622,6 +1640,10 @@ pub enum Response {
         /// 詳細（一覧の番号の順）。
         details: Vec<crate::types::ImportSourceDetail>,
     },
+    /// 取り込み元の写真の画像の特徴を読んだ。
+    ImportSourceFeatures(crate::types::ImportFeatureProgress),
+    /// 取り込み元の、連写のまとまり。
+    ImportSourceGroups(crate::types::ImportSourceGroups),
     /// コピー先のフォルダの見込み。
     ImportDestinationPlan(crate::types::ImportDestinationPlan),
     /// コピー先での名前の見込み。
@@ -1910,6 +1932,14 @@ impl Core {
             } => R::ImportSourceDetails {
                 details: self.import_source_details(scan_id, offset, limit)?,
             },
+            C::ImportSourceFeatures {
+                scan_id,
+                offset,
+                limit,
+            } => R::ImportSourceFeatures(self.import_source_features(scan_id, offset, limit)?),
+            C::ImportSourceGroups { scan_id, options } => {
+                R::ImportSourceGroups(self.import_source_groups(scan_id, &options)?)
+            }
             C::ImportDestinationPlan {
                 scan_id,
                 copy,
@@ -3062,6 +3092,15 @@ mod tests {
                 scan_id: 3,
                 offset: 0,
                 limit: 64,
+            },
+            Command::ImportSourceFeatures {
+                scan_id: 3,
+                offset: 0,
+                limit: 64,
+            },
+            Command::ImportSourceGroups {
+                scan_id: 3,
+                options: crate::types::CullingOptions::default(),
             },
             Command::ImportDestinationPlan {
                 scan_id: 3,

@@ -125,7 +125,47 @@ pub(crate) fn group_similar(
     groups
 }
 
-fn check_options(o: &CullingOptions) -> Result<(), ApiError> {
+/// このアプリのワーカーが作ったサムネイル（JPEG）から特徴を求める。読めない・小さすぎるなら `None`。
+pub(crate) fn features_of_jpeg(jpeg: &[u8]) -> Option<Features> {
+    let decoded = decode_image_bytes(jpeg).ok()?;
+    let rgb = match &decoded.pixels {
+        DynRgbImage::Rgb8(i) => i.clone(),
+        other => other.to_rgb8(),
+    };
+    let (w, h) = rgb.dimensions();
+    features_of(&luminance(rgb.as_raw()), w as usize, h as usize)
+}
+
+/// グループ（`items` の添字。撮影日時の順。1 枚以上）の中の、いちばんシャープな写真と、甘い見込みの写真
+/// （いちばんシャープな写真の `soft_ratio` 倍に満たないもの）の添字。シャープさが同じなら、先に撮った写真が
+/// いちばんシャープ。
+pub(crate) fn sharpest_and_soft(
+    items: &[(i64, Features)],
+    group: &[usize],
+    soft_ratio: f32,
+) -> (usize, Vec<usize>) {
+    let best_at = group
+        .iter()
+        .copied()
+        .max_by(|a, b| {
+            items[*a]
+                .1
+                .sharpness
+                .total_cmp(&items[*b].1.sharpness)
+                // 同じなら、先に撮った写真。
+                .then(b.cmp(a))
+        })
+        .expect("1 枚以上");
+    let best = items[best_at].1.sharpness;
+    let soft = group
+        .iter()
+        .copied()
+        .filter(|&i| i != best_at && items[i].1.sharpness < best * soft_ratio)
+        .collect();
+    (best_at, soft)
+}
+
+pub(crate) fn check_options(o: &CullingOptions) -> Result<(), ApiError> {
     if o.max_distance > MAX_CULLING_DISTANCE {
         return Err(ApiError::InvalidArgument(format!(
             "似た写真とみなす違いは 0〜{MAX_CULLING_DISTANCE} で指定してください"
@@ -178,15 +218,7 @@ fn run(
                 report.without_thumbnail += 1;
                 continue;
             };
-            let features = decode_image_bytes(&thumb.jpeg).ok().and_then(|d| {
-                let rgb = match &d.pixels {
-                    DynRgbImage::Rgb8(i) => i.clone(),
-                    other => other.to_rgb8(),
-                };
-                let (w, h) = rgb.dimensions();
-                features_of(&luminance(rgb.as_raw()), w as usize, h as usize)
-            });
-            match features {
+            match features_of_jpeg(&thumb.jpeg) {
                 Some(f) => analyzed.push((utc.timestamp_millis(), s.variant_id, f)),
                 None => report.without_thumbnail += 1,
             }
@@ -203,24 +235,8 @@ fn run(
         options.max_distance,
     );
     for g in groups {
-        let best_at = g
-            .iter()
-            .copied()
-            .max_by(|a, b| {
-                items[*a]
-                    .1
-                    .sharpness
-                    .total_cmp(&items[*b].1.sharpness)
-                    // 同じなら、先に撮った写真。
-                    .then(b.cmp(a))
-            })
-            .expect("2 枚以上");
-        let best = items[best_at].1.sharpness;
-        let soft: Vec<VariantId> = g
-            .iter()
-            .filter(|&&i| i != best_at && items[i].1.sharpness < best * options.soft_ratio)
-            .map(|&i| analyzed[i].1)
-            .collect();
+        let (best_at, soft_at) = sharpest_and_soft(&items, &g, options.soft_ratio);
+        let soft: Vec<VariantId> = soft_at.iter().map(|&i| analyzed[i].1).collect();
         report.grouped += g.len() as u64;
         report.soft += soft.len() as u64;
         report.groups.push(CullingGroup {

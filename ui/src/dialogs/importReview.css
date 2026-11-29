@@ -393,6 +393,27 @@
 .imp-mark.warn {
   color: var(--danger);
 }
+/* 連写のまとまりの印（押して、開く・畳む）。 */
+button.imp-mark.burst {
+  border: 0;
+  font-family: inherit;
+  cursor: pointer;
+}
+button.imp-mark.burst:disabled {
+  cursor: default;
+}
+/*
+ * 畳んだ連写: 下に重なった写真があるように見せる（枠の外の影だけで描く）。枠の大きさ・余白・overflow は、ほかの
+ * サムネイルと同じにしておく: overflow を visible にすると、縦横比が 3:2 でない画像（カメラの埋め込みの小さな
+ * サムネイルは 4:3）で枠が伸び、同じ段のサムネイルがすべて段の高さを超えて、下の段に重なる。
+ */
+.imp-tile.folded .imp-tile-img {
+  box-shadow:
+    2px 2px 0 -1px var(--bg-2),
+    2px 2px 0 0 var(--fg-2),
+    4px 4px 0 -1px var(--bg-2),
+    4px 4px 0 0 var(--fg-2);
+}
 .imp-tile-name {
   height: 20px;
   line-height: 20px;

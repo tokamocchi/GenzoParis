@@ -321,6 +321,21 @@ function importCore(c: Any): Any {
         { type: "import_source_details", details: IMPORT_MOCK.slice(c.offset, c.offset + c.limit).map((m) => m.detail) },
         IMPORT_OPEN ? 120 : 0,
       );
+    case "import_source_features":
+      return { type: "import_source_features", read: 0, unread: 0 };
+    case "import_source_groups":
+      // 架空の連写: 先頭の 5 枚（3 枚目がいちばんシャープ、5 枚目が甘い）、その先の 3 枚、RAW と JPEG の組の 2 組。
+      return {
+        type: "import_source_groups",
+        groups: [
+          { indexes: [0, 1, 2, 3, 4], sharpest: 2, soft: [4] },
+          { indexes: [10, 11, 12], sharpest: 10, soft: [] },
+          { indexes: [498, 499, 500, 501], sharpest: 500, soft: [498] },
+        ],
+        analyzed: IMPORT_MOCK.length - 22,
+        pending: 0,
+        skipped: 0,
+      };
     case "import_destination_plan":
       return {
         type: "import_destination_plan",
