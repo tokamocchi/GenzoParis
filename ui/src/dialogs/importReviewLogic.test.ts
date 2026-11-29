@@ -6,6 +6,7 @@ import {
   NO_BURSTS,
   NO_FILTER,
   type ReviewData,
+  burstExtras,
   burstIndex,
   checkState,
   dayCounts,
@@ -506,6 +507,16 @@ describe("連写のまとまり", () => {
     expect(withoutBest).toHaveLength(1);
     expect(withoutBest[0].primary).toBe(0);
     expect(withoutBest[0].members).toEqual([0, 2]);
+  });
+
+  it("いちばんシャープな 1 枚だけ残すときに外すのは、まとまりのほかのファイル（組の相手は残す）", () => {
+    // 0〜2 のまとまりは 1 を残す。4〜7 のまとまりは 6 と、その組の相手の 7 を残す。単独の 3 は関係ない。
+    expect(burstExtras(files, bursts)).toEqual([0, 2, 4, 5]);
+    expect([...setFiles(selectEverything(files), burstExtras(files, bursts), false)].sort()).toEqual([1, 3, 6, 7]);
+    expect(burstExtras(files, NO_BURSTS)).toEqual([]);
+    // 組でない相手（片方だけが組と言っている）は、残さない。
+    const broken = files.map((f) => (f.index === 7 ? { ...f, pair: null } : f));
+    expect(burstExtras(broken, bursts)).toEqual([0, 2, 4, 5, 7]);
   });
 
   it("特徴の読み残しは、上限まで同じ範囲を読み直してから、次へ進む", () => {

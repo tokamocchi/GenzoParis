@@ -73,6 +73,7 @@ import {
   type ReviewSort,
   type StatusFilter,
   type TreeNode,
+  burstExtras,
   burstIndex,
   checkState,
   dayCounts,
@@ -805,6 +806,9 @@ export function ImportReview() {
   );
   const soft = useMemo(() => softFiles(data.files, bursts), [data.files, bursts]);
   const softSelected = useMemo(() => soft.filter((i) => selection.has(i)).length, [soft, selection]);
+  // 連写のまとまりの中の、いちばんシャープな見込みの写真でないファイル。
+  const extras = useMemo(() => burstExtras(data.files, bursts), [data.files, bursts]);
+  const extrasSelected = useMemo(() => extras.filter((i) => selection.has(i)).length, [extras, selection]);
   useEffect(() => {
     saveStored(FOLD_KEY, fold);
   }, [fold]);
@@ -970,6 +974,11 @@ export function ImportReview() {
   };
   const selectOnlyKind = (kind: "photo" | "video") => {
     if (!frozen) setSelection(new Set(data.files.filter((f) => f.kind === kind).map((f) => f.index)));
+  };
+  // 連写はいちばんシャープな 1 枚だけ残す: まとまりのほかのファイルを外す（いちばんシャープな写真の選ぶ・外すは
+  // 変えない。利用者が外していたら、外したまま）。
+  const keepSharpest = () => {
+    if (!frozen) setSelection((prev) => setFiles(prev, extras, false));
   };
   const dropSoft = () => {
     if (!frozen) setSelection((prev) => setFiles(prev, soft, false));
@@ -1420,6 +1429,17 @@ export function ImportReview() {
                   title="連写の中で、いちばんシャープな写真よりピントが甘い見込みの写真を、取り込みの対象から外します（サムネイルでの粗い判定です）"
                 >
                   甘い見込みを外す（{n(softSelected)}）
+                </button>
+              )}
+              {extrasSelected > 0 && (
+                <button
+                  type="button"
+                  className="btn small ghost"
+                  onClick={keepSharpest}
+                  disabled={frozen}
+                  title={`連写のまとまりごとに、いちばんシャープな見込みの写真だけを残し、ほかの ${n(extrasSelected)} 件を取り込みの対象から外します（サムネイルでの粗い判定です。表情・構図は見ていません）`}
+                >
+                  連写は 1 枚だけ残す（{n(extrasSelected)} 件を外す）
                 </button>
               )}
               <span className="imp-grow" />

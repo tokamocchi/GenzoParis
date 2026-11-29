@@ -208,6 +208,23 @@ export function softFiles(files: readonly ImportSourceFile[], bursts: BurstIndex
   return [...out].sort((a, b) => a - b);
 }
 
+/**
+ * 連写のまとまりの中の、いちばんシャープな見込みの写真でないファイル（「連写はいちばんシャープな 1 枚だけ残す」で
+ * 外すもの）。いちばんシャープな写真と、その RAW と JPEG の組の相手は残す（組を 1 枚として扱うときに、片方だけを
+ * 外さない）。
+ */
+export function burstExtras(files: readonly ImportSourceFile[], bursts: BurstIndex): number[] {
+  const out: number[] = [];
+  for (const [i, key] of bursts.keyOf) {
+    const best = bursts.sharpest.get(key);
+    if (best === undefined || i === best) continue;
+    const pair = files[best]?.pair ?? null;
+    if (pair === i && files[i]?.pair === best) continue;
+    out.push(i);
+  }
+  return out.sort((a, b) => a - b);
+}
+
 /** 画像の特徴の、同じ範囲を読み直す回数の上限（ワーカーが落ちた・時間切れなどで、読み残しがあるとき）。 */
 export const FEATURE_RETRIES = 2;
 
