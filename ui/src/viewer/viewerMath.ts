@@ -28,6 +28,23 @@ export const PAN_SETTLE_MS = 120;
 export const DRAG_THRESHOLD_PX = 4;
 
 /**
+ * ルーペのクリック（等倍の切り替え）を、ダブルクリック（グリッドに戻る）でないと決めるまでの待ち
+ * （ミリ秒。仮置き）。この間に 2 回めのクリックが来たらダブルクリックとして扱い、等倍は切り替えない。
+ */
+export const LOUPE_DOUBLE_CLICK_MS = 300;
+
+/** 前のクリック（時刻はミリ秒、位置は CSS の画素）に続く 2 回めのクリックとして扱うか。 */
+export function isSecondClick(
+  prev: { t: number; x: number; y: number } | null,
+  now: { t: number; x: number; y: number },
+): boolean {
+  if (!prev) return false;
+  const dt = now.t - prev.t;
+  if (dt < 0 || dt > LOUPE_DOUBLE_CLICK_MS) return false;
+  return Math.hypot(now.x - prev.x, now.y - prev.y) < DRAG_THRESHOLD_PX * 2;
+}
+
+/**
  * 1 回の表示範囲の描画で要求する画素数の上限。genzo-api の region.rs の MAX_REGION_SOURCE_PIXELS
  * （16 Mi 画素。仮置き）と同じ値にする（超えると InvalidArgument になる）。
  */
