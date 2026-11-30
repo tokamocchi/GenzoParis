@@ -527,5 +527,17 @@ fn scrub_strips_survive_reopening_and_are_collected() {
     assert!(!stale.exists());
     assert!(root.join("note.txt").exists());
     assert!(core.video_scrub_frame(video, 0).is_ok());
+
+    // 外で動画を置き換えたら、状況を頼んだときにディスクと照合して、古い内容の作り置きを使わない（キーが変わる）。
+    assert!(make_video(
+        &env.photos.join("clip.mp4"),
+        "2025-01-02T03:04:05Z"
+    ));
+    let replaced = core.video_scrub_status(video).unwrap();
+    assert_ne!(replaced.key, done.key);
+    assert!(replaced.generating, "{replaced:?}");
+    let rebuilt = wait_scrub(&core, video);
+    assert_eq!(rebuilt.key, replaced.key);
+    assert_eq!(rebuilt.ready.len(), genzo_api::SCRUB_SLOTS as usize);
     core.close().unwrap();
 }

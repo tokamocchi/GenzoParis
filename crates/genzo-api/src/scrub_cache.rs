@@ -29,10 +29,12 @@ use std::time::{Duration, Instant, SystemTime};
 
 use genzo_media::{FfmpegTools, FrameExtract, decode_image_bytes, render_cache_jpeg};
 use genzo_model::{FileId, VariantId};
+use genzo_worker::Lane;
 use parking_lot::Mutex;
 
 use crate::core::{Core, Inner};
 use crate::error::ApiError;
+use crate::previews::refresh_variant_file;
 use crate::types::VideoScrubStatus;
 use crate::video_frames::{SCRUB_SPEC, located_video, tools};
 
@@ -589,6 +591,14 @@ impl Core {
         let inner = &self.inner;
         inner.check_open()?;
         let file = crate::playback::video_file(inner, variant_id)?;
+        // 元のファイルをディスクと照合してからキーを決める（外で置き換えられていれば、リビジョンが上がって
+        // キーが変わり、古い内容の作り置きを使わない）。変わっていなければ大きさと更新日時を見るだけ。見つから
+        // ない・確かめられないときは、カタログの記録のまま（作り置きがあれば出す。作るほうは作れない理由を返す）。
+        let token = genzo_jobs::CancellationToken::new();
+        let file = match refresh_variant_file(inner, &file, Lane::Light, &token) {
+            Ok(Some(current)) => current,
+            Ok(None) | Err(_) => file,
+        };
         let key = scrub_key(&inner.cache_generation, file.file_id, file.revision);
         let dir = inner.scrub_strips.lock().strip_dir(file.file_id, &key);
         // 知らない（または内容が変わった）動画は、ディスクにある分を読む（ロックの外で）。
@@ -599,7 +609,8 @@ impl Core {
             .get(&file.file_id)
             .is_some_and(|s| s.key == key);
         let on_disk = (!known).then(|| ready_slots_on_disk(&dir));
-        let tools_error = tools(inner).err().map(|e| e.to_string());
+        // ffmpeg があるかはここでは確かめない（作っている間は画面が頼み直すので、そのたびに ffmpeg・ffprobe を
+        // 起動しない）。なければ作るスレッドが作れない理由を覚え、次の状況で返す。
         let (strip, generating, wanted) = {
             let mut st = inner.scrub_strips.lock();
             let entry = st.strips.entry(file.file_id).or_insert_with(|| Strip {
@@ -618,11 +629,6 @@ impl Core {
             }
             if let Some(ready) = on_disk {
                 entry.ready |= ready;
-            }
-            if entry.error.is_none()
-                && let Some(e) = &tools_error
-            {
-                entry.error = Some(e.clone());
             }
             let touch =
                 entry.ready != 0 && entry.touched.is_none_or(|t| t.elapsed() >= TOUCH_INTERVAL);
