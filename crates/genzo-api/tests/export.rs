@@ -596,3 +596,92 @@ fn subfolders_split_exports_by_capture_date_and_camera() {
         "元ファイルは変わらない（DATA-01）"
     );
 }
+
+/// フォルダ分け（EXP-09）のフォルダが、書き出し先の外を指すリンクなら、たどらない（リンク先にフォルダを作らず、
+/// 書き出さず、上書きの設定でもリンク先のファイルを置き換えない。その写真は失敗にする）。リンクのないフォルダへは
+/// 今までどおり書き出す。
+#[cfg(unix)]
+#[test]
+fn subfolders_do_not_follow_links_out_of_the_destination() {
+    let env = Env::new();
+    write_jpeg(
+        &env.photos.join("IMG_0001.jpg"),
+        (64, 48),
+        1,
+        Some(&exif(Some("2024-05-01 10:00:00"), Some(JST_MINUTES), None)),
+    );
+    let core = env.open();
+    import(&core, &env.photos);
+    let v = by_name(&all_items(&core), "IMG_0001.jpg").variant_id;
+    let s = overwrite_original_size();
+    let out = env.dir.path().join("out");
+    let outside = env.dir.path().join("outside");
+    std::fs::create_dir_all(&out).unwrap();
+    std::fs::create_dir_all(outside.join("2024-05-01")).unwrap();
+    // リンク先にある、書き出しの対象に選んでいないファイル（同じ名前）。
+    let victim = outside.join("2024-05-01").join("IMG_0001.jpg");
+    std::fs::write(&victim, b"keep me").unwrap();
+    let run = |subfolder: &str| -> ExportReport {
+        let job = core
+            .export_into(&[v], &s, &out, None, Some(subfolder))
+            .unwrap();
+        match wait_ok(&core, job) {
+            JobResult::Export(r) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+    let assert_refused = |r: &ExportReport, what: &str| {
+        assert_eq!((r.written, r.failed), (0, 1), "{what}: {r:?}");
+        match &r.items[0].outcome {
+            ExportOutcome::Failed { error } => {
+                assert_eq!(error.kind, ErrorKind::FileAccess, "{what}: {error:?}");
+                assert!(error.message.contains("リンク"), "{what}: {error:?}");
+            }
+            other => panic!("{what}: {other:?}"),
+        }
+    };
+
+    // 1 階層目がリンク（out/2024 → outside）: 2 階層目（outside/2024-05-01）へは書かない。
+    std::os::unix::fs::symlink(&outside, out.join("2024")).unwrap();
+    assert_refused(&run("{year}/{year}-{month}-{day}"), "1 階層目がリンク");
+    // 最後の階層がリンク（out/納品 → outside/2024-05-01）。
+    std::os::unix::fs::symlink(outside.join("2024-05-01"), out.join("納品")).unwrap();
+    assert_refused(&run("納品"), "最後の階層がリンク");
+    // リンク先に、まだないフォルダも作らない。
+    assert_refused(&run("{year}/新しいフォルダ"), "リンクの先に新しいフォルダ");
+    assert!(!outside.join("新しいフォルダ").exists());
+    assert_eq!(std::fs::read(&victim).unwrap(), b"keep me");
+    assert_eq!(
+        std::fs::read_dir(outside.join("2024-05-01"))
+            .unwrap()
+            .count(),
+        1,
+        "リンク先には何も書かない"
+    );
+    // フォルダ分けの名前と同じ名前のファイルがあるときも、その写真を失敗にする。
+    std::fs::write(out.join("file"), b"x").unwrap();
+    let r = run("file");
+    assert_eq!((r.written, r.failed), (0, 1), "{r:?}");
+    // リンクのないフォルダへは書き出せる（同じ書き出し先）。
+    let r = run("{camera}/{year}");
+    assert_eq!(
+        written_path(&r, 0),
+        out.join("GenzoTest Synthetic")
+            .join("2024")
+            .join("IMG_0001.jpg")
+    );
+    // 書き出し先のフォルダそのものがリンクなのは、利用者が選んだ場所なのでそのまま使う。
+    let link_dest = env.dir.path().join("link-dest");
+    let real_dest = env.dir.path().join("real-dest");
+    std::fs::create_dir_all(&real_dest).unwrap();
+    std::os::unix::fs::symlink(&real_dest, &link_dest).unwrap();
+    let job = core
+        .export_into(&[v], &s, &link_dest, None, Some("{year}"))
+        .unwrap();
+    let JobResult::Export(r) = wait_ok(&core, job) else {
+        panic!()
+    };
+    assert_eq!(r.written, 1, "{r:?}");
+    assert!(real_dest.join("2024").join("IMG_0001.jpg").is_file());
+    core.close().unwrap();
+}

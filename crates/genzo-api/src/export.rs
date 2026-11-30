@@ -64,7 +64,8 @@
 //! **フォルダ分け**（EXP-09。決定事項ログ No.230）: フォルダ分けのテンプレート（`{year}/{year}-{month}-{day}`・
 //! `納品/{camera}` など。`naming::parse_subfolder`）を指定すると、写真・動画ごとに、撮影日（ファイル名の規則と同じ
 //! 日時）・カメラで、書き出し先のフォルダの **中** のフォルダに分けて書き出す（[`PlannedName::subfolder`]。空の階層・
-//! `.`・`..` は使えないので、書き出し先の外には出ない）。フォルダは、そこに書き出す最初の写真のときに作り、原本の保護
+//! `.`・`..` は使えず、途中の階層が既にあるリンク（シンボリックリンク・ジャンクション）ならたどらずにその写真を失敗に
+//! するので、書き出し先の外には出ない。[`create_subfolders`]）。フォルダは、そこに書き出す最初の写真のときに作り、原本の保護
 //! （そのフォルダにカタログが登録しているファイル）と、動画の古い一時ファイルの片付けも、フォルダごとに行う
 //! （[`prepare_dir`]）。同じ書き出しの中で書いたファイルの照合は、書き出し先からの相対パスで行う（[`written_key`]）。
 //! 結果の [`ExportReport::dest_dir`] は書き出し先のフォルダのまま（1 件ずつのパスは実際に書いたパス）。
@@ -497,14 +498,72 @@ struct ExportRun<'a> {
     copied_files: HashSet<FileId>,
 }
 
+/// フォルダ分けのフォルダが、書き出し先のフォルダの外を指すリンクだったときのエラー。
+fn linked_subfolder(dir: &Path) -> ApiError {
+    ApiError::FileAccess {
+        path: dir.to_path_buf(),
+        message: "フォルダ分けのフォルダがリンク（シンボリックリンク・ジャンクション）のため、書き出しませんでした（書き出し先のフォルダの外には書き出しません。リンク先へ書き出すには、リンク先のフォルダを書き出し先に選んでください）"
+            .to_owned(),
+    }
+}
+
+/// `dir` を、リンクではない本物のフォルダにする（なければ作る。あるものがリンクなら、たどらずにエラー）。
+fn ensure_plain_dir(dir: &Path) -> Result<(), ApiError> {
+    // 確かめた後・作る前にほかの処理が同じ名前を作ったら、もう 1 回だけ確かめ直す。
+    for attempt in 0..2 {
+        match std::fs::symlink_metadata(dir) {
+            // Windows のジャンクションも is_symlink（名前の代わりになる再解析ポイント）。
+            Ok(m) if m.file_type().is_symlink() => return Err(linked_subfolder(dir)),
+            Ok(m) if m.is_dir() => return Ok(()),
+            Ok(_) => {
+                return Err(ApiError::FileAccess {
+                    path: dir.to_path_buf(),
+                    message: "同じ名前のファイルがあるため、フォルダ分けのフォルダを作れません"
+                        .to_owned(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match std::fs::create_dir(dir) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {}
+                Err(e) => return Err(ApiError::io(dir, e)),
+            },
+            Err(e) => return Err(ApiError::io(dir, e)),
+        }
+    }
+    Err(linked_subfolder(dir))
+}
+
+/// フォルダ分けのフォルダ（EXP-09）を、書き出し先のフォルダ `dest`（作ってある）の中に 1 階層ずつ作って、そのパスを
+/// 返す。**書き出し先の外には出ない**: 途中の階層が既にあるリンク（シンボリックリンク・Windows のジャンクション）なら、
+/// たどらずにエラーにする（リンク先に、フォルダを作る・書き出す・動画の古い一時ファイルを片付けることをしない。
+/// 上書きの設定で、書き出しの対象に選んでいない場所のファイルを置き換えないため。PR #39 の Codex の指摘）。作った後に、
+/// リンクを解決したパスが書き出し先の中にあることも確かめる（確かめた後にリンクへ差し替えられた場合など）。
+/// 書き出し先のフォルダそのものがリンクなのは、利用者が選んだ場所なのでそのまま使う（今までどおり）。
+fn create_subfolders(dest: &Path, subfolder: &[String]) -> Result<PathBuf, ApiError> {
+    let mut dir = dest.to_path_buf();
+    for level in subfolder {
+        dir.push(level);
+        ensure_plain_dir(&dir)?;
+    }
+    if !subfolder.is_empty() {
+        let root = std::fs::canonicalize(dest).map_err(|e| ApiError::io(dest, e))?;
+        let real = std::fs::canonicalize(&dir).map_err(|e| ApiError::io(&dir, e))?;
+        if !real.starts_with(&root) {
+            return Err(linked_subfolder(&dir));
+        }
+    }
+    Ok(dir)
+}
+
 /// 書き出すフォルダ（書き出し先か、その中のフォルダ分けのフォルダ。EXP-09）を用意して、そのパスを返す。初めての
-/// フォルダは、作ってから、そこにカタログが登録しているファイルを原本の保護の対象に加え（6.4 節。書き出し先の
-/// フォルダと同じ扱い）、動画をコピーする設定なら古い一時ファイルを片付ける。
+/// フォルダは、作ってから（[`create_subfolders`]。書き出し先の外を指すリンクはたどらない）、そこにカタログが登録して
+/// いるファイルを原本の保護の対象に加え（6.4 節。書き出し先のフォルダと同じ扱い）、動画をコピーする設定なら古い
+/// 一時ファイルを片付ける。
 fn prepare_dir(run: &mut ExportRun<'_>, subfolder: &[String]) -> Result<PathBuf, ApiError> {
     let mut dir = run.dest.clone();
     dir.extend(subfolder);
     if !run.prepared.contains(&dir) {
-        std::fs::create_dir_all(&dir).map_err(|e| ApiError::io(&dir, e))?;
+        create_subfolders(&run.dest, subfolder)?;
         run.protected.extend(catalog_files_in(run.ctx.inner, &dir)?);
         if copies_videos(run.settings) {
             remove_stale_temp_files(&dir);
