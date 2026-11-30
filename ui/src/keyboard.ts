@@ -3,7 +3,8 @@
 // - 入力欄（input・textarea・select・contenteditable）にフォーカスがあるときと、IME の変換中は
 //   ショートカットを処理しない（日本語の入力を妨げない。UX-01）。
 // - キーの書き方: "g"、"shift+g"、"mod+z"（mod は macOS で ⌘、それ以外で Ctrl）、"ArrowRight"、"Delete"、
-//   "Space"。
+//   "Space"。Alt（macOS の ⌥）と組み合わせた英字は、キーの位置で見る（"mod+alt+shift+e"。macOS では ⌥ を押すと
+//   入る文字が変わるため）。
 // - mod に使わない側の修飾キー（macOS の Control、それ以外の Windows キー・Super キー）を押したままの
 //   ときは、どの割り当てにも一致させない（macOS の Control+Z を Z として扱わないように）。
 
@@ -52,6 +53,8 @@ export function comboOf(e: KeyboardEvent, mac: boolean = IS_MAC): string | null 
   if (key.length === 1) key = key.toLowerCase();
   // Shift で記号が変わるキー（数字）は、物理的なキーの数字で表す。
   if (e.shiftKey && /^Digit[0-9]$/.test(e.code)) key = e.code.slice(5);
+  // Alt（macOS の ⌥）で文字が変わるキー（英字。⌥ + E は「´」など）は、物理的なキーの英字で表す。
+  if (e.altKey && /^Key[A-Z]$/.test(e.code)) key = e.code.slice(3).toLowerCase();
   parts.push(key);
   return parts.join("+");
 }

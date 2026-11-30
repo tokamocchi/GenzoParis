@@ -249,7 +249,12 @@ pub enum TemplatePart {
 
 /// テンプレートを部品に分ける（項目の名前・波かっこの対応・使えない文字・長さを確かめる）。
 pub fn parse_template(template: &str) -> Result<Vec<TemplatePart>, ApiError> {
-    let bad = |m: String| ApiError::InvalidArgument(format!("ファイル名のテンプレート: {m}"));
+    parse_template_as(template, "ファイル名のテンプレート")
+}
+
+/// [`parse_template`] の本体（`what` はエラーの説明の頭。「ファイル名のテンプレート」など）。
+fn parse_template_as(template: &str, what: &str) -> Result<Vec<TemplatePart>, ApiError> {
+    let bad = |m: String| ApiError::InvalidArgument(format!("{what}: {m}"));
     if template.trim().is_empty() {
         return Err(bad("空です".to_owned()));
     }
@@ -491,6 +496,112 @@ pub fn join_extension(stem: &str, ext: &str) -> String {
     } else {
         format!("{stem}.{ext}")
     }
+}
+
+// ---------------------------------------------------------------------------
+// 書き出し先の中のフォルダ分け（EXP-09）
+// ---------------------------------------------------------------------------
+
+/// フォルダ分けのテンプレートの階層の数の上限（**仮置き**: 8）。
+pub const MAX_SUBFOLDER_DEPTH: usize = 8;
+
+/// フォルダ分けのテンプレートに使える項目（撮影日とカメラ。写真ごとに別のフォルダになる連番・元のファイル名・
+/// 時刻と、ファイル名の規則の任意の文字は使えない。決まった名前はテンプレートに直接書く）。
+pub const SUBFOLDER_TOKENS: [TemplateToken; 5] = [
+    TemplateToken::Date,
+    TemplateToken::Year,
+    TemplateToken::Month,
+    TemplateToken::Day,
+    TemplateToken::Camera,
+];
+
+/// 値のない項目だけの階層（カメラの分からない写真の `{camera}` など）のフォルダの名前。
+pub const UNKNOWN_SUBFOLDER: &str = "不明";
+
+/// フォルダ分けのテンプレートのエラーの説明の頭。
+const SUBFOLDER_WHAT: &str = "フォルダ分けのテンプレート";
+
+/// 指定されたフォルダ分けのテンプレート（空・空白だけなら、フォルダ分けをしない）。
+pub fn normalized_subfolder(template: Option<&str>) -> Option<&str> {
+    template.map(str::trim).filter(|t| !t.is_empty())
+}
+
+/// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。`{year}/{year}-{month}-{day}`・`納品/{camera}` など）を、
+/// 階層ごとの部品に分ける。
+///
+/// - 階層は `/`（`\` も同じ）で区切る（[`MAX_SUBFOLDER_DEPTH`] 階層まで）。書き出し先のフォルダの中だけに作る
+///   （空の階層・`.`・`..` は使えないので、書き出し先の外には出ない）。
+/// - 項目は [`SUBFOLDER_TOKENS`] だけ。直接書いた文字の規則はファイル名のテンプレートと同じ（[`parse_template`]）。
+pub fn parse_subfolder(template: &str) -> Result<Vec<Vec<TemplatePart>>, ApiError> {
+    let bad = |m: String| ApiError::InvalidArgument(format!("{SUBFOLDER_WHAT}: {m}"));
+    if template.trim().is_empty() {
+        return Err(bad("空です".to_owned()));
+    }
+    if template.chars().count() > MAX_TEMPLATE_CHARS {
+        return Err(bad(format!("{MAX_TEMPLATE_CHARS} 文字までです")));
+    }
+    let levels: Vec<&str> = template.split(['/', '\\']).collect();
+    if levels.len() > MAX_SUBFOLDER_DEPTH {
+        return Err(bad(format!("{MAX_SUBFOLDER_DEPTH} 階層までです")));
+    }
+    let mut out = Vec::with_capacity(levels.len());
+    for level in levels {
+        if level.trim().is_empty() {
+            return Err(bad(
+                "名前のない階層があります（「/」の前後にフォルダの名前を入れてください。書き出し先のフォルダの中にだけ作れます）"
+                    .to_owned(),
+            ));
+        }
+        if level.trim().chars().all(|c| c == '.' || c.is_whitespace()) {
+            return Err(bad(format!(
+                "「{}」はフォルダの名前に使えません",
+                level.trim()
+            )));
+        }
+        let parts = parse_template_as(level, SUBFOLDER_WHAT)?;
+        for p in &parts {
+            if let TemplatePart::Token(t) = p
+                && !SUBFOLDER_TOKENS.contains(t)
+            {
+                return Err(bad(format!(
+                    "「{{{}}}」はフォルダ分けには使えません（使える項目: {}）",
+                    t.as_str(),
+                    SUBFOLDER_TOKENS
+                        .iter()
+                        .map(|t| format!("{{{}}}", t.as_str()))
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                )));
+            }
+        }
+        out.push(parts);
+    }
+    Ok(out)
+}
+
+/// フォルダ分けのフォルダ（書き出し先のフォルダからの、階層ごとの名前。[`safe_file_stem`] で整えたもの）。値のない
+/// 項目だけの階層は [`UNKNOWN_SUBFOLDER`] にする。
+pub fn render_subfolder(
+    levels: &[Vec<TemplatePart>],
+    when: NaiveDateTime,
+    camera: Option<&str>,
+) -> Vec<String> {
+    let rule = RenameRule::default();
+    levels
+        .iter()
+        .map(|parts| {
+            render_stem(
+                parts,
+                &rule,
+                &NameInput {
+                    original_stem: UNKNOWN_SUBFOLDER,
+                    when,
+                    camera,
+                    sequence: 0,
+                },
+            )
+        })
+        .collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -769,6 +880,64 @@ mod tests {
         assert_eq!(split_extension("dot."), ("dot.", ""));
         assert_eq!(join_extension("a", "ARW"), "a.ARW");
         assert_eq!(join_extension("a", ""), "a");
+    }
+
+    /// フォルダ分けのテンプレート（EXP-09）: 階層ごとに作り、値のない項目だけの階層は「不明」にする。
+    #[test]
+    fn subfolders_are_rendered_per_level() {
+        let sub = |t: &str, camera: Option<&str>| {
+            render_subfolder(
+                &parse_subfolder(t).unwrap(),
+                when("2026-10-13 14:30:52"),
+                camera,
+            )
+        };
+        assert_eq!(
+            sub("{year}/{year}-{month}-{day}", None),
+            ["2026", "2026-10-13"]
+        );
+        // `\` も区切り。直接書いた文字はそのまま。
+        assert_eq!(
+            sub("納品\\{date} {camera}", Some("ILCE-7M4")),
+            ["納品", "20261013 ILCE-7M4"]
+        );
+        assert_eq!(sub("{camera}", None), [UNKNOWN_SUBFOLDER]);
+        assert_eq!(sub("{camera}", Some("  ")), [UNKNOWN_SUBFOLDER]);
+        // 値の中の使えない文字は置き換え、Windows の予約名は避ける（safe_file_stem）。
+        assert_eq!(sub("{camera}", Some("A/B:C")), ["A_B_C"]);
+        assert_eq!(sub("con/{day}", None), ["con_", "13"]);
+        assert_eq!(normalized_subfolder(None), None);
+        assert_eq!(normalized_subfolder(Some("  ")), None);
+        assert_eq!(normalized_subfolder(Some(" {year} ")), Some("{year}"));
+    }
+
+    /// フォルダ分けのテンプレートの誤り: 書き出し先の外に出る書き方・写真ごとに変わる項目は使えない。
+    #[test]
+    fn subfolders_with_errors_are_rejected() {
+        for (template, expect) in [
+            ("", "空です"),
+            ("/2026", "名前のない階層"),
+            ("2026/", "名前のない階層"),
+            ("a//b", "名前のない階層"),
+            ("../外", "「..」はフォルダの名前に使えません"),
+            ("a/./b", "「.」はフォルダの名前に使えません"),
+            ("a/ .. /b", "「..」はフォルダの名前に使えません"),
+            ("C:/photos", "「:」はファイル名に使えません"),
+            ("{seq}", "「{seq}」はフォルダ分けには使えません"),
+            ("{name}", "「{name}」はフォルダ分けには使えません"),
+            ("{time}", "「{time}」はフォルダ分けには使えません"),
+            ("{text}", "「{text}」はフォルダ分けには使えません"),
+            ("{oops}", "「{oops}」という項目はありません"),
+            ("a/b/c/d/e/f/g/h/i", "8 階層までです"),
+        ] {
+            let e = parse_subfolder(template).unwrap_err().to_string();
+            assert!(
+                e.contains("フォルダ分けのテンプレート") && e.contains(expect),
+                "{template:?}: {e}"
+            );
+        }
+        assert!(parse_subfolder(&"a".repeat(MAX_TEMPLATE_CHARS + 1)).is_err());
+        assert_eq!(parse_subfolder("a/b/c/d/e/f/g/h").unwrap().len(), 8);
     }
 
     /// 名前の例: 見本の RAW と JPEG のペアは同じ名前で、連番は 1 つに数える。

@@ -955,6 +955,9 @@ pub enum Command {
         /// ファイル名の規則（`null` なら元のファイル名）。
         #[serde(default)]
         file_naming: Option<RenameRule>,
+        /// フォルダ分けのテンプレート（EXP-09。省略・`null` ならフォルダ分けをしない）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subfolder: Option<String>,
         /// 形式（拡張子に使う）。
         #[serde(default)]
         format: ExportFormat,
@@ -987,6 +990,10 @@ pub enum Command {
         /// ファイル名の規則（EXP-02。省略・`null` なら元のファイル名）。
         #[serde(default, skip_serializing_if = "Option::is_none")]
         file_naming: Option<RenameRule>,
+        /// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。`{year}/{year}-{month}-{day}` など。省略・`null`
+        /// なら書き出し先のフォルダにそのまま置く）。
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        subfolder: Option<String>,
     },
 
     // --- 比較明・比較暗合成（DEV-34） ---
@@ -2221,8 +2228,13 @@ impl Core {
             },
             C::ExportNamePreview {
                 file_naming,
+                subfolder,
                 format,
-            } => R::NamePreview(self.export_name_preview(file_naming.as_ref(), format)),
+            } => R::NamePreview(self.export_name_preview(
+                file_naming.as_ref(),
+                subfolder.as_deref(),
+                format,
+            )),
             C::WatermarkPreview {
                 watermark,
                 width,
@@ -2245,12 +2257,14 @@ impl Core {
                 settings,
                 dest_dir,
                 file_naming,
+                subfolder,
             } => R::JobStarted {
-                job_id: self.export_with(
+                job_id: self.export_into(
                     &variant_ids,
                     &settings,
                     &dest_dir,
                     file_naming.as_ref(),
+                    subfolder.as_deref(),
                 )?,
             },
             C::CompositeCheck {
@@ -3261,12 +3275,14 @@ mod tests {
                 settings: ExportSettings::default(),
                 dest_dir: "/out".into(),
                 file_naming: None,
+                subfolder: None,
             },
             Command::Export {
                 variant_ids: vec![VariantId::new(1)],
                 settings: ExportSettings::default(),
                 dest_dir: "/out".into(),
                 file_naming: Some(crate::RenameRule::default()),
+                subfolder: Some("{year}/{year}-{month}-{day}".into()),
             },
             Command::Snapshots {
                 variant_id: VariantId::new(1),
@@ -3323,6 +3339,7 @@ mod tests {
             },
             Command::ExportNamePreview {
                 file_naming: None,
+                subfolder: Some("{camera}".into()),
                 format: ExportFormat::Png8,
             },
             Command::WatermarkPreview {
@@ -3349,6 +3366,7 @@ mod tests {
                 },
                 dest_dir: "/out".into(),
                 file_naming: None,
+                subfolder: None,
             },
             Command::PlanDelete {
                 kind: DeleteKind::Trash,

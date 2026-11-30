@@ -267,6 +267,8 @@ pub struct ExportPlan {
     pub dest: PathBuf,
     /// ファイル名の規則（`None` なら元のファイル名）。
     pub naming: Option<RenameRule>,
+    /// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。`None` なら書き出し先のフォルダにそのまま）。
+    pub subfolder: Option<String>,
 }
 
 /// プリセット（あれば）とオプションから、書き出しの設定を決める（モジュールの doc）。
@@ -278,6 +280,7 @@ pub struct ExportPlan {
 /// - 書き出し先: `--out`、なければプリセットの書き出し先（どちらもなければ使い方の誤り）。
 /// - ファイル名: `--keep-names` なら元のファイル名、`--rename` があればそれ、なければプリセットの規則
 ///   （`--text`・`--seq-start`・`--seq-digits` で一部を変えられる）。
+/// - フォルダ分け（EXP-09）: `--no-subfolder` ならしない、`--subfolder` があればそれ、なければプリセットのテンプレート。
 pub fn export_plan(a: &ExportArgs, preset: Option<&ExportPresetSettings>) -> CliResult<ExportPlan> {
     let base = preset.map(|p| p.export.clone()).unwrap_or_default();
     let base_quality = match base.format {
@@ -336,11 +339,25 @@ pub fn export_plan(a: &ExportArgs, preset: Option<&ExportPresetSettings>) -> Cli
     } else {
         crate::preset::naming_rule(&a.naming, preset.and_then(|p| p.file_naming.as_ref()))?
     };
+    let subfolder = if a.no_subfolder {
+        None
+    } else {
+        genzo_api::naming::normalized_subfolder(
+            a.subfolder
+                .as_deref()
+                .or_else(|| preset.and_then(|p| p.subfolder.as_deref())),
+        )
+        .map(str::to_owned)
+    };
+    if let Some(t) = &subfolder {
+        genzo_api::naming::parse_subfolder(t).map_err(|e| CliError::Usage(e.to_string()))?;
+    }
     Ok(ExportPlan {
         settings,
         color_space_given: a.opts.color_space.is_some() || preset.is_some(),
         dest,
         naming,
+        subfolder,
     })
 }
 
@@ -396,9 +413,13 @@ pub fn run(g: &GlobalArgs, out: Output, a: ExportArgs) -> CliResult<Status> {
     if !plan.color_space_given {
         plan.settings.color_space = s.core.settings().default_export_color_space;
     }
-    let job = s
-        .core
-        .export_with(&ids, &plan.settings, &plan.dest, plan.naming.as_ref())?;
+    let job = s.core.export_into(
+        &ids,
+        &plan.settings,
+        &plan.dest,
+        plan.naming.as_ref(),
+        plan.subfolder.as_deref(),
+    )?;
     let info = s.wait_job_ok(job, "書き出し")?;
     let Some(JobResult::Export(report)) = info.result else {
         return Err(CliError::other("書き出しの結果がありません"));
@@ -424,6 +445,7 @@ fn print_report(
         out.print_json(&json!({
             "settings": settings,
             "file_naming": plan.naming,
+            "subfolder": plan.subfolder,
             "preset": preset.map(|p| json!({"id": p.id, "name": p.name})),
             "report": report,
         }));
@@ -524,6 +546,8 @@ mod tests {
             opts: o,
             naming: crate::args::NamingArgs::default(),
             keep_names: false,
+            subfolder: None,
+            no_subfolder: false,
             finish: FinishArgs::default(),
             watermark: WatermarkArgs::default(),
         }
@@ -537,6 +561,7 @@ mod tests {
         assert_eq!(p.settings, ExportSettings::default());
         assert!(!p.color_space_given);
         assert_eq!(p.naming, None);
+        assert_eq!(p.subfolder, None);
         assert!(matches!(
             export_plan(&args(opts(), None), None),
             Err(CliError::Usage(_))
@@ -556,13 +581,29 @@ mod tests {
                 template: "{date}-{seq}".to_owned(),
                 ..RenameRule::default()
             }),
+            subfolder: Some("{year}/{camera}".to_owned()),
+            open_folder: true,
         };
-        // プリセットの値をそのまま使う（書き出し先も）。
+        // プリセットの値をそのまま使う（書き出し先・フォルダ分けも）。
         let p = export_plan(&args(opts(), None), Some(&preset)).unwrap();
         assert_eq!(p.settings, preset.export);
         assert!(p.color_space_given);
         assert_eq!(p.dest, PathBuf::from("/web"));
         assert_eq!(p.naming, preset.file_naming);
+        assert_eq!(p.subfolder.as_deref(), Some("{year}/{camera}"));
+        // フォルダ分け（EXP-09）: --subfolder が優先し、--no-subfolder ならしない。誤ったテンプレートは使い方の誤り。
+        let mut a = args(opts(), None);
+        a.subfolder = Some(" {date} ".to_owned());
+        let p = export_plan(&a, Some(&preset)).unwrap();
+        assert_eq!(p.subfolder.as_deref(), Some("{date}"));
+        a.subfolder = Some("../{seq}".to_owned());
+        assert!(matches!(
+            export_plan(&a, Some(&preset)),
+            Err(CliError::Usage(_))
+        ));
+        let mut a = args(opts(), None);
+        a.no_subfolder = true;
+        assert_eq!(export_plan(&a, Some(&preset)).unwrap().subfolder, None);
         // 指定したオプションが優先する。JPEG の品質だけを変えられる。
         let o = ExportOpts {
             quality: Some(95),

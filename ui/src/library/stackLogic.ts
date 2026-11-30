@@ -144,6 +144,8 @@ export type PhotoMenuAction =
   | "composite_lighten"
   | "composite_darken"
   | "composite_average"
+  | "export"
+  | "export_previous"
   | "delete";
 
 export interface PhotoMenuEntry {
@@ -225,6 +227,10 @@ export function photoMenuEntries(
     { action: "composite_lighten", label: "比較明合成…", enabled: targets >= 2 },
     { action: "composite_darken", label: "比較暗合成…", enabled: targets >= 2 },
     { action: "composite_average", label: "平均合成…", enabled: targets >= 2 },
+    PHOTO_MENU_SEPARATOR,
+    // 書き出し（EXP-01）と、前回と同じ設定・同じ書き出し先での書き出し（EXP-10。ダイアログを開かない）。
+    { action: "export", label: "書き出し…", keys: "mod+shift+e", enabled: any },
+    { action: "export_previous", label: "前回と同じ設定で書き出す", keys: "mod+alt+shift+e", enabled: any },
     PHOTO_MENU_SEPARATOR,
     // 削除のダイアログ（FILE-01）。手動のコレクションを表示していても、コレクションから外すのではなく削除の
     // ダイアログを開く（Delete キーとは違うので、キーは添えない。state/organize.ts の openDeleteDialog）。

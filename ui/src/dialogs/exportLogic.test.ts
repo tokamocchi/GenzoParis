@@ -2,26 +2,37 @@ import { describe, expect, it } from "vitest";
 
 import { installBridge } from "../api/bridge";
 import * as core from "../api/core";
-import { MOCK_FONT_DIRS, MockBridge, mockWatermarkCommands } from "../api/mock";
+import { MOCK_FONT_DIRS, MockBridge, mockExportPresets, mockPresetCommands, mockWatermarkCommands } from "../api/mock";
 import type { ErrorInfo, ExportReport, JobInfo } from "../api/types";
 import {
   DEFAULT_IMAGE_WATERMARK_SIZE,
+  DEFAULT_SUBFOLDER_TEMPLATE,
+  MAX_RECENT_DESTINATIONS,
+  addRecentDestination,
   defaultExportForm,
   describeExportJob,
   describeExportPreset,
   describeExportReport,
+  exportMenuPresets,
+  firstExportedPath,
+  formForPreset,
   formFromPreset,
   formMatchesPreset,
   parseIntInput,
   presetFromForm,
+  requestFromForm,
   restoreExportForm,
   restoreExportPresetId,
+  restoreRecentDestinations,
   savedExport,
+  splitTemplateLevel,
   switchWatermarkKind,
   toExportSettings,
   toFileNaming,
+  toSubfolder,
   validateExportForm,
   validateNaming,
+  validateSubfolder,
   validateWatermark,
   videoNotice,
 } from "./exportLogic";
@@ -178,6 +189,8 @@ describe("ファイル名の規則と書き出しプリセット（EXP-02）", (
       },
       destination: null,
       file_naming: { template: "{name}-{text}", custom_text: "京都", sequence_start: 1, sequence_digits: 4 },
+      subfolder: null,
+      open_folder: false,
     });
     expect(presetFromForm(f, true)?.destination).toBe("/out");
     expect(presetFromForm({ ...f, destDir: " " }, true)?.destination).toBeNull();
@@ -379,6 +392,197 @@ describe("出力シャープ・透かし・解像度・動画（EXP-03・EXP-05�
     expect(sent[0]).toEqual({ type: "watermark_preview", watermark: mark, width: 300, height: 200 });
     expect(await core.systemFontDirs()).toEqual(MOCK_FONT_DIRS);
     expect(sent[1]).toEqual({ type: "system_font_dirs" });
+  });
+});
+
+describe("フォルダ分け（EXP-09）", () => {
+  const base = () => ({ ...defaultExportForm("srgb"), destDir: "/out" });
+  const sub = (template: string) => ({ ...base(), subfolder: true, subfolderTemplate: template });
+
+  it("既定は分けない。オンにしたときだけテンプレートを渡す（前後の空白は除く）", () => {
+    expect(base().subfolder).toBe(false);
+    expect(base().subfolderTemplate).toBe(DEFAULT_SUBFOLDER_TEMPLATE);
+    expect(toSubfolder(base())).toBeNull();
+    expect(toSubfolder(sub(" {year}/{year}-{month}-{day} "))).toBe("{year}/{year}-{month}-{day}");
+    // オフなら、テンプレートが誤っていても気にしない。
+    expect(validateExportForm({ ...sub("../x"), subfolder: false })).toEqual({});
+  });
+
+  it("テンプレートを確かめる（コアの parse_subfolder と同じ規則）", () => {
+    for (const ok of ["{year}-{month}-{day}", "納品/{camera}", "2026\\京都", "{date} {camera}", "a/b/c/d/e/f/g/h"]) {
+      expect(validateSubfolder(sub(ok)), ok).toBeNull();
+    }
+    expect(validateSubfolder(sub("  "))).toContain("テンプレートを入れてください");
+    expect(validateSubfolder(sub("/2026"))).toContain("名前のない階層");
+    expect(validateSubfolder(sub("2026/"))).toContain("名前のない階層");
+    expect(validateSubfolder(sub("a//b"))).toContain("名前のない階層");
+    expect(validateSubfolder(sub("../外"))).toBe("「..」はフォルダの名前に使えません");
+    expect(validateSubfolder(sub("a/./b"))).toBe("「.」はフォルダの名前に使えません");
+    expect(validateSubfolder(sub("{seq}"))).toContain("「{seq}」はフォルダ分けには使えません");
+    expect(validateSubfolder(sub("{name}"))).toContain("フォルダ分けには使えません");
+    expect(validateSubfolder(sub("C:/photos"))).toBe("「:」はフォルダの名前に使えません");
+    expect(validateSubfolder(sub("a/b/c/d/e/f/g/h/i"))).toBe("フォルダ分けは 8 階層までです");
+    expect(validateSubfolder(sub("あ".repeat(201)))).toContain("200 文字まで");
+    // `{{`・`}}` は波かっこそのもの（コアの parse_template と同じ）: 「{seq}」という名前のフォルダは作れる。
+    expect(validateSubfolder(sub("{{seq}}"))).toBeNull();
+    expect(validateSubfolder(sub("{{{year}}}/{{メモ}}"))).toBeNull();
+    expect(toSubfolder(sub("{{seq}}"))).toBe("{{seq}}");
+    expect(validateSubfolder(sub("{{{seq}}}"))).toContain("「{seq}」はフォルダ分けには使えません");
+    expect(validateSubfolder(sub("{{a:b}}"))).toBe("「:」はフォルダの名前に使えません");
+    expect(splitTemplateLevel("{{{year}}}-{ day }x{")).toEqual({ tokens: ["year", "day"], literal: "{}-x{" });
+    // 誤りがあれば、書き出しの依頼もプリセットも作らない。
+    expect(validateExportForm(sub("{seq}")).subfolder).toBeDefined();
+    expect(toSubfolder(sub("{seq}"))).toBeNull();
+    expect(requestFromForm(sub("{seq}"))).toBeNull();
+    expect(presetFromForm(sub("{seq}"), false)).toBeNull();
+  });
+
+  it("書き出しプリセットに保存して戻す（前の版のプリセットには無いので、分けない）", () => {
+    const f = { ...sub("{camera}/{year}"), openFolder: true };
+    const p = presetFromForm(f, true)!;
+    expect(p.subfolder).toBe("{camera}/{year}");
+    expect(p.open_folder).toBe(true);
+    expect(describeExportPreset(p)).toContain("書き出し先 /out・フォルダ分け {camera}/{year}・書き出した後に場所を表示");
+    const back = formFromPreset(p, base());
+    expect([back.subfolder, back.subfolderTemplate, back.openFolder]).toEqual([true, "{camera}/{year}", true]);
+    expect(formMatchesPreset(back, p)).toBe(true);
+    expect(formMatchesPreset({ ...back, subfolderTemplate: "{year}" }, p)).toBe(false);
+    expect(formMatchesPreset({ ...back, subfolder: false }, p)).toBe(false);
+    expect(formMatchesPreset({ ...back, openFolder: false }, p)).toBe(false);
+    // 前の版のプリセット（項目がない）: 分けない・表示しない。テンプレートの入力欄は今の値のまま。
+    const { subfolder: _s, open_folder: _o, ...old } = p;
+    const fromOld = formFromPreset(old, { ...base(), subfolderTemplate: "今の値" });
+    expect([fromOld.subfolder, fromOld.subfolderTemplate, fromOld.openFolder]).toEqual([false, "今の値", false]);
+    expect(formMatchesPreset(fromOld, old)).toBe(true);
+  });
+
+  it("前回の設定に戻す（前の版の保存には無いので既定）", () => {
+    const f = { ...sub("{year}"), openFolder: true };
+    const r = restoreExportForm(JSON.parse(JSON.stringify(savedExport(f, "srgb"))), "srgb");
+    expect(r).toEqual(f);
+    const { subfolder: _s, subfolderTemplate: _t, openFolder: _o, ...old } = f;
+    const fromOld = restoreExportForm({ v: 1, form: old, defaultColorSpace: "srgb" }, "srgb");
+    expect([fromOld.subfolder, fromOld.subfolderTemplate, fromOld.openFolder]).toEqual([false, DEFAULT_SUBFOLDER_TEMPLATE, false]);
+  });
+
+  it("書き出し・名前の例のコマンドの形（フォルダ分けをするときだけ subfolder を送る）", async () => {
+    const mock = new MockBridge();
+    installBridge(mock);
+    const { sent } = mockPresetCommands(mock);
+    const format = { jpeg: { quality: 90 } };
+    const plain = await core.exportNamePreview(null, format);
+    expect(plain.examples[0].destination).toBe("DSC01234.jpg");
+    expect(sent[0]).toEqual({ type: "export_name_preview", file_naming: null, format });
+    const split = await core.exportNamePreview(null, format, "{year}/{year}-{month}-{day}");
+    expect(split.examples[0].destination).toBe("2026/2026-10-13/DSC01234.jpg");
+    expect(sent[1]).toEqual({ type: "export_name_preview", file_naming: null, subfolder: "{year}/{year}-{month}-{day}", format });
+    expect((await core.exportNamePreview(null, format, "{seq}")).error).toContain("フォルダ分けのテンプレート");
+    mock.responses.set("core_execute", () => ({ type: "job_started", job_id: 7 }));
+    const settings = toExportSettings(base())!;
+    expect(await core.exportVariants([1], settings, "/out")).toBe(7);
+    expect(await core.exportVariants([1], settings, "/out", null, "{camera}")).toBe(7);
+    const commands = mock.calls.filter((c) => c.command === "core_execute").map((c) => c.args?.command);
+    expect(commands.slice(-2)).toEqual([
+      { type: "export", variant_ids: [1], settings, dest_dir: "/out" },
+      { type: "export", variant_ids: [1], settings, dest_dir: "/out", subfolder: "{camera}" },
+    ]);
+  });
+});
+
+describe("書き出しの使い勝手（EXP-10）", () => {
+  const base = () => ({ ...defaultExportForm("srgb"), destDir: " /out " });
+
+  it("入力から書き出しの依頼を作る（誤りがあれば作らない）", () => {
+    const f = { ...base(), rename: true, template: "{date}-{seq}", subfolder: true, subfolderTemplate: "{year}", openFolder: true };
+    expect(requestFromForm(f)).toEqual({
+      settings: toExportSettings(f),
+      destDir: "/out",
+      naming: { template: "{date}-{seq}", custom_text: "", sequence_start: 1, sequence_digits: 4 },
+      subfolder: "{year}",
+      openFolder: true,
+    });
+    expect(requestFromForm(base())).toMatchObject({ naming: null, subfolder: null, openFolder: false });
+    expect(requestFromForm({ ...base(), destDir: "" })).toBeNull();
+    expect(requestFromForm({ ...base(), quality: "0" })).toBeNull();
+    expect(requestFromForm({ ...base(), rename: true, template: "" })).toBeNull();
+  });
+
+  it("プリセットだけで書き出すときの入力（書き出し先のないプリセットは、選んだフォルダ）", () => {
+    const [web] = mockExportPresets();
+    const f = formForPreset(web.export!, "display_p3", null);
+    expect(f.destDir).toBe("/home/u/Pictures/web");
+    expect([f.format, f.quality, f.longEdge, f.colorSpace]).toEqual(["jpeg", "80", "2048", "srgb"]);
+    expect(requestFromForm(f)).toMatchObject({ destDir: "/home/u/Pictures/web", subfolder: null, openFolder: false });
+    const noDest = { ...web.export!, destination: null, subfolder: "{year}", open_folder: true };
+    expect(requestFromForm(formForPreset(noDest, "srgb", null))).toBeNull();
+    expect(requestFromForm(formForPreset(noDest, "srgb", "/picked"))).toMatchObject({
+      destDir: "/picked",
+      subfolder: "{year}",
+      openFolder: true,
+    });
+    // 透かしのファイルを選び直す必要があるプリセット（別の OS で作った。コアがパスを空にする）は、依頼を作れない。
+    const foreign = {
+      ...web.export!,
+      export: { ...web.export!.export, watermark: { content: { image: { path: "" } }, size: 20 } },
+    };
+    expect(requestFromForm(formForPreset(foreign, "srgb", null))).toBeNull();
+  });
+
+  it("最近使った書き出し先（新しい順。同じものは 1 つ。古いものから捨てる）", () => {
+    expect(restoreRecentDestinations(null)).toEqual([]);
+    expect(restoreRecentDestinations("x")).toEqual([]);
+    expect(restoreRecentDestinations(["/a", 1, "", " /b/ ", "/a/", null])).toEqual(["/a", "/b"]);
+    let list: string[] = [];
+    list = addRecentDestination(list, "/out/web");
+    list = addRecentDestination(list, "D:\\写真\\納品\\");
+    list = addRecentDestination(list, " /out/web/ ");
+    expect(list).toEqual(["/out/web", "D:\\写真\\納品"]);
+    expect(addRecentDestination(list, "  ")).toEqual(list);
+    // ドライブ・ルートそのものは末尾の区切りを残す。
+    expect(addRecentDestination([], "C:\\")).toEqual(["C:\\"]);
+    expect(addRecentDestination([], "/")).toEqual(["/"]);
+    for (let i = 0; i < 12; i++) list = addRecentDestination(list, `/d${i}`);
+    expect(list).toHaveLength(MAX_RECENT_DESTINATIONS);
+    expect(list[0]).toBe("/d11");
+    expect(list).not.toContain("/out/web");
+  });
+
+  it("すぐ書き出すメニューのプリセット（使えるものだけ。フォルダ → 名前の順）", () => {
+    const [web] = mockExportPresets();
+    const entries = exportMenuPresets([
+      { ...web, id: "e2", name: "印刷", folder: "仕事", export: { ...web.export!, destination: null } },
+      web,
+      { ...web, id: "e3", name: "未来", export: undefined, problem: "新しい版のアプリで作ったプリセットです" },
+    ]);
+    expect(entries.map((e) => e.label)).toEqual(["プリセット: Web 用", "プリセット: 仕事 / 印刷（書き出し先を選ぶ）"]);
+    expect(entries.map((e) => e.preset.id)).toEqual([web.id, "e2"]);
+    expect(exportMenuPresets(null)).toEqual([]);
+  });
+
+  it("書き出した後に場所を表示するファイル（最初に書いた写真か、コピーした動画）", () => {
+    const report = (items: ExportReport["items"]): ExportReport => ({
+      dest_dir: "/out",
+      items,
+      written: 0,
+      skipped: 0,
+      failed: 0,
+      cancelled: false,
+    });
+    expect(firstExportedPath(report([]))).toBeNull();
+    expect(
+      firstExportedPath(
+        report([
+          { variant_id: 1, outcome: { status: "skipped", reason: "x", existing: "/out/a.jpg" } },
+          { variant_id: 2, outcome: { status: "failed", error: err("storage", "x") } },
+          { variant_id: 3, outcome: { status: "copied", path: "/out/2026/v.mp4", bytes: 1, full_hash: "h", warnings: [] } },
+          {
+            variant_id: 4,
+            outcome: { status: "written", path: "/out/2026/b.jpg", replaced: false, backend: "cpu", warnings: [], render_deps: null },
+          },
+        ]),
+      ),
+    ).toBe("/out/2026/v.mp4");
+    expect(firstExportedPath(report([{ variant_id: 1, outcome: { status: "skipped", reason: "x", existing: null } }]))).toBeNull();
   });
 });
 

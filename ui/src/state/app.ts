@@ -64,7 +64,9 @@ export type Mode = "grid" | "loupe" | "compare" | "survey" | "map" | "develop";
 /** ダイアログ（同時に 1 つ）。 */
 export type DialogState =
   | { kind: "import" }
-  | { kind: "export"; variantIds: VariantId[] }
+  // presetId は、最初に選ぶ書き出しプリセット（EXP-10。プリセットだけでは書き出せなかったとき。dialogs/exportRun.ts）。
+  // destDir は、そのときに、書き出し先のないプリセットのためにその場で選んだ書き出し先（前回の書き出し先にしない）。
+  | { kind: "export"; variantIds: VariantId[]; presetId?: string; destDir?: string }
   // 比較明・比較暗合成（DEV-34）: 選んだ写真と、最初に選ぶ比べ方。
   | { kind: "composite"; variantIds: VariantId[]; mode: CompositeMode }
   | { kind: "delete"; deleteKind: DeleteKind; variantIds: VariantId[] }

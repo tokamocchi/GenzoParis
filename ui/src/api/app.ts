@@ -56,6 +56,8 @@ export const revealVariantFile = (variantId: VariantId) =>
   call<void>("reveal_variant_file", { variantId });
 export const openVariantFile = (variantId: VariantId) =>
   call<void>("open_variant_file", { variantId });
+/** ファイル・フォルダを OS のファイル管理（エクスプローラー・Finder）で表示する（EXP-10。開かずに、場所を見せるだけ）。 */
+export const revealPath = (path: string) => call<void>("reveal_path", { path });
 
 // オンラインの地図（位置情報の後付け LIB-21 の第 2 段階。genzo-app の map.rs。既定で無効で、有効なときだけ
 // genzo-app が外部のサーバーと通信する。地図のタイルは genzo:// の /tile/{z}/{x}/{y}（uri.ts の tileUrlTemplate））

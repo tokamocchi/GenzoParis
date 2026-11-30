@@ -1895,6 +1895,13 @@ export interface ExportPresetSettings {
   destination: string | null;
   /** ファイル名の規則（null なら元のファイル名。仮想コピーは名前を足す）。 */
   file_naming: RenameRule | null;
+  /**
+   * 書き出し先の中のフォルダ分けのテンプレート（EXP-09。`{year}/{year}-{month}-{day}` など。null・省略なら書き出し先の
+   * フォルダにそのまま置く。前の版のプリセットにはない）。
+   */
+  subfolder?: string | null;
+  /** 書き出した後に、書き出したファイルの場所を OS のファイル管理で表示する（EXP-10。前の版のプリセットにはない）。 */
+  open_folder?: boolean;
 }
 
 /** プリセットの一覧の 1 件（genzo-api の PresetInfo）。 */
@@ -2442,7 +2449,13 @@ export type Command =
   | { type: "delete_preset"; kind: PresetKind; preset_id: string }
   | { type: "import_presets"; paths: string[]; kind?: PresetKind | null }
   | { type: "export_preset_files"; kind: PresetKind; preset_ids: string[]; dest_dir: string }
-  | { type: "export_name_preview"; file_naming: RenameRule | null; format: ExportFormat }
+  | {
+      type: "export_name_preview";
+      file_naming: RenameRule | null;
+      /** フォルダ分けのテンプレート（EXP-09。省略・null ならフォルダ分けをしない）。 */
+      subfolder?: string | null;
+      format: ExportFormat;
+    }
   | { type: "watermark_preview"; watermark: Watermark; width?: number; height?: number }
   | { type: "system_font_dirs" }
   | { type: "copy_settings"; variant_id: VariantId }
@@ -2479,6 +2492,8 @@ export type Command =
       dest_dir: string;
       /** ファイル名の規則（EXP-02。省略・null なら元のファイル名）。 */
       file_naming?: RenameRule | null;
+      /** 書き出し先の中のフォルダ分けのテンプレート（EXP-09。省略・null なら書き出し先のフォルダにそのまま置く）。 */
+      subfolder?: string | null;
     }
   | {
       type: "composite_check";

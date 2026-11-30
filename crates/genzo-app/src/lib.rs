@@ -352,6 +352,7 @@ pub fn run() {
             commands::locate_tools,
             commands::path_kinds,
             commands::reveal_variant_file,
+            commands::reveal_path,
             commands::open_variant_file,
             commands::quit_app,
             commands::ack_quit_request,

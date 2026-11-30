@@ -13,6 +13,7 @@
 
 import * as core from "../api/core";
 import type { StackInfo, VariantId } from "../api/types";
+import { exportWithPrevious } from "../dialogs/exportRun";
 import type { PhotoMenuAction } from "../library/stackLogic";
 import { actions, appStore } from "./app";
 import { enqueue } from "./develop";
@@ -345,6 +346,14 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       }
       return;
     }
+    case "export": {
+      const targets = actions.targets();
+      if (targets.length > 0) actions.openDialog({ kind: "export", variantIds: targets });
+      return;
+    }
+    case "export_previous":
+      await exportWithPrevious(actions.targets());
+      return;
     case "delete":
       openDeleteDialog(actions.targets());
       return;

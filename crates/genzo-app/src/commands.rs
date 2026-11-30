@@ -608,6 +608,32 @@ pub async fn reveal_variant_file(
     .await
 }
 
+/// ファイル・フォルダを OS のファイル管理（エクスプローラー・Finder）で表示する（EXP-10。書き出した後に、書き出した
+/// ファイルの場所を見せる）。
+///
+/// 表示するだけで、開かない（`open_path` でフォルダを開くと、macOS のアプリのバンドル（`.app`）などはフォルダでも
+/// 実行されるため、どのパスでも実行にならない `reveal_item_in_dir` だけを使う）。絶対パスで、今あるものだけ。
+#[tauri::command]
+pub async fn reveal_path(app: AppHandle, path: PathBuf) -> Result<(), ErrorInfo> {
+    blocking(move || {
+        if !path.is_absolute() || !path.exists() {
+            return Err(error(
+                ErrorKind::FileAccess,
+                format!("{} が見つからないため、表示できません", path.display()),
+                Some("フォルダの場所・ドライブの接続を確かめてください"),
+            ));
+        }
+        app.opener().reveal_item_in_dir(&path).map_err(|e| {
+            error(
+                ErrorKind::FileAccess,
+                format!("{} を表示できません: {e}", path.display()),
+                Some("フォルダの場所・ドライブの接続を確かめてください"),
+            )
+        })
+    })
+    .await
+}
+
 /// OS の既定のアプリで開いてよいファイルか（取り込む対象の拡張子の写真・動画だけ）。
 ///
 /// カタログに記録されたパスは、ほかの人から受け取ったカタログでは任意の値になりうる。OS の既定の動作は、

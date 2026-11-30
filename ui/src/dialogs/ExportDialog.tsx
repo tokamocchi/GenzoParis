@@ -3,7 +3,11 @@
 //
 // 開始したら閉じて、進捗は上の帯のジョブの表示に出す。終わったら結果（書いた・飛ばした・失敗の数と理由）を
 // 通知する（詳細の全体は、上の帯の「結果」で後から見直せる）。前回の設定・書き出し先・選んだプリセットは、ブラウザに
-// 保存して次に使う。
+// 保存して次に使う（書き出しの開始は exportRun.ts。ダイアログを開かない書き出し（EXP-10）と共通）。
+//
+// 書き出し先（EXP-09・EXP-10）: 「参照…」で選ぶか、「履歴」から最近使った書き出し先を選ぶ。「フォルダ分け」をオンに
+// すると、書き出し先の中を、撮影日・カメラのフォルダに分ける（テンプレート。名前の例は、書き出し先からの相対パスで
+// 出す）。「書き出した後」で、書き出したファイルの場所を OS のファイル管理で表示できる。どれも書き出しプリセットに入る。
 //
 // 書き出しプリセット（EXP-02）: 上の「プリセット」で選ぶと入力をその値にする（書き出し先のないプリセットでは今の
 // 書き出し先のまま）。「新しく保存…」で今の入力をプリセットにし（書き出し先を含めるかを選ぶ）、「更新」で選んだ
@@ -38,7 +42,6 @@ import { MenuButton } from "../components/Menu";
 import { groupPresets, presetFolders, validateFolderName, validatePresetName } from "../develop/presetLogic";
 import { actions, useApp } from "../state/app";
 import { exportPresetFile, importPresetFiles, reloadPresets, usePresets } from "../state/presets";
-import { waitJobUntilClosed } from "./catalogActions";
 import { formatCount } from "./dialogFormat";
 import {
   COLOR_SPACE_OPTIONS,
@@ -54,6 +57,8 @@ import {
   RESOLUTION_MIN,
   SHARPEN_AMOUNT_OPTIONS,
   SHARPEN_MEDIA_OPTIONS,
+  SUBFOLDER_PRESETS,
+  SUBFOLDER_TOKENS,
   WATERMARK_ANCHOR_OPTIONS,
   WATERMARK_MARGIN_MAX,
   WATERMARK_OPACITY_MAX,
@@ -61,7 +66,6 @@ import {
   WATERMARK_SIZE_MAX,
   WATERMARK_SIZE_MIN,
   colorSpaceLabel,
-  describeExportJob,
   describeExportPreset,
   formFromPreset,
   formMatchesPreset,
@@ -69,43 +73,33 @@ import {
   presetFromForm,
   restoreExportForm,
   restoreExportPresetId,
-  savedExport,
   switchWatermarkKind,
   toExportSettings,
   toFileNaming,
+  toSubfolder,
   toWatermark,
   validateExportForm,
+  validateSubfolder,
   videoNotice,
 } from "./exportLogic";
+import { EXPORT_STORE_KEY, recentDestinations, startExport } from "./exportRun";
 import { TEMPLATE_PRESETS, TEMPLATE_TOKENS, insertToken } from "./importLogic";
 import { chooseFolder, chooseFontFile, chooseWatermarkImage } from "./native";
 import { ErrorBox, PathBox } from "./parts";
-import { notifyResult } from "./resultLog";
-import { loadStored, saveStored } from "./storage";
-
-const STORE_KEY = "export.last";
+import { loadStored } from "./storage";
 
 /** 名前の例を問い合わせるまでの時間（ミリ秒。入力の途中で問い合わせすぎない。仮置き）。 */
 const PREVIEW_DELAY_MS = 250;
 
-/** 書き出しの終わりを待って、結果を知らせる。 */
-async function followExport(jobId: number): Promise<void> {
-  try {
-    const info = await waitJobUntilClosed(jobId);
-    // 終わる前にカタログを閉じた（取り消したことは閉じる処理が知らせる）。
-    if (info === "closed") return;
-    const notice = describeExportJob(info);
-    if (notice) notifyResult(notice);
-  } catch (e) {
-    actions.reportError(e, "書き出しの結果を受け取れません");
-  }
-}
-
-/** ファイル名の例（コアに問い合わせる。入力が正しくなければ null）。 */
+/**
+ * ファイル名の例（コアに問い合わせる。入力が正しくなければ null）。フォルダ分け（EXP-09）をしていれば、書き出し先の
+ * フォルダからの相対パス（テンプレートが画面の検証を通らない間は、フォルダ分けなしの例）。
+ */
 function useExportNamePreview(form: ExportForm): NamePreview | null {
   const naming = toFileNaming(form);
   const settings = toExportSettings(form);
-  const key = settings ? JSON.stringify({ naming, format: settings.format }) : null;
+  const subfolder = toSubfolder(form);
+  const key = settings ? JSON.stringify({ naming, format: settings.format, subfolder }) : null;
   const [preview, setPreview] = useState<NamePreview | null>(null);
   useEffect(() => {
     if (key === null) {
@@ -114,9 +108,13 @@ function useExportNamePreview(form: ExportForm): NamePreview | null {
     }
     let alive = true;
     const timer = setTimeout(() => {
-      const { naming, format } = JSON.parse(key) as { naming: RenameRule | null; format: ExportFormat };
+      const { naming, format, subfolder } = JSON.parse(key) as {
+        naming: RenameRule | null;
+        format: ExportFormat;
+        subfolder: string | null;
+      };
       core
-        .exportNamePreview(naming, format)
+        .exportNamePreview(naming, format, subfolder)
         .then((p) => alive && setPreview(p))
         .catch((e) => alive && setPreview({ examples: [], error: toApiError(e).info.message }));
     }, PREVIEW_DELAY_MS);
@@ -705,11 +703,140 @@ function PresetBar(props: {
   );
 }
 
-/** ファイル名の欄（EXP-02）。 */
-function NamingFields(props: { form: ExportForm; update: (patch: Partial<ExportForm>) => void; error?: string }) {
+/**
+ * 書き出し先の欄（EXP-09・EXP-10）: 書き出し先のフォルダ（参照・最近使った書き出し先）と、その中のフォルダ分け。
+ * フォルダ分けの例は、ファイル名の欄の「名前の例」に、書き出し先からの相対パスで出る。
+ */
+function DestinationFields(props: {
+  form: ExportForm;
+  update: (patch: Partial<ExportForm>) => void;
+  busy: boolean;
+  /** 書き出し先の誤り（書き出すボタンを押した後）。 */
+  error?: string;
+}) {
   const { form, update } = props;
   const templateRef = useRef<HTMLInputElement>(null);
-  const preview = useExportNamePreview(form);
+  const chooseDest = async () => {
+    try {
+      const p = await chooseFolder("書き出し先のフォルダを選ぶ", form.destDir || null);
+      if (p) update({ destDir: p });
+    } catch (e) {
+      actions.reportError(e, "フォルダを選べません");
+    }
+  };
+  const addToken = (token: string) => {
+    const el = templateRef.current;
+    const { text, cursor } = insertToken(form.subfolderTemplate, token, el?.selectionStart, el?.selectionEnd);
+    update({ subfolderTemplate: text });
+    requestAnimationFrame(() => {
+      el?.focus();
+      el?.setSelectionRange(cursor, cursor);
+    });
+  };
+  // 入力の途中で分かる誤りは、すぐに出す（残りの細かい誤りは、名前の例のところにコアの説明が出る）。
+  const subfolderError = validateSubfolder(form);
+  return (
+    <>
+      <div className="field">
+        <label>書き出し先</label>
+        <div className="dlg-row">
+          <div className="dlg-grow">
+            <PathBox path={form.destDir} empty="フォルダを選んでください" box />
+          </div>
+          <button className="btn" onClick={() => void chooseDest()} disabled={props.busy}>
+            参照…
+          </button>
+          <MenuButton
+            label="履歴"
+            title="最近使った書き出し先から選ぶ"
+            items={() => {
+              const recent = recentDestinations();
+              return recent.length === 0
+                ? [{ label: "（まだありません）", disabled: true, onSelect: () => undefined }]
+                : recent.map((dir) => ({
+                    label: dir,
+                    checked: dir === form.destDir.trim(),
+                    onSelect: () => update({ destDir: dir }),
+                  }));
+            }}
+          />
+        </div>
+      </div>
+      {props.error && <div className="dlg-field-error">{props.error}</div>}
+      <div className="field">
+        <label>フォルダ分け</label>
+        <label className="dlg-check" style={{ margin: 0 }}>
+          <input type="checkbox" checked={form.subfolder} onChange={(e) => update({ subfolder: e.target.checked })} />
+          <span>
+            書き出し先の中を、フォルダに分ける
+            <span className="desc">
+              撮影日・カメラごとのフォルダを作って書き出します（なければ作ります）。決まった名前のフォルダにまとめるなら、その名前をそのまま入れます
+            </span>
+          </span>
+        </label>
+      </div>
+      {form.subfolder && (
+        <>
+          <div className="field">
+            <label htmlFor="export-subfolder">フォルダの名前</label>
+            <div className="dlg-row">
+              <input
+                id="export-subfolder"
+                ref={templateRef}
+                className="dlg-grow"
+                type="text"
+                value={form.subfolderTemplate}
+                spellCheck={false}
+                placeholder="例: {year}/{year}-{month}-{day}"
+                onChange={(e) => update({ subfolderTemplate: e.target.value })}
+              />
+              <select
+                aria-label="フォルダ分けのひな形"
+                className="export-subfolder-presets"
+                value=""
+                onChange={(e) => e.target.value && update({ subfolderTemplate: e.target.value })}
+              >
+                <option value="">ひな形…</option>
+                {SUBFOLDER_PRESETS.map((p) => (
+                  <option key={p.template} value={p.template}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+          <div className="field">
+            <span />
+            <div className="import-tokens" aria-label="フォルダの名前に項目を入れる">
+              {SUBFOLDER_TOKENS.map((t) => (
+                <button
+                  key={t.token}
+                  type="button"
+                  className="btn small ghost"
+                  title={t.token === "/" ? "「/」を入れる（その下にもう 1 階層作る）" : `${t.token} を入れる`}
+                  onClick={() => addToken(t.token)}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+          </div>
+          {subfolderError && <div className="dlg-field-error">{subfolderError}</div>}
+        </>
+      )}
+    </>
+  );
+}
+
+/** ファイル名の欄（EXP-02）。名前の例（`preview`）は、フォルダ分け（EXP-09）をしていれば書き出し先からの相対パス。 */
+function NamingFields(props: {
+  form: ExportForm;
+  update: (patch: Partial<ExportForm>) => void;
+  preview: NamePreview | null;
+  error?: string;
+}) {
+  const { form, update, preview } = props;
+  const templateRef = useRef<HTMLInputElement>(null);
   const addToken = (token: string) => {
     const el = templateRef.current;
     const { text, cursor } = insertToken(form.template, token, el?.selectionStart, el?.selectionEnd);
@@ -823,7 +950,9 @@ function NamingFields(props: { form: ExportForm; update: (patch: Partial<ExportF
       )}
       {props.error && <div className="dlg-field-error">{props.error}</div>}
       <div className="import-preview">
-        <div className="hint">名前の例（見本の写真。仮想コピーは「-名前」を足します）</div>
+        <div className="hint">
+          {form.subfolder ? "書き出し先の中の場所と名前の例" : "名前の例"}（見本の写真。仮想コピーは「-名前」を足します）
+        </div>
         {preview?.error ? (
           <div className="dlg-field-error">{preview.error}</div>
         ) : (
@@ -840,11 +969,25 @@ function NamingFields(props: { form: ExportForm; update: (patch: Partial<ExportF
   );
 }
 
-export function ExportDialog(props: { variantIds: VariantId[] }) {
+export function ExportDialog(props: {
+  variantIds: VariantId[];
+  /** 最初に選ぶ書き出しプリセット（EXP-10。プリセットだけでは書き出せなかったときに、選んだ状態で開く）。 */
+  presetId?: string;
+  /**
+   * 最初の書き出し先（EXP-10。書き出し先のないプリセットのために、その場で選んだフォルダ。前回の書き出し先の代わりに
+   * 使う。書き出し先のないプリセットを当てても、書き出し先は今の値のままなので、選んだフォルダが残る）。
+   */
+  destDir?: string;
+}) {
   const coreDefault: OutputColorSpace = useApp((s) => s.catalog?.core_settings.default_export_color_space ?? "srgb");
   const presets = usePresets((s) => s.export);
-  const [form, setForm] = useState<ExportForm>(() => restoreExportForm(loadStored(STORE_KEY), coreDefault));
-  const [presetId, setPresetId] = useState<string | null>(() => restoreExportPresetId(loadStored(STORE_KEY)));
+  const [form, setForm] = useState<ExportForm>(() => {
+    const restored = restoreExportForm(loadStored(EXPORT_STORE_KEY), coreDefault);
+    return props.destDir === undefined ? restored : { ...restored, destDir: props.destDir };
+  });
+  const [presetId, setPresetId] = useState<string | null>(
+    () => props.presetId ?? restoreExportPresetId(loadStored(EXPORT_STORE_KEY)),
+  );
   const [touched, setTouched] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
@@ -870,34 +1013,30 @@ export function ExportDialog(props: { variantIds: VariantId[] }) {
       setForm((f) => formFromPreset(preset, f));
     }
   };
-
-  const chooseDest = async () => {
-    try {
-      const p = await chooseFolder("書き出し先のフォルダを選ぶ", form.destDir || null);
-      if (p) update({ destDir: p });
-    } catch (e) {
-      actions.reportError(e, "フォルダを選べません");
-    }
-  };
+  // 最初に選ぶプリセット（`presetId`）: 一覧を読めたら、入力をそのプリセットの値にする（1 回だけ）。
+  const initialPreset = useRef(props.presetId ?? null);
+  useEffect(() => {
+    const p = initialPreset.current === null ? undefined : presets?.find((x) => x.id === initialPreset.current);
+    if (!p?.export || p.problem !== null) return;
+    initialPreset.current = null;
+    const preset = p.export;
+    setForm((f) => formFromPreset(preset, f));
+  }, [presets]);
+  const preview = useExportNamePreview(form);
 
   const start = async () => {
     setTouched(true);
-    const settings = toExportSettings(form);
-    if (!settings || hasErrors(errors) || count === 0) return;
+    if (hasErrors(errors) || count === 0) return;
     setBusy(true);
     setError(null);
-    let jobId: number;
     try {
-      jobId = await core.exportVariants(props.variantIds, settings, form.destDir.trim(), toFileNaming(form));
+      await startExport(props.variantIds, form, selected?.id ?? null);
     } catch (e) {
       setError(toApiError(e).info);
       setBusy(false);
       return;
     }
-    saveStored(STORE_KEY, savedExport(form, coreDefault, selected?.id ?? null));
-    actions.trackJob(jobId, "export", `書き出し: ${formatCount(count)} 件`);
     actions.closeDialog();
-    void followExport(jobId);
   };
 
   const show = (msg: string | undefined) => (touched && msg ? <div className="dlg-field-error">{msg}</div> : null);
@@ -1067,7 +1206,9 @@ export function ExportDialog(props: { variantIds: VariantId[] }) {
       </div>
       {notice && <div className={notice.level === "warn" ? "dlg-warn" : "dlg-note"}>{notice.text}</div>}
 
-      <NamingFields form={form} update={update} error={touched ? errors.naming : undefined} />
+      <DestinationFields form={form} update={update} busy={busy} error={touched ? errors.destDir : undefined} />
+
+      <NamingFields form={form} update={update} preview={preview} error={touched ? errors.naming : undefined} />
 
       <div className="field">
         <label htmlFor="export-conflict">同じ名前があるとき</label>
@@ -1090,17 +1231,15 @@ export function ExportDialog(props: { variantIds: VariantId[] }) {
       )}
 
       <div className="field">
-        <label>書き出し先</label>
-        <div className="dlg-row">
-          <div className="dlg-grow">
-            <PathBox path={form.destDir} empty="フォルダを選んでください" box />
-          </div>
-          <button className="btn" onClick={() => void chooseDest()} disabled={busy}>
-            参照…
-          </button>
-        </div>
+        <label>書き出した後</label>
+        <label className="dlg-check" style={{ margin: 0 }}>
+          <input type="checkbox" checked={form.openFolder} onChange={(e) => update({ openFolder: e.target.checked })} />
+          <span>
+            書き出したファイルの場所を表示する
+            <span className="desc">書き出しが終わったら、エクスプローラー / Finder で、書き出したファイルのあるフォルダを開きます</span>
+          </span>
+        </label>
       </div>
-      {show(errors.destDir)}
 
       <div className="dlg-note">
         カタログに保存した現像設定で書き出します（元のファイルは変更しません）。動画は現像せずに元のファイルのままコピーします。

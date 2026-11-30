@@ -60,6 +60,15 @@
 //! 元のファイル名・連番（書き出す写真と動画の指定した順。書き出さない動画は数えない）で名前を作り、仮想コピーは `-名前` を足す
 //! （`export_file_name`）。書き出す前にすべての名前を決める（上書きの設定での原本の照合にも使う）。同じ名前に
 //! なったときの扱いは、規則がないときと同じ（同じ書き出しの中で書いたファイルは上書きしない）。
+//!
+//! **フォルダ分け**（EXP-09。決定事項ログ No.230）: フォルダ分けのテンプレート（`{year}/{year}-{month}-{day}`・
+//! `納品/{camera}` など。`naming::parse_subfolder`）を指定すると、写真・動画ごとに、撮影日（ファイル名の規則と同じ
+//! 日時）・カメラで、書き出し先のフォルダの **中** のフォルダに分けて書き出す（[`PlannedName::subfolder`]。空の階層・
+//! `.`・`..` は使えず、途中の階層が既にあるリンク（シンボリックリンク・ジャンクション）ならたどらずにその写真を失敗に
+//! するので、書き出し先の外には出ない。[`create_subfolders`]）。フォルダは、そこに書き出す最初の写真のときに作り、原本の保護
+//! （そのフォルダにカタログが登録しているファイル）と、動画の古い一時ファイルの片付けも、フォルダごとに行う
+//! （[`prepare_dir`]）。同じ書き出しの中で書いたファイルの照合は、書き出し先からの相対パスで行う（[`written_key`]）。
+//! 結果の [`ExportReport::dest_dir`] は書き出し先のフォルダのまま（1 件ずつのパスは実際に書いたパス）。
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -85,7 +94,10 @@ use crate::copy_import::{CopyFailure, copy_verified_with, remove_stale_temp_file
 use crate::core::{Core, Inner};
 use crate::error::ApiError;
 use crate::jobs::{JobCtx, spawn_job};
-use crate::naming::{NameInput, RenameRule, TemplatePart, join_extension, render_stem};
+use crate::naming::{
+    NameInput, RenameRule, TemplatePart, join_extension, normalized_subfolder, parse_subfolder,
+    render_stem, render_subfolder,
+};
 use crate::paths::{absolute_lexical, join_rel, sanitize_file_component, split_volume};
 use crate::previews::{VariantFile, load_source, variant_file};
 use crate::types::{
@@ -228,15 +240,36 @@ pub(crate) fn export_file_name(
     join_extension(&stem, ext)
 }
 
-/// 書き出すファイルの名前を、書き出す前にすべて決める（variant → 名前。書き出さない動画・見つからない variant は
-/// 含めない）。連番は `variant_ids` の順（重なりは 1 回、書き出さない動画は数えない）。撮影日時が分からない写真・動画は、
-/// 主となるファイルの更新日時を既定のタイムゾーンで読む（読めなければ今の時刻）。動画の拡張子は元のファイルのまま。
+/// 書き出すファイルの置き場所と名前（[`plan_names`]）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct PlannedName {
+    /// 書き出し先のフォルダの中のフォルダ（EXP-09。階層ごとの名前。フォルダ分けをしなければ空）。
+    subfolder: Vec<String>,
+    /// ファイル名（拡張子を含む）。
+    name: String,
+}
+
+impl PlannedName {
+    /// 書き出し先のフォルダにそのまま置く名前。
+    fn flat(name: String) -> Self {
+        Self {
+            subfolder: Vec::new(),
+            name,
+        }
+    }
+}
+
+/// 書き出すファイルの名前と置き場所を、書き出す前にすべて決める（variant → 名前。書き出さない動画・見つからない
+/// variant は含めない）。連番は `variant_ids` の順（重なりは 1 回、書き出さない動画は数えない）。撮影日時が分からない
+/// 写真・動画は、主となるファイルの更新日時を既定のタイムゾーンで読む（読めなければ今の時刻）。動画の拡張子は元の
+/// ファイルのまま。`subfolder` はフォルダ分けのテンプレート（EXP-09。モジュールの doc の「フォルダ分け」）。
 fn plan_names(
     inner: &Inner,
     variant_ids: &[VariantId],
     settings: &ExportSettings,
     naming: Option<&RenameRule>,
-) -> Result<HashMap<VariantId, String>, ApiError> {
+    subfolder: Option<&str>,
+) -> Result<HashMap<VariantId, PlannedName>, ApiError> {
     struct Row {
         variant_id: VariantId,
         file_name: String,
@@ -247,7 +280,8 @@ fn plan_names(
         video: bool,
     }
     let parts = naming.map(RenameRule::parse).transpose()?;
-    let needs_time = parts.is_some();
+    let levels = subfolder.map(parse_subfolder).transpose()?;
+    let needs_time = parts.is_some() || levels.is_some();
     let videos = copies_videos(settings);
     let rows: Vec<Row> = inner.with_catalog_api(|c| {
         let by_id: HashMap<VariantId, genzo_catalog::VariantSummary> = c
@@ -319,7 +353,11 @@ fn plan_names(
             },
             ext,
         );
-        out.insert(r.variant_id, name);
+        let subfolder = levels
+            .as_deref()
+            .map(|l| render_subfolder(l, when, r.camera.as_deref()))
+            .unwrap_or_default();
+        out.insert(r.variant_id, PlannedName { subfolder, name });
     }
     Ok(out)
 }
@@ -346,17 +384,28 @@ const EXPORT_SAMPLES: &[(&str, &str, Option<&str>, Option<&str>)] = &[
     ),
 ];
 
-/// 書き出しのファイル名の例（決まった見本の写真。EXP-02 の画面・CLI の確認用。カタログは使わない）。`naming` が
-/// 正しくなければ `error` に理由（例は空）。
-pub fn preview_export_names(naming: Option<&RenameRule>, ext: &str) -> NamePreview {
+/// 書き出しのファイル名の例（決まった見本の写真。EXP-02 の画面・CLI の確認用。カタログは使わない）。`naming`・
+/// `subfolder`（フォルダ分けのテンプレート。EXP-09）が正しくなければ `error` に理由（例は空）。フォルダ分けをする
+/// ときは、書き出し先のフォルダからの相対パス（区切りはこの OS のもの）。
+pub fn preview_export_names(
+    naming: Option<&RenameRule>,
+    subfolder: Option<&str>,
+    ext: &str,
+) -> NamePreview {
+    let failed = |e: ApiError| NamePreview {
+        examples: Vec::new(),
+        error: Some(e.to_string()),
+    };
     let parts = match naming.map(RenameRule::parse).transpose() {
         Ok(p) => p,
-        Err(e) => {
-            return NamePreview {
-                examples: Vec::new(),
-                error: Some(e.to_string()),
-            };
-        }
+        Err(e) => return failed(e),
+    };
+    let levels = match normalized_subfolder(subfolder)
+        .map(parse_subfolder)
+        .transpose()
+    {
+        Ok(l) => l,
+        Err(e) => return failed(e),
     };
     let start = naming.map_or(0, |r| u64::from(r.sequence_start));
     let examples = EXPORT_SAMPLES
@@ -365,7 +414,7 @@ pub fn preview_export_names(naming: Option<&RenameRule>, ext: &str) -> NamePrevi
         .map(|(i, &(file_name, when, camera, copy_name))| {
             let when = NaiveDateTime::parse_from_str(when, "%Y-%m-%dT%H:%M:%S")
                 .expect("見本の日時は正しい");
-            let destination = export_file_name(
+            let name = export_file_name(
                 naming.zip(parts.as_deref()),
                 &ExportNameInput {
                     file_name,
@@ -376,6 +425,12 @@ pub fn preview_export_names(naming: Option<&RenameRule>, ext: &str) -> NamePrevi
                 },
                 ext,
             );
+            let mut levels = levels
+                .as_deref()
+                .map(|l| render_subfolder(l, when, camera))
+                .unwrap_or_default();
+            levels.push(name);
+            let destination = levels.join(std::path::MAIN_SEPARATOR_STR);
             NameExample {
                 source: match copy_name {
                     Some(c) => format!("{file_name}（仮想コピー「{c}」）"),
@@ -393,23 +448,29 @@ pub fn preview_export_names(naming: Option<&RenameRule>, ext: &str) -> NamePrevi
 }
 
 /// 同じ書き出しの中で書いたファイルを覚えるときのキー（書き出し先のフォルダは 1 回の書き出しで共通なので、
-/// ファイル名だけで照合する）。
+/// 書き出し先からの相対パス（フォルダ分けのフォルダ（EXP-09）とファイル名）で照合する）。
 ///
 /// Windows（NTFS）・macOS（APFS）の既定のファイルシステムは、大文字・小文字と正規化（NFC / NFD）の違いを
 /// 区別しないので、カタログのパスの比較キーと同じ正規化（NFC ＋ 小文字化。3.5 節）で照合する。区別する
 /// ファイルシステムで誤って一致しても、連番が付くだけで害はない。
-fn written_key(name: &str) -> String {
-    genzo_catalog::text::path_key(name)
+fn written_key(subfolder: &[String], name: &str) -> String {
+    let mut rel = String::new();
+    for level in subfolder {
+        rel.push_str(level);
+        rel.push('/');
+    }
+    rel.push_str(name);
+    genzo_catalog::text::path_key(&rel)
 }
 
 /// 衝突の扱い: 上書きの設定でも、同じ書き出しの中で書いたファイルは上書きしない（連番にする）。
 fn conflict_policy_for(
     settings: &ExportSettings,
     written: &HashSet<String>,
-    desired_name: &str,
+    desired: &PlannedName,
 ) -> ConflictPolicy {
     if settings.on_conflict == ConflictPolicy::Overwrite
-        && written.contains(&written_key(desired_name))
+        && written.contains(&written_key(&desired.subfolder, &desired.name))
     {
         ConflictPolicy::Sequence
     } else {
@@ -426,13 +487,100 @@ struct ExportRun<'a> {
     settings: &'a ExportSettings,
     dest: PathBuf,
     protected: ProtectedFiles,
-    names: HashMap<VariantId, String>,
-    /// 同じ書き出しの中で書いたファイルの名前（[`written_key`]）。
+    names: HashMap<VariantId, PlannedName>,
+    /// 用意したフォルダ（書き出し先と、フォルダ分けのフォルダ。[`prepare_dir`]）。
+    prepared: HashSet<PathBuf>,
+    /// 同じ書き出しの中で書いたファイル（書き出し先からの相対パス。[`written_key`]）。
     written: HashSet<String>,
     /// 作った透かし（同じ依頼は使い回す）。
     watermarks: HashMap<WatermarkRequest, Arc<WatermarkImage>>,
     /// コピーした動画のファイル（同じファイルは 1 回だけ）。
     copied_files: HashSet<FileId>,
+}
+
+/// フォルダ分けのフォルダが、書き出し先のフォルダの外を指すリンクだったときのエラー。
+fn linked_subfolder(dir: &Path) -> ApiError {
+    ApiError::FileAccess {
+        path: dir.to_path_buf(),
+        message: "フォルダ分けのフォルダがリンク（シンボリックリンク・ジャンクション）のため、書き出しませんでした（書き出し先のフォルダの外には書き出しません。リンク先へ書き出すには、リンク先のフォルダを書き出し先に選んでください）"
+            .to_owned(),
+    }
+}
+
+/// `dir` を、リンクではない本物のフォルダにする（なければ作る。あるものがリンクなら、たどらずにエラー）。
+fn ensure_plain_dir(dir: &Path) -> Result<(), ApiError> {
+    // 確かめた後・作る前にほかの処理が同じ名前を作ったら、もう 1 回だけ確かめ直す。
+    for attempt in 0..2 {
+        match std::fs::symlink_metadata(dir) {
+            // Windows のジャンクションも is_symlink（名前の代わりになる再解析ポイント）。
+            Ok(m) if m.file_type().is_symlink() => return Err(linked_subfolder(dir)),
+            Ok(m) if m.is_dir() => return Ok(()),
+            Ok(_) => {
+                return Err(ApiError::FileAccess {
+                    path: dir.to_path_buf(),
+                    message: "同じ名前のファイルがあるため、フォルダ分けのフォルダを作れません"
+                        .to_owned(),
+                });
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => match std::fs::create_dir(dir) {
+                Ok(()) => return Ok(()),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && attempt == 0 => {}
+                Err(e) => return Err(ApiError::io(dir, e)),
+            },
+            Err(e) => return Err(ApiError::io(dir, e)),
+        }
+    }
+    Err(linked_subfolder(dir))
+}
+
+/// フォルダ分けのフォルダ（EXP-09）を、書き出し先のフォルダ `dest`（作ってある）の中に 1 階層ずつ作って、そのパスを
+/// 返す。**書き出し先の外には出ない**: 途中の階層が既にあるリンク（シンボリックリンク・Windows のジャンクション）なら、
+/// たどらずにエラーにする（リンク先に、フォルダを作る・書き出す・動画の古い一時ファイルを片付けることをしない。
+/// 上書きの設定で、書き出しの対象に選んでいない場所のファイルを置き換えないため。PR #39 の Codex の指摘）。作った後に、
+/// リンクを解決したパスが書き出し先の中にあることも確かめる（確かめた後にリンクへ差し替えられた場合など）。
+/// 書き出し先のフォルダそのものがリンクなのは、利用者が選んだ場所なのでそのまま使う（今までどおり）。
+fn create_subfolders(dest: &Path, subfolder: &[String]) -> Result<PathBuf, ApiError> {
+    let mut dir = dest.to_path_buf();
+    for level in subfolder {
+        dir.push(level);
+        ensure_plain_dir(&dir)?;
+    }
+    if !subfolder.is_empty() {
+        let root = std::fs::canonicalize(dest).map_err(|e| ApiError::io(dest, e))?;
+        let real = std::fs::canonicalize(&dir).map_err(|e| ApiError::io(&dir, e))?;
+        if !real.starts_with(&root) {
+            return Err(linked_subfolder(&dir));
+        }
+    }
+    Ok(dir)
+}
+
+/// 書き出すフォルダ（書き出し先か、その中のフォルダ分けのフォルダ。EXP-09）を用意して、そのパスを返す。
+///
+/// フォルダ分けのフォルダは、**写真・動画ごとに毎回** 確かめ直す（[`create_subfolders`]。同じフォルダへ書く 2 枚目
+/// 以降も、書き出しの途中でフォルダがリンクに差し替えられていたら、たどらずに失敗にする。PR #39 の Codex の指摘）。
+/// 初めてのフォルダは、そこにカタログが登録しているファイルを原本の保護の対象に加え（6.4 節。書き出し先のフォルダと
+/// 同じ扱い）、動画をコピーする設定なら古い一時ファイルを片付ける（どちらもフォルダごとに 1 回）。
+///
+/// 確かめた後・書く前の短い間に差し替えられた場合までは防げない（パスで開くかぎり残る。書き出し先のフォルダ
+/// そのものも同じ）。
+fn prepare_dir(run: &mut ExportRun<'_>, subfolder: &[String]) -> Result<PathBuf, ApiError> {
+    let dir = create_subfolders(&run.dest, subfolder)?;
+    if !run.prepared.contains(&dir) {
+        run.protected.extend(catalog_files_in(run.ctx.inner, &dir)?);
+        if copies_videos(run.settings) {
+            remove_stale_temp_files(&dir);
+        }
+        run.prepared.insert(dir.clone());
+    }
+    Ok(dir)
+}
+
+/// 書いたファイルを覚える（同じ書き出しの中では上書きしない。[`written_key`]）。
+fn remember_written(run: &mut ExportRun<'_>, subfolder: &[String], path: &Path) {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+        run.written.insert(written_key(subfolder, name));
+    }
 }
 
 /// 1 件を書き出す（写真は現像して書き出し、動画はコピーする）。
@@ -647,25 +795,23 @@ fn export_photo(run: &mut ExportRun<'_>, variant_id: VariantId) -> Result<Export
         exif = exif.with_gps(g);
     }
     // 名前は書き出す前に決めてある（[`plan_names`]）。決めた後に増えた写真などは、元のファイルの名前にする。
-    let desired_name = match run.names.get(&variant_id) {
+    let planned = match run.names.get(&variant_id) {
         Some(n) => n.clone(),
-        None => output_name(
+        None => PlannedName::flat(output_name(
             &file.name,
             (!file.is_master)
                 .then_some(file.variant_name.as_deref())
                 .flatten(),
             settings.format.extension(),
-        ),
+        )),
     };
-    let desired = run.dest.join(&desired_name);
+    let desired = prepare_dir(run, &planned.subfolder)?.join(&planned.name);
     // 同じ書き出しの中で書いたファイルは上書きしない（同じ名前の写真が別のフォルダにある場合など）。
     let mut effective = settings.clone();
-    effective.on_conflict = conflict_policy_for(settings, &run.written, &desired_name);
+    effective.on_conflict = conflict_policy_for(settings, &run.written, &planned);
     match genzo_media::export_image(&pixels, &effective, Some(&exif), &desired, &run.protected)? {
         WriteOutcome::Written { path, replaced } => {
-            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                run.written.insert(written_key(name));
-            }
+            remember_written(run, &planned.subfolder, &path);
             crate::render::emit_render_warnings(
                 inner,
                 variant_id,
@@ -767,17 +913,17 @@ fn copy_video(run: &mut ExportRun<'_>, file: &VariantFile) -> Result<ExportOutco
                 .to_owned(),
         );
     }
-    let desired_name = match run.names.get(&file.variant_id) {
+    let planned = match run.names.get(&file.variant_id) {
         Some(n) => n.clone(),
-        None => output_name(
+        None => PlannedName::flat(output_name(
             &file.name,
             (!file.is_master)
                 .then_some(file.variant_name.as_deref())
                 .flatten(),
             &original_extension(&file.name),
-        ),
+        )),
     };
-    let desired = run.dest.join(&desired_name);
+    let desired = prepare_dir(run, &planned.subfolder)?.join(&planned.name);
     // 動画は上書きしない（スキップの設定なら飛ばし、それ以外は連番を付ける）。
     let policy = if settings.on_conflict == ConflictPolicy::Skip {
         ConflictPolicy::Skip
@@ -805,9 +951,7 @@ fn copy_video(run: &mut ExportRun<'_>, file: &VariantFile) -> Result<ExportOutco
         }
     };
     run.copied_files.insert(file.file_id);
-    if let Some(name) = target.file_name().and_then(|n| n.to_str()) {
-        run.written.insert(written_key(name));
-    }
+    remember_written(run, &planned.subfolder, &target);
     if settings.on_conflict == ConflictPolicy::Overwrite && target != desired {
         warnings.push(
             "動画は上書きしません（同じ名前のファイルがあるため、連番を付けました）".to_owned(),
@@ -853,6 +997,7 @@ fn run_export(
     settings: &ExportSettings,
     dest_dir: &Path,
     naming: Option<&RenameRule>,
+    subfolder: Option<&str>,
 ) -> Result<ExportReport, ApiError> {
     let inner = ctx.inner;
     let dest = absolute_lexical(dest_dir)?;
@@ -875,12 +1020,12 @@ fn run_export(
     })?;
     protected.extend(inputs);
     protected.extend(catalog_files_in(inner, &dest)?);
-    // 書き出すファイルの名前を先に決める（ファイル名の規則の連番・上書きの設定の照合）。
-    let names = plan_names(inner, variant_ids, settings, naming)?;
+    // 書き出すファイルの名前と、フォルダ分けのフォルダを先に決める（ファイル名の規則の連番・上書きの設定の照合）。
+    let names = plan_names(inner, variant_ids, settings, naming, subfolder)?;
     // 上書きの設定では、書き出すファイルと同じ名前の、カタログのすべてのファイルも保護の対象にする
     // （書き出し先のフォルダが、カタログに別のパスで登録されたフォルダでも、同一性で照合するため）。
     if settings.on_conflict == ConflictPolicy::Overwrite {
-        let refs: Vec<&str> = names.values().map(String::as_str).collect();
+        let refs: Vec<&str> = names.values().map(|n| n.name.as_str()).collect();
         protected.extend(same_named_catalog_files(inner, &refs)?);
     }
     // 前の動画のコピーが残した古い一時ファイル（強制終了したときなど）を片付ける（コピー取り込みと同じ規則）。
@@ -895,6 +1040,7 @@ fn run_export(
     let mut run = ExportRun {
         ctx,
         settings,
+        prepared: HashSet::from([dest.clone()]),
         dest,
         protected,
         names,
@@ -956,6 +1102,20 @@ impl Core {
         dest_dir: &Path,
         file_naming: Option<&RenameRule>,
     ) -> Result<u64, ApiError> {
+        self.export_into(variant_ids, settings, dest_dir, file_naming, None)
+    }
+
+    /// [`Core::export_with`] と同じで、書き出し先の中のフォルダ分け（EXP-09。モジュールの doc の「フォルダ分け」）の
+    /// テンプレートを指定する（`None`・空なら、書き出し先のフォルダにそのまま置く）。テンプレートが正しくなければ、
+    /// ジョブを投入せずに [`ApiError::InvalidArgument`]。
+    pub fn export_into(
+        &self,
+        variant_ids: &[VariantId],
+        settings: &ExportSettings,
+        dest_dir: &Path,
+        file_naming: Option<&RenameRule>,
+        subfolder: Option<&str>,
+    ) -> Result<u64, ApiError> {
         let inner = &self.inner;
         inner.check_open()?;
         settings
@@ -963,6 +1123,10 @@ impl Core {
             .map_err(|e| ApiError::InvalidArgument(e.to_string()))?;
         if let Some(rule) = file_naming {
             rule.parse()?;
+        }
+        let subfolder = normalized_subfolder(subfolder).map(str::to_owned);
+        if let Some(t) = &subfolder {
+            parse_subfolder(t)?;
         }
         let ids = variant_ids.to_vec();
         let settings = settings.clone();
@@ -973,7 +1137,15 @@ impl Core {
             JobKind::Export,
             "書き出し",
             move |ctx| {
-                run_export(ctx, &ids, &settings, &dest, naming.as_ref()).map(JobResult::Export)
+                run_export(
+                    ctx,
+                    &ids,
+                    &settings,
+                    &dest,
+                    naming.as_ref(),
+                    subfolder.as_deref(),
+                )
+                .map(JobResult::Export)
             },
         ))
     }
@@ -992,29 +1164,83 @@ mod tests {
             on_conflict: ConflictPolicy::Overwrite,
             ..ExportSettings::default()
         };
+        let flat = |name: &str| PlannedName::flat(name.to_owned());
         let mut written = HashSet::new();
-        written.insert(written_key("IMG_0001.jpg"));
-        written.insert(written_key("\u{30AB}\u{3099}.jpg")); // NFD の「ガ」
+        written.insert(written_key(&[], "IMG_0001.jpg"));
+        written.insert(written_key(&[], "\u{30AB}\u{3099}.jpg")); // NFD の「ガ」
         assert_eq!(
-            conflict_policy_for(&settings, &written, "img_0001.jpg"),
+            conflict_policy_for(&settings, &written, &flat("img_0001.jpg")),
             ConflictPolicy::Sequence
         );
         assert_eq!(
-            conflict_policy_for(&settings, &written, "\u{30AC}.JPG"), // NFC の「ガ」
+            conflict_policy_for(&settings, &written, &flat("\u{30AC}.JPG")), // NFC の「ガ」
             ConflictPolicy::Sequence
         );
         assert_eq!(
-            conflict_policy_for(&settings, &written, "IMG_0002.jpg"),
+            conflict_policy_for(&settings, &written, &flat("IMG_0002.jpg")),
             ConflictPolicy::Overwrite
         );
         let skip = ExportSettings {
             on_conflict: ConflictPolicy::Skip,
-            ..settings
+            ..settings.clone()
         };
         assert_eq!(
-            conflict_policy_for(&skip, &written, "img_0001.jpg"),
+            conflict_policy_for(&skip, &written, &flat("img_0001.jpg")),
             ConflictPolicy::Skip
         );
+        // フォルダ分け（EXP-09）: 照合は書き出し先からの相対パス。別のフォルダの同じ名前は、同じ書き出しの中で
+        // 書いたファイルではない（上書きの設定のまま）。同じフォルダなら、大文字・小文字の違いも同じとみなす。
+        let in_folder = |folder: &str, name: &str| PlannedName {
+            subfolder: vec!["2026".to_owned(), folder.to_owned()],
+            name: name.to_owned(),
+        };
+        written.insert(written_key(
+            &["2026".to_owned(), "Kyoto".to_owned()],
+            "IMG_0003.jpg",
+        ));
+        assert_eq!(
+            conflict_policy_for(&settings, &written, &in_folder("kyoto", "img_0003.jpg")),
+            ConflictPolicy::Sequence
+        );
+        assert_eq!(
+            conflict_policy_for(&settings, &written, &in_folder("Nara", "IMG_0003.jpg")),
+            ConflictPolicy::Overwrite
+        );
+        assert_eq!(
+            conflict_policy_for(&settings, &written, &flat("IMG_0003.jpg")),
+            ConflictPolicy::Overwrite
+        );
+        assert_eq!(
+            conflict_policy_for(&settings, &written, &in_folder("Kyoto", "IMG_0001.jpg")),
+            ConflictPolicy::Overwrite
+        );
+    }
+
+    /// フォルダ分けのフォルダ（EXP-09）は、呼ぶたびに確かめ直す: 1 回目に作ったフォルダが、後からリンクに差し替え
+    /// られていたら、たどらずにエラーにする（同じフォルダへ書く 2 枚目以降のため。`prepare_dir` は毎回呼ぶ）。
+    #[cfg(unix)]
+    #[test]
+    fn subfolders_are_checked_again_on_every_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("out");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let levels = ["2026".to_owned(), "2026-10-13".to_owned()];
+        let dir = create_subfolders(&dest, &levels).unwrap();
+        assert_eq!(dir, dest.join("2026").join("2026-10-13"));
+        assert!(dir.is_dir());
+        // もう一度（同じフォルダへ書く 2 枚目）: そのまま使える。
+        assert_eq!(create_subfolders(&dest, &levels).unwrap(), dir);
+        // 途中で、フォルダが書き出し先の外を指すリンクに差し替えられた。
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::remove_dir(dest.join("2026")).unwrap();
+        std::os::unix::fs::symlink(&outside, dest.join("2026")).unwrap();
+        let e = create_subfolders(&dest, &levels).unwrap_err();
+        assert!(matches!(e, ApiError::FileAccess { .. }), "{e:?}");
+        assert!(!outside.join("2026-10-13").exists(), "リンク先には作らない");
+        // フォルダ分けをしなければ、書き出し先のフォルダそのもの。
+        assert_eq!(create_subfolders(&dest, &[]).unwrap(), dest);
     }
 
     /// ファイル名の規則（EXP-02）: テンプレートで名前を作り、仮想コピーは名前を足す。規則がなければ今までどおり。
@@ -1047,7 +1273,7 @@ mod tests {
         assert_eq!(named(None, 7), "20261013_ILCE-7M4_007.tif");
         assert_eq!(named(Some("x/y"), 8), "20261013_ILCE-7M4_008-x_y.tif");
         // 例: 見本の写真に連番を付ける。
-        let preview = preview_export_names(Some(&rule), "jpg");
+        let preview = preview_export_names(Some(&rule), None, "jpg");
         assert_eq!(preview.error, None);
         let names: Vec<&str> = preview
             .examples
@@ -1063,16 +1289,36 @@ mod tests {
             ]
         );
         assert_eq!(
-            preview_export_names(None, "png").examples[2].destination,
+            preview_export_names(None, None, "png").examples[2].destination,
             "DSC01235-白黒.png"
         );
         let bad = RenameRule {
             template: "{unknown}".to_owned(),
             ..RenameRule::default()
         };
-        let p = preview_export_names(Some(&bad), "jpg");
+        let p = preview_export_names(Some(&bad), None, "jpg");
         assert!(p.examples.is_empty());
         assert!(p.error.unwrap().contains("unknown"));
+        // フォルダ分け（EXP-09）: 例は書き出し先からの相対パス。空のテンプレートはフォルダ分けをしない。
+        let sep = std::path::MAIN_SEPARATOR_STR;
+        let p = preview_export_names(None, Some("{year}/{year}-{month}-{day}"), "jpg");
+        assert_eq!(p.error, None);
+        assert_eq!(
+            p.examples[0].destination,
+            ["2026", "2026-10-13", "DSC01234.jpg"].join(sep)
+        );
+        let p = preview_export_names(Some(&rule), Some("納品/{camera}"), "jpg");
+        assert_eq!(
+            p.examples[2].destination,
+            ["納品", "ILCE-7M4", "20261013_ILCE-7M4_003-白黒.jpg"].join(sep)
+        );
+        assert_eq!(
+            preview_export_names(None, Some("  "), "jpg").examples[0].destination,
+            "DSC01234.jpg"
+        );
+        let p = preview_export_names(None, Some("../{seq}"), "jpg");
+        assert!(p.examples.is_empty());
+        assert!(p.error.unwrap().contains("フォルダ分けのテンプレート"));
     }
 
     /// 動画のコピーの失敗の分類: コピー先の空きの不足・書き込みの失敗は、写真の書き出しと同じ `storage`（もう一度

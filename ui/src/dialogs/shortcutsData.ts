@@ -147,6 +147,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     items: [
       { keys: ["mod+shift+i"], label: "取り込み" },
       { keys: ["mod+shift+e"], label: "書き出し" },
+      { keys: ["mod+alt+shift+e"], label: "前回と同じ設定・同じ書き出し先で、すぐ書き出す（ダイアログを開かない）" },
       { keys: ["F2"], label: "ファイルの名前を変える（グリッド・ルーペ。1 枚なら名前を入れる、複数ならテンプレート）" },
       {
         keys: ["Delete", "Backspace"],

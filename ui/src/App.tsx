@@ -23,6 +23,7 @@ import { DevelopView } from "./develop/DevelopView";
 import { CatalogErrorScreen } from "./dialogs/CatalogErrorScreen";
 import { quitOnRequest } from "./dialogs/catalogActions";
 import { Dialogs } from "./dialogs/Dialogs";
+import { exportWithPrevious } from "./dialogs/exportRun";
 import { uiErrorText } from "./dialogs/logsLogic";
 import { WelcomeScreen } from "./dialogs/WelcomeScreen";
 import { useHotkeys } from "./keyboard";
@@ -164,6 +165,8 @@ function useGlobalHotkeys(enabled: boolean) {
         const ids = actions.targets();
         if (ids.length > 0) actions.openDialog({ kind: "export", variantIds: ids });
       },
+      // 前回と同じ設定・同じ書き出し先で、ダイアログを開かずに書き出す（EXP-10。Lightroom Classic と同じつもりのキー）。
+      "mod+alt+shift+e": () => void exportWithPrevious(actions.targets()),
       "mod+,": () => actions.openDialog({ kind: "settings" }),
       "shift+?": () => actions.openDialog({ kind: "shortcuts" }),
       // 手動のコレクションを表示している間は、そのコレクションから外す（写真は消えない。state/organize.ts）。

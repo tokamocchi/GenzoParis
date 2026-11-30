@@ -25,6 +25,10 @@ describe("keyboard", () => {
     expect(comboOf(key({ key: "Z", ctrlKey: true, shiftKey: true }))).toBe("mod+shift+z");
     // Shift で記号になる数字は数字のまま。
     expect(comboOf(key({ key: "!", code: "Digit1", shiftKey: true }))).toBe("shift+1");
+    // Alt（macOS の ⌥）で文字が変わる英字は、キーの位置の英字にする（前回と同じ設定で書き出す。EXP-10）。
+    expect(comboOf(key({ key: "E", code: "KeyE", ctrlKey: true, altKey: true, shiftKey: true }))).toBe("mod+alt+shift+e");
+    expect(comboOf(key({ key: "´", code: "KeyE", metaKey: true, altKey: true, shiftKey: true }), true)).toBe("mod+alt+shift+e");
+    expect(comboOf(key({ key: "Dead", code: "KeyE", altKey: true }), true)).toBe("alt+e");
     // スペースは "Space" と書く。
     expect(comboOf(key({ key: " ", code: "Space" }))).toBe("Space");
     expect(normalizeCombo("shift+Space")).toBe("shift+Space");
