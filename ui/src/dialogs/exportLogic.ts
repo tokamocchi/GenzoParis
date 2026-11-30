@@ -363,6 +363,34 @@ export function toFileNaming(f: ExportForm): RenameRule | null {
 }
 
 /**
+ * テンプレートの 1 階層を、項目の名前（`{year}` の `year`）と、そのまま書く文字に分ける（genzo-api の parse_template と
+ * 同じ読み方: `{{`・`}}` は波かっこそのもの）。閉じていない波かっこは、そのまま書く文字として残す（誤りはコアの
+ * 名前の例が知らせる）。
+ */
+export function splitTemplateLevel(level: string): { tokens: string[]; literal: string } {
+  const tokens: string[] = [];
+  let literal = "";
+  for (let i = 0; i < level.length; i++) {
+    const c = level[i];
+    if ((c === "{" || c === "}") && level[i + 1] === c) {
+      literal += c;
+      i++;
+    } else if (c === "{") {
+      const end = level.indexOf("}", i + 1);
+      if (end < 0) {
+        literal += level.slice(i);
+        break;
+      }
+      tokens.push(level.slice(i + 1, end).trim());
+      i = end;
+    } else {
+      literal += c;
+    }
+  }
+  return { tokens, literal };
+}
+
+/**
  * フォルダ分けのテンプレートを確かめる（問題がなければ null。genzo-api の naming::parse_subfolder と同じ規則のうち、
  * 入力の途中で分かるもの。波かっこの対応などの細かい誤りは、コアの名前の例が知らせる）。
  */
@@ -379,13 +407,12 @@ export function validateSubfolder(f: Pick<ExportForm, "subfolder" | "subfolderTe
       return "名前のない階層があります（「/」の前後にフォルダの名前を入れてください。書き出し先のフォルダの中にだけ作れます）";
     }
     if (/^[.\s]+$/.test(level)) return `「${level.trim()}」はフォルダの名前に使えません`;
-    for (const m of level.matchAll(/\{([^{}]*)\}/g)) {
-      if (!allowed.includes(`{${m[1].trim()}}`)) {
-        return `「{${m[1]}}」はフォルダ分けには使えません（使える項目: {year} {month} {day} {date} {camera}）`;
-      }
+    // 項目の名前と、そのまま書く文字に分けて確かめる（`{{seq}}` は「{seq}」という文字で、項目ではない）。
+    const { tokens, literal } = splitTemplateLevel(level);
+    const unknown = tokens.find((t) => !allowed.includes(`{${t}}`));
+    if (unknown !== undefined) {
+      return `「{${unknown}}」はフォルダ分けには使えません（使える項目: {year} {month} {day} {date} {camera}）`;
     }
-    // 波かっこの中（項目の名前）は除いて確かめる。
-    const literal = level.replace(/\{[^{}]*\}/g, "");
     const bad = [...literal].find((c) => FORBIDDEN_NAME_CHARS.includes(c));
     if (bad) return `「${bad}」はフォルダの名前に使えません`;
     // eslint-disable-next-line no-control-regex

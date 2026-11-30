@@ -25,6 +25,7 @@ import {
   restoreExportPresetId,
   restoreRecentDestinations,
   savedExport,
+  splitTemplateLevel,
   switchWatermarkKind,
   toExportSettings,
   toFileNaming,
@@ -422,6 +423,13 @@ describe("フォルダ分け（EXP-09）", () => {
     expect(validateSubfolder(sub("C:/photos"))).toBe("「:」はフォルダの名前に使えません");
     expect(validateSubfolder(sub("a/b/c/d/e/f/g/h/i"))).toBe("フォルダ分けは 8 階層までです");
     expect(validateSubfolder(sub("あ".repeat(201)))).toContain("200 文字まで");
+    // `{{`・`}}` は波かっこそのもの（コアの parse_template と同じ）: 「{seq}」という名前のフォルダは作れる。
+    expect(validateSubfolder(sub("{{seq}}"))).toBeNull();
+    expect(validateSubfolder(sub("{{{year}}}/{{メモ}}"))).toBeNull();
+    expect(toSubfolder(sub("{{seq}}"))).toBe("{{seq}}");
+    expect(validateSubfolder(sub("{{{seq}}}"))).toContain("「{seq}」はフォルダ分けには使えません");
+    expect(validateSubfolder(sub("{{a:b}}"))).toBe("「:」はフォルダの名前に使えません");
+    expect(splitTemplateLevel("{{{year}}}-{ day }x{")).toEqual({ tokens: ["year", "day"], literal: "{}-x{" });
     // 誤りがあれば、書き出しの依頼もプリセットも作らない。
     expect(validateExportForm(sub("{seq}")).subfolder).toBeDefined();
     expect(toSubfolder(sub("{seq}"))).toBeNull();
