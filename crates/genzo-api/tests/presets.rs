@@ -393,6 +393,8 @@ fn export_presets_and_file_naming() {
             sequence_start: 7,
             sequence_digits: 2,
         }),
+        subfolder: None,
+        open_folder: false,
     };
     let preset = core.create_export_preset("Web", "", &settings).unwrap();
     // 一覧から読んだ中身で書き出す（画面・CLI と同じ）。
@@ -442,6 +444,7 @@ fn export_presets_and_file_naming() {
     let r = core
         .execute(Command::ExportNamePreview {
             file_naming: e.file_naming.clone(),
+            subfolder: None,
             format: ExportFormat::Tiff16,
         })
         .unwrap();

@@ -1,10 +1,19 @@
 // 上の帯（カタログ名・表示モード（グリッド・ルーペ・比較・選別・地図・現像）・取り込み・書き出し・ジョブ・設定）。
+//
+// 「書き出し」の横の「▾」は、すぐ書き出すメニュー（EXP-10）: 前回と同じ設定・同じ書き出し先か、書き出しプリセットの
+// 設定で、ダイアログを開かずに書き出す（dialogs/exportRun.ts）。
 
+import { useEffect } from "react";
+
+import { exportMenuPresets } from "../dialogs/exportLogic";
+import { exportWithPrevious, exportWithPreset } from "../dialogs/exportRun";
 import { JobsIndicator } from "../dialogs/JobsIndicator";
 import { Icon } from "./Icon";
+import { MENU_SEPARATOR, MenuButton, type MenuEntry } from "./Menu";
 import { comboLabel } from "../keyboard";
 import { actions, useApp } from "../state/app";
 import { openCompare, openSurvey } from "../state/compare";
+import { reloadPresets, usePresets } from "../state/presets";
 
 function baseName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -15,6 +24,37 @@ export function TopBar() {
   const catalog = useApp((s) => s.catalog);
   const autoAdvance = useApp((s) => s.autoAdvance);
   const hasTargets = useApp((s) => s.selection.ids.length > 0 || s.selection.current !== null);
+  // すぐ書き出すメニューに出す書き出しプリセット（カタログを開いたときと、メニューを開くたびに読み直す）。
+  const exportPresets = usePresets((s) => s.export);
+  const catalogPath = catalog?.catalog_path ?? null;
+  useEffect(() => {
+    if (catalogPath !== null) void reloadPresets("export");
+  }, [catalogPath]);
+  const exportMenu = (): MenuEntry[] => {
+    const presets = exportMenuPresets(exportPresets);
+    return [
+      {
+        label: "書き出し…",
+        hint: comboLabel("mod+shift+e"),
+        disabled: !hasTargets,
+        onSelect: () => actions.openDialog({ kind: "export", variantIds: actions.targets() }),
+      },
+      {
+        label: "前回と同じ設定で書き出す",
+        hint: comboLabel("mod+alt+shift+e"),
+        disabled: !hasTargets,
+        onSelect: () => void exportWithPrevious(actions.targets()),
+      },
+      MENU_SEPARATOR,
+      ...(presets.length === 0
+        ? [{ label: "（書き出しプリセットはありません）", disabled: true, onSelect: () => undefined }]
+        : presets.map(({ preset, label }) => ({
+            label,
+            disabled: !hasTargets,
+            onSelect: () => void exportWithPreset(actions.targets(), preset),
+          }))),
+    ];
+  };
   return (
     <header className="topbar">
       <span className="brand">GenzoParis</span>
@@ -72,6 +112,15 @@ export function TopBar() {
       >
         書き出し
       </button>
+      <span className="topbar-export-menu" onClickCapture={() => void reloadPresets("export")}>
+        <MenuButton
+          label="書き出しのメニュー"
+          title="すぐ書き出す（前回と同じ設定・書き出しプリセットで、ダイアログを開かずに書き出す）"
+          items={exportMenu}
+        >
+          <Icon name="chevronDown" />
+        </MenuButton>
+      </span>
       <span className="sep" aria-hidden="true" />
       <button className="btn ghost icon-only" onClick={() => actions.openDialog({ kind: "settings" })} title={`設定（${comboLabel("mod+,")}）`} aria-label="設定">
         <Icon name="settings" />

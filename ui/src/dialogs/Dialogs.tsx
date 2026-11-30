@@ -119,7 +119,7 @@ export function Dialogs() {
       body = <ImportReview />;
       break;
     case "export":
-      body = <ExportDialog variantIds={dialog.variantIds} />;
+      body = <ExportDialog variantIds={dialog.variantIds} presetId={dialog.presetId} />;
       break;
     case "composite":
       body = <CompositeDialog variantIds={dialog.variantIds} mode={dialog.mode} />;

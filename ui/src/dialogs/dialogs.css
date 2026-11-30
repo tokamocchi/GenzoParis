@@ -642,6 +642,11 @@ button.dlg-list-item:focus-visible {
 }
 
 /* 書き出しの透かし（EXP-03）: 位置の 3 × 3 のボタンと見本。 */
+/* フォルダ分け（EXP-09）のひな形: 選択肢の文が長いので、テンプレートの入力欄を狭めない幅にする。 */
+.export-subfolder-presets {
+  flex: none;
+  width: 7.5em;
+}
 .export-anchors {
   display: grid;
   grid-template-columns: repeat(3, minmax(3.5em, auto));

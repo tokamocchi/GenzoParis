@@ -239,6 +239,40 @@ describe("ダイアログ", () => {
     expect(html).toContain("出力シャープ");
     expect(html).toContain("透かし");
     expect(html).toContain("動画を書き出す");
+    // 書き出し先の履歴・フォルダ分け（EXP-09）・書き出した後の表示（EXP-10）。フォルダ分けは既定でオフ（テンプレートの
+    // 入力欄は出さない）。
+    expect(html).toContain("最近使った書き出し先から選ぶ");
+    expect(html).toContain("書き出し先の中を、フォルダに分ける");
+    expect(html).not.toContain('id="export-subfolder"');
+    expect(html).toContain("書き出したファイルの場所を表示する");
+  });
+
+  it("書き出し: フォルダ分けをオンにした前回の設定（テンプレート・ひな形・誤りの説明）", () => {
+    const data = new Map<string, string>();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+    };
+    const remember = (subfolderTemplate: string) =>
+      data.set(
+        "genzo.dialogs.export.last",
+        JSON.stringify({ v: 1, form: { destDir: "/out", subfolder: true, subfolderTemplate, openFolder: true }, defaultColorSpace: "srgb" }),
+      );
+    try {
+      remember("{year}/{year}-{month}-{day}");
+      const html = render(createElement(ExportDialog, { variantIds: [1] }));
+      expect(html).toContain('id="export-subfolder"');
+      expect(html).toContain('value="{year}/{year}-{month}-{day}"');
+      expect(html).toContain("年 / 撮影日（2026/2026-10-13）");
+      expect(html).toContain("書き出し先の中の場所と名前の例");
+      expect(html).not.toContain("フォルダの名前に使えません");
+      // 書き出し先の外に出る書き方は、入力の途中でも誤りとして出す。
+      remember("../外");
+      expect(render(createElement(ExportDialog, { variantIds: [1] }))).toContain("「..」はフォルダの名前に使えません");
+    } finally {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+    }
   });
 
   it("書き出し: プリセットの一覧（フォルダ・使えないものは最後に理由付きで）", () => {

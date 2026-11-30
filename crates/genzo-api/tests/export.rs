@@ -466,3 +466,133 @@ fn overwrite_refuses_originals_when_the_folder_differs_only_in_case() {
     core.close().unwrap();
     assert_eq!(hashes(&env.photos), before);
 }
+
+/// フォルダ分け（EXP-09）: 撮影日・カメラで、書き出し先のフォルダの中のフォルダに分けて書き出す。同じ書き出しの中で
+/// 同じフォルダ・同じ名前になったら上書きの設定でも連番を付け、別のフォルダの同じ名前はそのまま書く。フォルダ分けの
+/// フォルダが原本のフォルダと同じ場所でも、原本は置き換えない（6.4 節。DATA-01）。
+#[test]
+fn subfolders_split_exports_by_capture_date_and_camera() {
+    let env = Env::new();
+    let day1 = env.photos.join("day1");
+    let day2 = env.photos.join("day2");
+    let shot = |local: &str| exif(Some(local), Some(JST_MINUTES), None);
+    write_jpeg(
+        &day1.join("IMG_0001.jpg"),
+        (64, 48),
+        1,
+        Some(&shot("2024-05-01 10:00:00")),
+    );
+    write_jpeg(
+        &day2.join("IMG_0001.jpg"),
+        (48, 64),
+        2,
+        Some(&shot("2024-05-02 09:30:00")),
+    );
+    let before = hashes(&env.photos);
+    let core = env.open();
+    import(&core, &env.photos);
+    let v1 = variant_in(&core, &day1);
+    let v2 = variant_in(&core, &day2);
+    let s = overwrite_original_size();
+    let run = |dest: &Path, subfolder: &str| -> ExportReport {
+        let job = core
+            .export_into(&[v1, v2], &s, dest, None, Some(subfolder))
+            .unwrap();
+        match wait_ok(&core, job) {
+            JobResult::Export(r) => r,
+            other => panic!("{other:?}"),
+        }
+    };
+
+    // 撮影日で分ける（同じ名前の 2 枚が別のフォルダに入る）。結果の書き出し先は、指定したフォルダのまま。
+    let out = env.dir.path().join("out");
+    let r = run(&out, "{year}/{year}-{month}-{day}");
+    assert_eq!((r.written, r.failed, r.skipped), (2, 0, 0), "{r:?}");
+    assert_eq!(r.dest_dir, out);
+    assert_eq!(
+        written_path(&r, 0),
+        out.join("2024").join("2024-05-01").join("IMG_0001.jpg")
+    );
+    assert_eq!(
+        written_path(&r, 1),
+        out.join("2024").join("2024-05-02").join("IMG_0001.jpg")
+    );
+    // もう一度（上書きの設定）: 前に書き出したファイルは置き換える。
+    let r = run(&out, "{year}/{year}-{month}-{day}");
+    for item in &r.items {
+        assert!(
+            matches!(&item.outcome, ExportOutcome::Written { replaced: true, .. }),
+            "{item:?}"
+        );
+    }
+
+    // 同じフォルダに入る 2 枚（年とカメラ）: 同じ書き出しの中では上書きせず、連番を付ける。`\` も区切り。
+    let r = run(&out, "{camera}\\{year}");
+    let folder = out.join("GenzoTest Synthetic").join("2024");
+    assert_eq!(written_path(&r, 0), folder.join("IMG_0001.jpg"));
+    assert_eq!(written_path(&r, 1), folder.join("IMG_0001-1.jpg"));
+
+    // フォルダ分けのフォルダが、原本のフォルダそのもの: 上書きの設定でも原本は置き換えない（どちらの写真も、
+    // day1 の原本と同じ場所・同じ名前になるので失敗にする。書き出し先のフォルダそのものの場合と同じ）。
+    let r = run(&env.photos, "day1");
+    assert_eq!((r.written, r.failed), (0, 2), "{r:?}");
+    for item in &r.items {
+        match &item.outcome {
+            ExportOutcome::Failed { error } => {
+                assert_eq!(error.kind, ErrorKind::ProtectedDestination, "{error:?}")
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+    // 連番の設定なら、原本の隣に別の名前で書く（原本は変えない）。
+    let sequence = ExportSettings {
+        on_conflict: ConflictPolicy::Sequence,
+        ..s.clone()
+    };
+    let job = core
+        .export_into(&[v2], &sequence, &env.photos, None, Some("day1"))
+        .unwrap();
+    let JobResult::Export(r) = wait_ok(&core, job) else {
+        panic!()
+    };
+    assert_eq!(written_path(&r, 0), day1.join("IMG_0001-1.jpg"));
+    std::fs::remove_file(day1.join("IMG_0001-1.jpg")).unwrap();
+
+    // 正しくないテンプレート（書き出し先の外に出る書き方・写真ごとに変わる項目）は、ジョブを始めない。
+    for bad in ["../外", "{year}//{day}", "{seq}", "{name}"] {
+        assert!(
+            matches!(
+                core.export_into(&[v1], &s, &out, None, Some(bad)),
+                Err(genzo_api::ApiError::InvalidArgument(_))
+            ),
+            "{bad}"
+        );
+    }
+    assert!(!env.dir.path().join("外").exists());
+    // 空のテンプレートはフォルダ分けをしない（JSON のコマンド。画面と同じ経路）。
+    let flat = env.dir.path().join("flat");
+    let job = match core
+        .execute(genzo_api::Command::Export {
+            variant_ids: vec![v1],
+            settings: s.clone(),
+            dest_dir: flat.clone(),
+            file_naming: None,
+            subfolder: Some("  ".to_owned()),
+        })
+        .unwrap()
+    {
+        genzo_api::Response::JobStarted { job_id } => job_id,
+        other => panic!("{other:?}"),
+    };
+    let JobResult::Export(r) = wait_ok(&core, job) else {
+        panic!()
+    };
+    assert_eq!(written_path(&r, 0), flat.join("IMG_0001.jpg"));
+
+    core.close().unwrap();
+    assert_eq!(
+        hashes(&env.photos),
+        before,
+        "元ファイルは変わらない（DATA-01）"
+    );
+}

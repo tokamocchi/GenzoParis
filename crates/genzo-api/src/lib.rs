@@ -63,7 +63,7 @@
 //! | `render` | GPU → CPU の切り替え、画面のプロファイル（[`Core::set_display_profile`]） | 2.4 節・6.3 節、IQ-05 |
 //! | `region` | 表示範囲の描画（[`Core::render_region`]。ルーペの等倍表示・拡大とパン。P0 の最新の 1 件だけ、取り消しあり） | PRV-03・LIB-02、2.7 節・6.1 節 |
 //! | `view` | 比較表示の表示範囲の描画（[`Core::render_view_region`]・[`Core::view_output_size`]。面ごとに任意の写真を描く。展開した入力を上限まで持ち、[`Core::release_view`] で捨てる） | LIB-03、1.5 節・6.1 節 |
-//! | `export` | 書き出し（[`Core::export`]・ファイル名の規則を指定する [`Core::export_with`]・名前の例 [`preview_export_names`]・書き出しの仕上げ（出力シャープ・透かし）・動画の再エンコードなしのコピー） | EXP-01〜05、2.4 節・6.4 節 |
+//! | `export` | 書き出し（[`Core::export`]・ファイル名の規則を指定する [`Core::export_with`]・書き出し先の中のフォルダ分け（EXP-09）も指定する [`Core::export_into`]・名前の例 [`preview_export_names`]・書き出しの仕上げ（出力シャープ・透かし）・動画の再エンコードなしのコピー） | EXP-01〜05、2.4 節・6.4 節 |
 //! | `watermark` | 透かしの見本（[`Core::watermark_preview`]。ワーカーで透かしを作り、見本の画像に重ねた PNG）と OS のフォントのフォルダ（[`system_font_dirs`]） | EXP-03、2.4 節 |
 //! | `snapshots` | スナップショット（[`Core::snapshots`]・[`Core::create_snapshot`]（今の状態・履歴の段階）・[`Core::rename_snapshot`]・[`Core::delete_snapshot`]・[`Core::apply_snapshot`]（履歴に 1 件残す））。ビフォーには [`BeforeSource::Snapshot`] | DEV-28、3.1 節 |
 //! | `presets` | 現像プリセット・書き出しプリセット（[`PresetStore`]。アプリのデータのフォルダ（[`default_presets_dir`]）に 1 件 1 ファイルの版付きの JSON。[`Core::create_develop_preset`]・[`Core::apply_develop_preset`]（設定の貼り付けと同じく処理バージョンを変えない）・[`Core::create_export_preset`]・名前・フォルダ・削除・ファイルの読み込みと書き出し） | DEV-29・EXP-02、2.5 節・6.4 節 |

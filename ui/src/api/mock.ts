@@ -1896,13 +1896,24 @@ export function mockPresetCommands(
         if (rule && rule.template.includes("{nope}")) {
           return { type: "name_preview", examples: [], error: "ファイル名のテンプレート: 「{nope}」という項目はありません" };
         }
+        // フォルダ分け（EXP-09）: 見本の撮影日（2026-10-13）とカメラで埋める。使えない項目は誤りにする。
+        const sub = typeof c.subfolder === "string" ? c.subfolder.trim() : "";
+        if (/\{(seq|name|text|time|hour|minute|second)\}/.test(sub) || (sub !== "" && sub.split("/").some((s) => s.trim() === ""))) {
+          return { type: "name_preview", examples: [], error: "フォルダ分けのテンプレート: 使えない書き方です" };
+        }
+        const folder = sub
+          .replaceAll("{date}", "20261013")
+          .replaceAll("{year}", "2026")
+          .replaceAll("{month}", "10")
+          .replaceAll("{day}", "13")
+          .replaceAll("{camera}", "ILCE-7M4");
         const stem = (i: number) => (rule ? `20261013-${String(rule.sequence_start + i).padStart(rule.sequence_digits, "0")}` : `DSC0123${4 + i}`);
         return {
           type: "name_preview",
           error: null,
           examples: [0, 1].map((i) => ({
             source: `DSC0123${4 + i}.ARW`,
-            destination: `${stem(i)}.${ext}`,
+            destination: `${folder === "" ? "" : `${folder}/`}${stem(i)}.${ext}`,
             captured: "2026-10-13 14:30:52",
           })),
         };

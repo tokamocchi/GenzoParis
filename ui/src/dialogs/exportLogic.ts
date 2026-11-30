@@ -13,6 +13,14 @@
 //
 // 出力シャープ・透かし（EXP-03）・解像度・動画（EXP-05）は ExportSettings の項目（genzo-model の export.rs）。透かしの
 // 大きさ・余白は写真の短辺に対する %（文字は文字の大きさ、画像は幅）。値の範囲は Watermark::problem に合わせる。
+//
+// フォルダ分け（EXP-09）: 書き出し先のフォルダの中を、撮影日・カメラのフォルダに分けるテンプレート
+// （`{year}/{year}-{month}-{day}` など。genzo-api の naming::parse_subfolder と同じ規則。細かい誤りはコアの名前の例が
+// 知らせる）。書き出しプリセットにも入る。
+//
+// 使い勝手（EXP-10）: 書き出した後にファイルの場所を表示する設定（プリセットにも入る）、最近使った書き出し先
+// （ブラウザに保存する）、ダイアログを開かない書き出し（前回の設定・プリセット。exportRun.ts）のための
+// requestFromForm・formForPreset。
 
 import type {
   ConflictPolicy,
@@ -22,12 +30,14 @@ import type {
   ExportSettings,
   JobInfo,
   OutputColorSpace,
+  PresetInfo,
   RenameRule,
   SharpenAmount,
   SharpenMedia,
   Watermark,
   WatermarkAnchor,
 } from "../api/types";
+import { groupPresets } from "../develop/presetLogic";
 import { type Notice, formatCount, groupErrors, groupReasons } from "./dialogFormat";
 import { FORBIDDEN_NAME_CHARS, MAX_CUSTOM_TEXT_CHARS, MAX_SEQUENCE_START, MAX_TEMPLATE_CHARS } from "./importLogic";
 
@@ -113,7 +123,37 @@ export interface ExportForm {
   watermarkMargin: string;
   /** 動画を書き出す（元のファイルのまま再エンコードせずにコピーする。EXP-05）。 */
   videos: boolean;
+  /** 書き出し先のフォルダの中を、フォルダに分ける（EXP-09）。 */
+  subfolder: boolean;
+  /** フォルダ分けのテンプレート（階層は「/」で区切る。項目は撮影日とカメラ）。 */
+  subfolderTemplate: string;
+  /** 書き出した後に、書き出したファイルの場所を OS のファイル管理で表示する（EXP-10）。 */
+  openFolder: boolean;
 }
+
+/** フォルダ分けのテンプレートの既定（仮置き: 撮影日ごと。`2026-10-13`）。 */
+export const DEFAULT_SUBFOLDER_TEMPLATE = "{year}-{month}-{day}";
+/** フォルダ分けの階層の数の上限（genzo-api の MAX_SUBFOLDER_DEPTH と同じ）。 */
+export const MAX_SUBFOLDER_DEPTH = 8;
+
+/** フォルダ分けのテンプレートに使える項目（genzo-api の SUBFOLDER_TOKENS と同じ）。 */
+export const SUBFOLDER_TOKENS: { token: string; label: string }[] = [
+  { token: "{year}", label: "年" },
+  { token: "{month}", label: "月" },
+  { token: "{day}", label: "日" },
+  { token: "{date}", label: "撮影日（8 桁）" },
+  { token: "{camera}", label: "カメラ" },
+  { token: "/", label: "/ 下の階層" },
+];
+
+/** フォルダ分けのひな形。 */
+export const SUBFOLDER_PRESETS: { label: string; template: string }[] = [
+  { label: "撮影日（2026-10-13）", template: "{year}-{month}-{day}" },
+  { label: "年 / 撮影日（2026/2026-10-13）", template: "{year}/{year}-{month}-{day}" },
+  { label: "年 / 月（2026/10）", template: "{year}/{month}" },
+  { label: "カメラ（ILCE-7M4）", template: "{camera}" },
+  { label: "カメラ / 撮影日", template: "{camera}/{year}-{month}-{day}" },
+];
 
 /** 書き出しのファイル名のテンプレートの既定（仮置き: 元の名前のまま。テンプレートを選ぶ前の入力欄の値）。 */
 export const DEFAULT_EXPORT_TEMPLATE = "{name}";
@@ -199,6 +239,9 @@ export function defaultExportForm(colorSpace: OutputColorSpace): ExportForm {
     watermarkOpacity: String(DEFAULT_WATERMARK_OPACITY),
     watermarkMargin: String(DEFAULT_WATERMARK_MARGIN),
     videos: true,
+    subfolder: false,
+    subfolderTemplate: DEFAULT_SUBFOLDER_TEMPLATE,
+    openFolder: false,
   };
 }
 
@@ -223,6 +266,8 @@ export interface ExportFormErrors {
   resolution?: string;
   /** 透かし（中身・大きさ・不透明度・余白）。 */
   watermark?: string;
+  /** フォルダ分けのテンプレート（EXP-09）。 */
+  subfolder?: string;
 }
 
 const HEX_COLOR = /^#?[0-9a-fA-F]{6}$/;
@@ -317,6 +362,44 @@ export function toFileNaming(f: ExportForm): RenameRule | null {
   };
 }
 
+/**
+ * フォルダ分けのテンプレートを確かめる（問題がなければ null。genzo-api の naming::parse_subfolder と同じ規則のうち、
+ * 入力の途中で分かるもの。波かっこの対応などの細かい誤りは、コアの名前の例が知らせる）。
+ */
+export function validateSubfolder(f: Pick<ExportForm, "subfolder" | "subfolderTemplate">): string | null {
+  if (!f.subfolder) return null;
+  const t = f.subfolderTemplate.trim();
+  if (t === "") return "フォルダ分けのテンプレートを入れてください（決まった名前のフォルダなら、その名前をそのまま入れます）";
+  if ([...t].length > MAX_TEMPLATE_CHARS) return `フォルダ分けのテンプレートは ${MAX_TEMPLATE_CHARS} 文字までです`;
+  const levels = t.split(/[/\\]/);
+  if (levels.length > MAX_SUBFOLDER_DEPTH) return `フォルダ分けは ${MAX_SUBFOLDER_DEPTH} 階層までです`;
+  const allowed = SUBFOLDER_TOKENS.map((o) => o.token);
+  for (const level of levels) {
+    if (level.trim() === "") {
+      return "名前のない階層があります（「/」の前後にフォルダの名前を入れてください。書き出し先のフォルダの中にだけ作れます）";
+    }
+    if (/^[.\s]+$/.test(level)) return `「${level.trim()}」はフォルダの名前に使えません`;
+    for (const m of level.matchAll(/\{([^{}]*)\}/g)) {
+      if (!allowed.includes(`{${m[1].trim()}}`)) {
+        return `「{${m[1]}}」はフォルダ分けには使えません（使える項目: {year} {month} {day} {date} {camera}）`;
+      }
+    }
+    // 波かっこの中（項目の名前）は除いて確かめる。
+    const literal = level.replace(/\{[^{}]*\}/g, "");
+    const bad = [...literal].find((c) => FORBIDDEN_NAME_CHARS.includes(c));
+    if (bad) return `「${bad}」はフォルダの名前に使えません`;
+    // eslint-disable-next-line no-control-regex
+    if (/[\u0000-\u001f\u007f-\u009f]/.test(literal)) return "改行・タブなどの制御文字はフォルダの名前に使えません";
+  }
+  return null;
+}
+
+/** コアに渡すフォルダ分けのテンプレート（分けない・入力が正しくなければ null）。 */
+export function toSubfolder(f: Pick<ExportForm, "subfolder" | "subfolderTemplate">): string | null {
+  if (!f.subfolder || validateSubfolder(f) !== null) return null;
+  return f.subfolderTemplate.trim();
+}
+
 /** 入力を検証する（問題がなければ空のオブジェクト）。 */
 export function validateExportForm(f: ExportForm): ExportFormErrors {
   const errors: ExportFormErrors = {};
@@ -341,6 +424,8 @@ export function validateExportForm(f: ExportForm): ExportFormErrors {
   }
   const watermark = validateWatermark(f);
   if (watermark) errors.watermark = watermark;
+  const subfolder = validateSubfolder(f);
+  if (subfolder) errors.subfolder = subfolder;
   return errors;
 }
 
@@ -363,6 +448,30 @@ export function toExportSettings(f: ExportForm): ExportSettings | null {
     output_sharpening: f.sharpen ? { media: f.sharpenMedia, amount: f.sharpenAmount } : null,
     watermark: toWatermark(f),
     videos: f.videos ? "copy" : "skip",
+  };
+}
+
+/** 書き出しの依頼（コアに渡すものと、書き出した後の動作。ダイアログとダイアログを開かない書き出しで共通）。 */
+export interface ExportRequest {
+  settings: ExportSettings;
+  destDir: string;
+  naming: RenameRule | null;
+  /** フォルダ分けのテンプレート（EXP-09。分けなければ null）。 */
+  subfolder: string | null;
+  /** 書き出した後に、書き出したファイルの場所を表示する（EXP-10）。 */
+  openFolder: boolean;
+}
+
+/** 入力から書き出しの依頼を作る（入力に誤りがあれば null）。 */
+export function requestFromForm(f: ExportForm): ExportRequest | null {
+  const settings = toExportSettings(f);
+  if (!settings || hasErrors(validateExportForm(f))) return null;
+  return {
+    settings,
+    destDir: f.destDir.trim(),
+    naming: toFileNaming(f),
+    subfolder: toSubfolder(f),
+    openFolder: f.openFolder,
   };
 }
 
@@ -421,7 +530,19 @@ export function formFromPreset(p: ExportPresetSettings, current: ExportForm): Ex
     sharpenAmount: e.output_sharpening?.amount ?? current.sharpenAmount,
     ...watermarkFields(e.watermark ?? null, current),
     videos: (e.videos ?? "copy") === "copy",
+    // フォルダ分けのないプリセットでは分けないにし、テンプレートの入力欄は今の値のまま。
+    subfolder: !!p.subfolder,
+    subfolderTemplate: p.subfolder || current.subfolderTemplate,
+    openFolder: p.open_folder ?? false,
   };
+}
+
+/**
+ * プリセットだけで書き出すときの入力（EXP-10。ダイアログを開かない書き出し）。プリセットにない値（透かしのないときの
+ * 入力欄など）は既定値。書き出し先のないプリセットでは `destDir`（その場で選んだフォルダ）を使う。
+ */
+export function formForPreset(p: ExportPresetSettings, colorSpace: OutputColorSpace, destDir: string | null): ExportForm {
+  return formFromPreset(p, { ...defaultExportForm(colorSpace), destDir: destDir ?? "" });
 }
 
 /** 透かしから入力の透かしの部分（透かしのないプリセットでは付けないにし、入力欄は今の値のまま）。 */
@@ -460,13 +581,15 @@ export function presetFromForm(
   base?: ExportPresetSettings,
 ): ExportPresetSettings | null {
   const settings = toExportSettings(f);
-  if (!settings || validateNaming(f) !== null) return null;
+  if (!settings || validateNaming(f) !== null || validateSubfolder(f) !== null) return null;
   const dest = f.destDir.trim();
   return {
     ...base,
     export: { ...base?.export, ...settings },
     destination: withDestination && dest !== "" ? dest : null,
     file_naming: toFileNaming(f),
+    subfolder: toSubfolder(f),
+    open_folder: f.openFolder,
   };
 }
 
@@ -487,6 +610,8 @@ export function formMatchesPreset(f: ExportForm, p: ExportPresetSettings): boole
       },
       destination: x.destination,
       file_naming: x.file_naming,
+      subfolder: x.subfolder ?? null,
+      open_folder: x.open_folder ?? false,
     });
   return norm(mine) === norm({ ...p, export: { ...p.export } });
 }
@@ -533,6 +658,8 @@ export function describeExportPreset(p: ExportPresetSettings): string {
   if (e.videos === "skip") parts.push("動画は書き出さない");
   if (p.file_naming) parts.push(`名前 ${p.file_naming.template}`);
   parts.push(p.destination ? `書き出し先 ${p.destination}` : "書き出し先は選ぶ");
+  if (p.subfolder) parts.push(`フォルダ分け ${p.subfolder}`);
+  if (p.open_folder) parts.push("書き出した後に場所を表示");
   return parts.join("・");
 }
 
@@ -621,7 +748,71 @@ export function restoreExportForm(saved: unknown, coreDefault: OutputColorSpace)
     watermarkOpacity: str(f.watermarkOpacity, base.watermarkOpacity),
     watermarkMargin: str(f.watermarkMargin, base.watermarkMargin),
     videos: bool(f.videos, base.videos),
+    // フォルダ分け（EXP-09）・書き出した後の表示（EXP-10）。前の版の保存した値になければ既定。
+    subfolder: bool(f.subfolder, base.subfolder),
+    subfolderTemplate: str(f.subfolderTemplate, base.subfolderTemplate),
+    openFolder: bool(f.openFolder, base.openFolder),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 最近使った書き出し先（EXP-10。localStorage）
+// ---------------------------------------------------------------------------
+
+/** 覚えておく書き出し先の数（仮置き: 8）。 */
+export const MAX_RECENT_DESTINATIONS = 8;
+
+/** 比べるための書き出し先（前後の空白と、末尾の区切りを除く。`C:\` や `/` そのものは変えない）。 */
+function destinationKey(dir: string): string {
+  const t = dir.trim();
+  const cut = t.replace(/[/\\]+$/, "");
+  return cut === "" || /^[A-Za-z]:$/.test(cut) ? t : cut;
+}
+
+/** 保存した値から、最近使った書き出し先（新しい順。壊れた値は捨てる）。 */
+export function restoreRecentDestinations(saved: unknown): string[] {
+  if (!Array.isArray(saved)) return [];
+  const out: string[] = [];
+  for (const v of saved) {
+    if (typeof v !== "string" || v.trim() === "") continue;
+    const dir = destinationKey(v);
+    if (!out.includes(dir)) out.push(dir);
+    if (out.length >= MAX_RECENT_DESTINATIONS) break;
+  }
+  return out;
+}
+
+/** 書き出し先を、最近使った書き出し先の先頭に足す（同じものは 1 つにし、古いものから捨てる）。 */
+export function addRecentDestination(list: string[], dir: string): string[] {
+  const d = destinationKey(dir);
+  if (d === "") return list;
+  return [d, ...list.filter((x) => x !== d)].slice(0, MAX_RECENT_DESTINATIONS);
+}
+
+/**
+ * すぐ書き出すメニュー（EXP-10。上の帯の「書き出し」の横）に出す書き出しプリセット（使えるものだけ。フォルダ → 名前の
+ * 順）と、その表示の名前（フォルダのあるものは「フォルダ / 名前」。書き出し先のないものは、選ぶと聞くことを添える）。
+ */
+export function exportMenuPresets(presets: PresetInfo[] | null): { preset: PresetInfo; label: string }[] {
+  const usable = (presets ?? []).filter((p) => p.problem === null && p.export);
+  return groupPresets(usable).flatMap((g) =>
+    g.presets.map((preset) => ({
+      preset,
+      label: `プリセット: ${g.folder === "" ? "" : `${g.folder} / `}${preset.name}${preset.export?.destination ? "" : "（書き出し先を選ぶ）"}`,
+    })),
+  );
+}
+
+/**
+ * 書き出したファイルのうち、場所を表示するもの（EXP-10。最初に書いた写真か、コピーした動画。1 つもなければ null）。
+ * フォルダ分けをしたときも、そのファイルのあるフォルダが開く。
+ */
+export function firstExportedPath(r: ExportReport): string | null {
+  for (const item of r.items) {
+    const o = item.outcome;
+    if (o.status === "written" || o.status === "copied") return o.path;
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------

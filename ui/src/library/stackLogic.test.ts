@@ -152,6 +152,19 @@ describe("写真の右クリックのメニュー", () => {
     expect(byAction(photoMenuEntries(0, undefined)).get("delete")?.enabled).toBe(false);
   });
 
+  it("書き出し…と、前回と同じ設定での書き出し（EXP-10）は、写真を選んでいれば使える", () => {
+    const some = byAction(photoMenuEntries(2, mockSummary()));
+    expect(some.get("export")).toMatchObject({ label: "書き出し…", keys: "mod+shift+e", enabled: true });
+    expect(some.get("export_previous")).toMatchObject({
+      label: "前回と同じ設定で書き出す",
+      keys: "mod+alt+shift+e",
+      enabled: true,
+    });
+    const none = byAction(photoMenuEntries(0, undefined));
+    expect(none.get("export")?.enabled).toBe(false);
+    expect(none.get("export_previous")?.enabled).toBe(false);
+  });
+
   it("動画・読み込んでいない写真では仮想コピーを作れない", () => {
     expect(byAction(photoMenuEntries(1, mockSummary({ kind: "video" }))).get("create_copy")?.enabled).toBe(false);
     expect(byAction(photoMenuEntries(1, undefined)).get("create_copy")?.enabled).toBe(false);

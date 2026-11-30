@@ -1899,6 +1899,9 @@ pub struct ExportPresetArgs {
     /// 書き出し先のフォルダ（保存する。省略時は書き出すときに --out で指定する）
     #[arg(long, value_name = "DIR")]
     pub dest: Option<PathBuf>,
+    /// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。export --subfolder と同じ。省略時はフォルダ分けをしない）
+    #[arg(long, value_name = "TEMPLATE")]
+    pub subfolder: Option<String>,
     /// 書き出しの設定。
     #[command(flatten)]
     pub opts: ExportOpts,
@@ -3170,6 +3173,13 @@ pub struct ExportArgs {
     /// プリセットのファイル名の規則を使わず、元のファイル名で書き出す
     #[arg(long, conflicts_with = "rename")]
     pub keep_names: bool,
+    /// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。階層は / で区切る。項目: {date} {year} {month} {day}
+    /// {camera}。例: "{year}/{year}-{month}-{day}"。省略時はプリセットのフォルダ分け、なければ書き出し先にそのまま）
+    #[arg(long, value_name = "TEMPLATE")]
+    pub subfolder: Option<String>,
+    /// プリセットのフォルダ分けを使わず、書き出し先のフォルダにそのまま書き出す
+    #[arg(long, conflicts_with = "subfolder")]
+    pub no_subfolder: bool,
     /// 解像度・出力シャープ・動画（EXP-03・EXP-05）。
     #[command(flatten)]
     pub finish: FinishArgs,

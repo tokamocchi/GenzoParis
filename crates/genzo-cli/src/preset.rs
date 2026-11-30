@@ -139,6 +139,9 @@ pub fn export_text(e: &ExportPresetSettings) -> String {
     if let Some(d) = &e.destination {
         parts.push(format!("書き出し先 {}", d.display()));
     }
+    if let Some(t) = &e.subfolder {
+        parts.push(format!("フォルダ分け {t}"));
+    }
     parts.join("・")
 }
 
@@ -192,7 +195,12 @@ pub fn naming_rule(a: &NamingArgs, base: Option<&RenameRule>) -> CliResult<Optio
 }
 
 /// `preset create-export`・`update-export` の中身（指定しなかった項目は既定値。色空間の既定は sRGB）。
-fn export_preset_settings(a: &ExportPresetArgs) -> CliResult<ExportPresetSettings> {
+/// `open_folder`（書き出した後にフォルダを開く。EXP-10）は画面だけの設定なので、オプションはない（作るときは
+/// オフ、更新では今の値のまま）。
+fn export_preset_settings(
+    a: &ExportPresetArgs,
+    open_folder: bool,
+) -> CliResult<ExportPresetSettings> {
     let mut export = crate::export::export_settings(
         &a.opts,
         a.opts.format.unwrap_or(FormatArg::Jpeg),
@@ -211,6 +219,9 @@ fn export_preset_settings(a: &ExportPresetArgs) -> CliResult<ExportPresetSetting
         export,
         destination,
         file_naming: naming_rule(&a.naming, None)?,
+        subfolder: genzo_api::naming::normalized_subfolder(a.subfolder.as_deref())
+            .map(str::to_owned),
+        open_folder,
     };
     settings
         .validate()
@@ -387,14 +398,15 @@ pub fn run(g: &GlobalArgs, out: Output, cmd: PresetCommand) -> CliResult<Status>
             Ok(Status::Success)
         }
         PresetCommand::CreateExport(a) => {
-            let settings = export_preset_settings(&a)?;
+            let settings = export_preset_settings(&a, false)?;
             let p = st.create_export(&a.name, a.folder.as_deref().unwrap_or(""), &settings)?;
             print_saved(out, &p, "作りました");
             Ok(Status::Success)
         }
         PresetCommand::UpdateExport(a) => {
             let p = resolve(&st, Some(PresetKind::Export), &a.name, a.folder.as_deref())?;
-            let settings = export_preset_settings(&a)?;
+            let open_folder = p.export.as_ref().is_some_and(|e| e.open_folder);
+            let settings = export_preset_settings(&a, open_folder)?;
             let p = st.update_export(&p.id, &settings)?;
             print_saved(out, &p, "更新しました");
             Ok(Status::Success)

@@ -547,9 +547,20 @@ export const importPresets = async (paths: string[], kind: PresetKind | null): P
 /** プリセットをファイルに書き出す（上書きしない）。書いたファイル。 */
 export const exportPresetFiles = async (kind: PresetKind, preset_ids: string[], dest_dir: string): Promise<string[]> =>
   (await execute({ type: "export_preset_files", kind, preset_ids, dest_dir }, "paths")).paths;
-/** 書き出しのファイル名の例（見本の写真）。 */
-export const exportNamePreview = async (file_naming: RenameRule | null, format: ExportFormat): Promise<NamePreview> =>
-  strip(await execute({ type: "export_name_preview", file_naming, format }, "name_preview"));
+/** 書き出しのファイル名の例（見本の写真）。`subfolder`（フォルダ分けのテンプレート。EXP-09）があれば、書き出し先からの相対パス。 */
+export const exportNamePreview = async (
+  file_naming: RenameRule | null,
+  format: ExportFormat,
+  subfolder: string | null = null,
+): Promise<NamePreview> =>
+  strip(
+    await execute(
+      subfolder
+        ? { type: "export_name_preview", file_naming, subfolder, format }
+        : { type: "export_name_preview", file_naming, format },
+      "name_preview",
+    ),
+  );
 
 export const copySettings = async (variant_id: VariantId): Promise<DevelopSettings> =>
   (await execute({ type: "copy_settings", variant_id }, "settings")).settings;
@@ -676,12 +687,19 @@ export const exportVariants = async (
   settings: ExportSettings,
   dest_dir: string,
   file_naming: RenameRule | null = null,
+  /** 書き出し先の中のフォルダ分けのテンプレート（EXP-09。null なら書き出し先のフォルダにそのまま置く）。 */
+  subfolder: string | null = null,
 ) =>
   (
     await execute(
-      file_naming
-        ? { type: "export", variant_ids, settings, dest_dir, file_naming }
-        : { type: "export", variant_ids, settings, dest_dir },
+      {
+        type: "export",
+        variant_ids,
+        settings,
+        dest_dir,
+        ...(file_naming ? { file_naming } : {}),
+        ...(subfolder ? { subfolder } : {}),
+      },
       "job_started",
     )
   ).job_id;

@@ -29,7 +29,7 @@
 //!   `settings`（現像設定。カタログと同じ JSON。含めない項目は既定値、外部データ `render_deps` は空にする）。
 //! - 書き出しプリセット（`kind` が `export`）: `settings`（[`ExportPresetSettings`]。形式・色空間・大きさ・品質・
 //!   メタデータ・同じ名前の扱い・解像度・出力シャープ・透かし・動画（genzo-model の `ExportSettings`）、書き出し先、
-//!   ファイル名の規則）。項目を足すときは `#[serde(default)]` で足す（古いファイルは既定値で読める）。
+//!   ファイル名の規則、書き出し先の中のフォルダ分け（EXP-09）、書き出した後にフォルダを開くか（EXP-10））。項目を足すときは `#[serde(default)]` で足す（古いファイルは既定値で読める）。
 //! - **別の OS のパス**（書き出しプリセットの書き出し先・透かしのフォントと画像）: この OS の絶対パスでないもの（Linux・
 //!   macOS で読んだ `C:\…`、Windows で読んだ `/Users/…` など）は、読むときに使わない（書き出し先はなし、透かしの
 //!   ファイルは空にして書き出す前に選び直す）。プリセット全体は使えるままにし、外したものを
@@ -157,6 +157,11 @@ pub struct ExportPresetSettings {
     pub destination: Option<PathBuf>,
     /// ファイル名の規則（`None` なら元のファイル名。仮想コピーは名前を付ける）。
     pub file_naming: Option<RenameRule>,
+    /// 書き出し先の中のフォルダ分けのテンプレート（EXP-09。`{year}/{year}-{month}-{day}` など。`None` なら
+    /// 書き出し先のフォルダにそのまま置く。`naming::parse_subfolder`）。
+    pub subfolder: Option<String>,
+    /// 書き出した後に、書き出し先のフォルダを OS のファイル管理で開く（EXP-10。画面だけが使う。CLI は開かない）。
+    pub open_folder: bool,
 }
 
 impl ExportPresetSettings {
@@ -169,6 +174,9 @@ impl ExportPresetSettings {
             .map_err(|e| ApiError::InvalidArgument(e.to_string()))?;
         if let Some(rule) = &self.file_naming {
             rule.parse()?;
+        }
+        if let Some(t) = &self.subfolder {
+            crate::naming::parse_subfolder(t)?;
         }
         if let Some(d) = &self.destination {
             if !d.is_absolute() {
@@ -525,6 +533,9 @@ fn read_export(body: &Map<String, Value>) -> Result<(ExportPresetSettings, Vec<S
         .map_err(|e| ApiError::InvalidArgument(e.to_string()).to_string())?;
     if let Some(rule) = &settings.file_naming {
         rule.parse().map_err(|e| e.to_string())?;
+    }
+    if let Some(t) = &settings.subfolder {
+        crate::naming::parse_subfolder(t).map_err(|e| e.to_string())?;
     }
     Ok((settings, warnings))
 }
@@ -1366,13 +1377,15 @@ impl Core {
         self.inner.presets.export_files(kind, ids, dest_dir)
     }
 
-    /// 書き出しのファイル名の例（見本の写真。[`crate::export::preview_export_names`]）。
+    /// 書き出しのファイル名の例（見本の写真。[`crate::export::preview_export_names`]）。`subfolder` はフォルダ分けの
+    /// テンプレート（EXP-09。指定すると、例は書き出し先のフォルダからの相対パス）。
     pub fn export_name_preview(
         &self,
         file_naming: Option<&RenameRule>,
+        subfolder: Option<&str>,
         format: ExportFormat,
     ) -> NamePreview {
-        crate::export::preview_export_names(file_naming, format.extension())
+        crate::export::preview_export_names(file_naming, subfolder, format.extension())
     }
 }
 
@@ -1827,6 +1840,8 @@ mod tests {
                 template: "{date}-{seq}".to_owned(),
                 ..RenameRule::default()
             }),
+            subfolder: Some("{year}/{year}-{month}-{day}".to_owned()),
+            open_folder: true,
         };
         let p = s.create_export("Web 用", "", &settings).unwrap();
         assert_eq!(p.export.as_ref(), Some(&settings));
@@ -1853,6 +1868,12 @@ mod tests {
             ..ExportPresetSettings::default()
         };
         assert!(s.create_export("x", "", &bad_template).is_err());
+        // フォルダ分け（EXP-09）のテンプレートも確かめる（書き出し先の外に出る書き方は保存しない）。
+        let bad_subfolder = ExportPresetSettings {
+            subfolder: Some("../外".to_owned()),
+            ..ExportPresetSettings::default()
+        };
+        assert!(s.create_export("x", "", &bad_subfolder).is_err());
         // 出力シャープ・透かし・解像度・動画（EXP-03・EXP-05）も保存する。透かしのファイルは絶対パス。
         let finishing = ExportPresetSettings {
             export: ExportSettings {
