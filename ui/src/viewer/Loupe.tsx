@@ -400,6 +400,17 @@ function PhotoView(props: {
   const exitZoomRef = useRef(exitZoom);
   exitZoomRef.current = exitZoom;
 
+  // 待っているクリック（下の「マウス」）。キー操作で等倍を切り替えたら、待っているクリックは取り消す
+  // （遅れて動いたクリックが、あとのキー操作を打ち消さないように）。
+  const lastClick = useRef<{ t: number; x: number; y: number } | null>(null);
+  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelPendingClick = () => {
+    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
+    clickTimer.current = null;
+    lastClick.current = null;
+  };
+  useEffect(() => cancelPendingClick, []);
+
   // 写真が変わった・ルーペを閉じた: 描画を取り消す（写真は閉じない）。
   useEffect(
     () => () => {
@@ -417,6 +428,7 @@ function PhotoView(props: {
       if (e.key !== "Escape" || e.isComposing || appStore.get().dialog !== null || isTyping(e.target)) return;
       e.preventDefault();
       e.stopPropagation();
+      cancelPendingClick();
       exitZoomRef.current();
     };
     window.addEventListener("keydown", onKey, true);
@@ -438,6 +450,7 @@ function PhotoView(props: {
     {
       z: () => {
         clearLoupeZoomRequest();
+        cancelPendingClick();
         if (zoom.kind === "fit") startZoom(hover.current?.u ?? 0.5, hover.current?.v ?? 0.5);
         else exitZoom();
       },
@@ -536,15 +549,12 @@ function PhotoView(props: {
   // クリックは LOUPE_DOUBLE_CLICK_MS だけ待ってから等倍を切り替える。その間に 2 回めのクリックが来たら
   // ダブルクリックとしてグリッドに戻り、等倍は切り替えない（1 回めで等倍が始まり、2 回めで戻る・準備中で
   // 無視される、といった食い違いを起こさない。ブラウザの dblclick には頼らない）。
-  const lastClick = useRef<{ t: number; x: number; y: number } | null>(null);
-  const clickTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const cancelPendingClick = () => {
-    if (clickTimer.current !== null) clearTimeout(clickTimer.current);
-    clickTimer.current = null;
-  };
-  useEffect(() => cancelPendingClick, []);
-  /** 1 回のクリック（待ちのあと）: 全体表示なら押した点を等倍に、等倍なら全体表示に戻す。 */
-  const singleClick = (n: { u: number; v: number; inside: boolean }) => {
+  /**
+   * 1 回のクリック（待ちのあと）: 全体表示なら押した点を等倍に、等倍なら全体表示に戻す。押したときの表示
+   * （`from`）から変わっていたら何もしない。
+   */
+  const singleClick = (from: Zoom["kind"], n: { u: number; v: number; inside: boolean }) => {
+    if (zoom.kind !== from) return;
     if (zoom.kind === "fit") {
       if (n.inside) startZoom(n.u, n.v);
     } else if (zoom.kind === "zoomed") {
@@ -580,7 +590,6 @@ function PhotoView(props: {
       setDragging(true);
       // 待っているクリックはパンで打ち消す（パンの途中で全体表示に戻らない）。
       cancelPendingClick();
-      lastClick.current = null;
     }
     const { width, height, dpr } = view;
     setZoom((z) =>
@@ -605,17 +614,17 @@ function PhotoView(props: {
     const now = { t: performance.now(), x: e.clientX, y: e.clientY };
     if (isSecondClick(lastClick.current, now)) {
       cancelPendingClick();
-      lastClick.current = null;
       actions.setMode("grid");
       return;
     }
-    lastClick.current = now;
     const p = localPoint(e);
     const n = normalizedPoint(p.x, p.y, box);
+    const from = zoom.kind;
     cancelPendingClick();
+    lastClick.current = now;
     clickTimer.current = setTimeout(() => {
       clickTimer.current = null;
-      singleClickRef.current(n);
+      singleClickRef.current(from, n);
     }, LOUPE_DOUBLE_CLICK_MS);
   };
   const onPointerCancel = () => {
@@ -664,6 +673,7 @@ function PhotoView(props: {
         onPointerCancel={onPointerCancel}
         onPointerLeave={() => {
           hover.current = null;
+          cancelPendingClick();
         }}
       >
         <div
