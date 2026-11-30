@@ -307,8 +307,9 @@ fn scan_dirs(root: &Path) -> Vec<StripDir> {
     dirs
 }
 
-/// 上限を超えた分を、最後に使った日時の古いものから消す（`keep` のフォルダは消さない）。消した数を返す。
-fn evict(root: &Path, capacity: u64, keep: Option<&Path>) -> u64 {
+/// 上限を超えた分を、最後に使った日時の古いものから消す（`keep` のファイルの作り置きは消さない。作っている
+/// 途中のもの）。消した数を返す。
+fn evict(root: &Path, capacity: u64, keep: Option<FileId>) -> u64 {
     let mut dirs = scan_dirs(root);
     let mut total: u64 = dirs.iter().map(|d| d.bytes).sum();
     if total <= capacity {
@@ -320,7 +321,7 @@ fn evict(root: &Path, capacity: u64, keep: Option<&Path>) -> u64 {
         if total <= capacity {
             break;
         }
-        if keep == Some(d.path.as_path()) {
+        if keep == Some(d.file_id) {
             continue;
         }
         if fs::remove_dir_all(&d.path).is_ok() {
@@ -484,7 +485,7 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
     }
     if ready == all_ready() {
         let root = inner.scrub_strips.lock().dir.clone();
-        let removed = evict(&root, SCRUB_CACHE_CAPACITY_BYTES, Some(&dir));
+        let removed = evict(&root, SCRUB_CACHE_CAPACITY_BYTES, Some(file.file_id));
         if removed > 0 {
             // 消したものを覚えている状態から外す（次に頼まれたらディスクを見直す）。
             let alive: HashSet<String> = scan_dirs(&root).into_iter().map(|d| d.key).collect();
@@ -557,10 +558,7 @@ fn enqueue(inner: &Arc<Inner>, task: Task) {
 /// ファイル・内容が変わったファイル・世代の違うもの）と、上限を超えた分を消す。作っている途中の動画のものは
 /// 消さない。消した数を返す。
 pub(crate) fn collect_garbage(inner: &Inner) -> Result<u64, ApiError> {
-    let (root, current) = {
-        let st = inner.scrub_strips.lock();
-        (st.dir.clone(), st.current)
-    };
+    let root = inner.scrub_strips.lock().dir.clone();
     let dirs = scan_dirs(&root);
     if dirs.is_empty() {
         return Ok(0);
@@ -579,6 +577,11 @@ pub(crate) fn collect_garbage(inner: &Inner) -> Result<u64, ApiError> {
         }
         Ok(keys)
     })?;
+    // 消している間は作り置きの状態のロックを持つ（作るスレッドが、消している途中に別の動画を作り始めない。
+    // 作っている途中の動画のものは、どちらの段階でも消さない）。回収はアイドル時のジョブなので、その間の
+    // 状況の頼みが少し待つのは許す。
+    let mut st = inner.scrub_strips.lock();
+    let current = st.current;
     let mut removed = 0;
     for d in &dirs {
         if Some(d.file_id) == current || keys.contains(&(d.file_id, d.key.clone())) {
@@ -588,14 +591,10 @@ pub(crate) fn collect_garbage(inner: &Inner) -> Result<u64, ApiError> {
             removed += 1;
         }
     }
-    removed += evict(&root, SCRUB_CACHE_CAPACITY_BYTES, None);
+    removed += evict(&root, SCRUB_CACHE_CAPACITY_BYTES, current);
     if removed > 0 {
         let alive: HashSet<String> = scan_dirs(&root).into_iter().map(|d| d.key).collect();
-        inner
-            .scrub_strips
-            .lock()
-            .strips
-            .retain(|_, s| alive.contains(&s.key));
+        st.strips.retain(|_, s| alive.contains(&s.key));
     }
     Ok(removed)
 }
@@ -824,8 +823,8 @@ mod tests {
         // 上限 250 バイト: いちばん古いもの（100 バイト）だけを消す。
         assert_eq!(evict(root.path(), 250, None), 1);
         assert!(!old.exists() && newer.exists() && newest.exists());
-        // 残すよう指定したものは消さない。
-        assert_eq!(evict(root.path(), 50, Some(&newer)), 1);
+        // 残すよう指定したファイル（作っている途中のもの）は消さない。
+        assert_eq!(evict(root.path(), 50, Some(FileId::new(2))), 1);
         assert!(newer.exists() && !newest.exists());
         assert!(
             root.path().join("other.txt").exists(),
