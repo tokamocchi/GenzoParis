@@ -281,6 +281,8 @@ pub(crate) struct Inner {
     pub import_run: Mutex<()>,
     /// 動画のスクラブ表示のフレームのキャッシュと、作っている間のロック（`video_frames` の doc）。
     pub scrub: crate::video_frames::ScrubState,
+    /// ライブラリの動画のスクラブ表示の作り置き（`scrub_cache` の doc）。
+    pub scrub_strips: Mutex<crate::scrub_cache::StripState>,
     /// 取り込む前の選択のために覚えている、最後の取り込み元の走査の結果（`import_scan` の doc）。
     pub import_scan: Mutex<Option<crate::import_scan::StoredImportScan>>,
     /// 作っている途中の、取り込み元の画像（サムネイル・プレビュー）の数（`import_scan` の doc。作っている間は、
@@ -549,6 +551,7 @@ impl Core {
             },
         ));
         let proxies = crate::playback::ProxyState::open(&config.data_dir, &settings);
+        let scrub_strips = crate::scrub_cache::StripState::open(&config.data_dir);
         // プリセット（DEV-29・EXP-02）: アプリのデータのフォルダ（読むだけならフォルダを作らない）。
         let presets = crate::presets::PresetStore::new(
             config
@@ -599,6 +602,7 @@ impl Core {
             import_scan: Mutex::new(None),
             import_images: std::sync::atomic::AtomicUsize::new(0),
             scrub: crate::video_frames::ScrubState::default(),
+            scrub_strips: Mutex::new(scrub_strips),
             check: Mutex::new(crate::relink::CheckJobState::default()),
             settings: Mutex::new(settings),
             settings_update: Mutex::new(()),

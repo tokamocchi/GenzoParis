@@ -143,6 +143,24 @@ export interface VideoPlayback {
   proxy_encoder: string | null;
 }
 
+/**
+ * ライブラリの動画のスクラブ表示（VID-05）の作り置きの状況（genzo-api の VideoScrubStatus）。頼むと、全部できて
+ * いなければコアが作り始める（新しい頼みを先にする）。
+ */
+export interface VideoScrubStatus {
+  variant_id: VariantId;
+  /** 動画の長さを等分する数（フレームの番号は 0 からこの数 − 1）。 */
+  slots: number;
+  /** 作ったフレームの番号（小さい順）。 */
+  ready: number[];
+  /** 作り置きのキー（フレームの URI に付けて、WebView に覚えさせる）。 */
+  key: string;
+  /** まだ全部はできておらず、作っている（または待っている）。 */
+  generating: boolean;
+  /** 作れない理由（ffmpeg がないなど。作るのをやめた）。 */
+  unavailable: string | null;
+}
+
 export interface VideoProxyInfo {
   size: number;
   long_edge: number;
@@ -1477,6 +1495,8 @@ export type JobResult =
       temp_files_removed: number;
       /** 削除した動画の再生用のファイル（VID-04）の数（古いコアでは省かれる）。 */
       video_proxies_removed?: number;
+      /** 削除した、動画のスクラブ表示の作り置き（VID-05）の動画の数（古いコアでは省かれる）。 */
+      video_scrubs_removed?: number;
     }
   | ({ type: "hash_files" } & HashReport)
   | ({ type: "move_files" } & FileMoveReport)
@@ -2522,6 +2542,7 @@ export type Command =
   | { type: "identify_file"; path: string }
   | { type: "import_name_preview"; copy: CopySettings }
   | { type: "video_playback"; variant_id: VariantId }
+  | { type: "video_scrub_status"; variant_id: VariantId }
   | { type: "create_video_proxy"; variant_id: VariantId }
   | { type: "video_proxy_cache" }
   | { type: "clear_video_proxies" }
@@ -2640,6 +2661,7 @@ export type Response =
   | ({ type: "watermark_preview" } & WatermarkPreview)
   | ({ type: "composite_check" } & CompositeCheck)
   | ({ type: "video_playback" } & VideoPlayback)
+  | ({ type: "video_scrub_status" } & VideoScrubStatus)
   | ({ type: "video_proxy_cache" } & VideoProxyCacheStatus)
   | { type: "capture_devices"; devices: CaptureDevice[] }
   | ({ type: "clock_offsets" } & ClockOffsetReport)

@@ -14,6 +14,8 @@
 //!   （長辺 320）・大きいプレビュー（長辺 2560）。ワーカーで作る JPEG（RAW は埋め込みの JPEG、動画は代表フレーム。
 //!   取り込みのときのサムネイルと同じ作り方）。**一覧の番号で指定する**（パスを受け取らない。画面からは、走査した
 //!   フォルダの中の、取り込めるファイルしか読めない）。キャッシュには保存しない（まだカタログにないファイルなので）。
+//! - [`Core::import_source_scrub_frame`] は、覚えている一覧の 1 件の動画のスクラブ表示（VID-05）のフレーム
+//!   （長辺 320）。カタログの動画のスクラブ表示と同じ作り方（利用者の ffmpeg。`video_frames`）で、番号で指定する。
 //! - [`Core::import_source_details`] は、一覧の範囲の撮影情報（撮影日時・カメラ・レンズ・露出・画素数・動画の
 //!   長さ）と、**取り込み済みの見込み**を返す。見込みは、クイックハッシュ（大きさ ＋ 先頭と末尾の 64 KiB）と
 //!   大きさが同じ、見つからない状態でない登録済みのファイルがあること（全体の照合はしない。読むのは 1 ファイルに
@@ -897,6 +899,61 @@ impl Core {
             }
         }
         Ok(thumb.jpeg)
+    }
+
+    /// 覚えている走査の結果の `index` 番目の動画の、スクラブ表示（VID-05）の `frame` 番目（0 から
+    /// [`crate::SCRUB_FRAMES`] − 1）のフレーム（長辺 320 の JPEG）。作り方・メモリのキャッシュ・「1 度に 1 枚」は
+    /// `video_frames` のモジュールの doc。作っている間は、裏の撮影情報の
+    /// 読み取りが待つ（サムネイル・プレビューと同じ。カーソルを載せている動画を先にする）。
+    ///
+    /// エラー: 走査の結果が新しいものに変わっている・番号が範囲の外なら [`ApiError::NotFound`]、動画でない・
+    /// フレームの番号が範囲の外・長さの分からない動画の 1 番目以降・ffmpeg がなければ
+    /// [`ApiError::InvalidArgument`]、ほかのフレームを作っている間は [`ApiError::Cancelled`]。
+    pub fn import_source_scrub_frame(
+        &self,
+        scan_id: u64,
+        index: u32,
+        frame: u32,
+    ) -> Result<std::sync::Arc<Vec<u8>>, ApiError> {
+        use crate::video_frames::{ScrubKey, scrub_jpeg, tools};
+        let inner = &self.inner;
+        inner.check_open()?;
+        if frame >= crate::SCRUB_FRAMES {
+            return Err(ApiError::InvalidArgument(format!(
+                "スクラブ表示のフレームの番号は 0〜{} です",
+                crate::SCRUB_FRAMES - 1
+            )));
+        }
+        let (path, kind) = self.with_import_scan(scan_id, |scan| {
+            scan.files
+                .get(index as usize)
+                .map(|f| (f.path.clone(), f.file.kind))
+                .ok_or_else(|| {
+                    ApiError::NotFound(format!("取り込み元の一覧 {scan_id} の {index} 番目"))
+                })
+        })?;
+        if kind != AssetKind::Video {
+            return Err(ApiError::InvalidArgument(
+                "スクラブ表示は動画だけです".to_owned(),
+            ));
+        }
+        let key: ScrubKey = (scan_id, index, frame);
+        if let Some(jpeg) = inner.scrub.cache.lock().get(key) {
+            return Ok(jpeg);
+        }
+        // 1 度に 1 枚だけ作る（待たない）。
+        let Some(_one) = inner.scrub.busy.try_lock() else {
+            return Err(ApiError::Cancelled);
+        };
+        let tools = tools(inner)?;
+        let _in_flight = ImageInFlight::begin(&inner.import_images);
+        let jpeg = std::sync::Arc::new(scrub_jpeg(&tools, &path, frame)?);
+        inner
+            .scrub
+            .cache
+            .lock()
+            .put(key, std::sync::Arc::clone(&jpeg));
+        Ok(jpeg)
     }
 
     /// 覚えている一覧の、`offset` 番目から最大 `limit` 件（[`MAX_IMPORT_FEATURE_BATCH`] 件まで）の写真の画像の

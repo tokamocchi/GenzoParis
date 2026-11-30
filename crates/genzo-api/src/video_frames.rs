@@ -4,15 +4,16 @@
 //! 指定した時刻のフレームを 1 枚取り出す（genzo-media の `FfmpegTools::extract_frame_png`。動画のサムネイルと
 //! 同じ引数で、入力は読むだけ。DATA-01）。ffmpeg がなければ使えない（理由を返す）。
 //!
-//! # スクラブ表示（[`Core::video_scrub_frame`]）
+//! # 取り込む前の選択のスクラブ表示（[`Core::import_source_scrub_frame`]。`import_scan`）
 //!
 //! - 動画の長さを [`SCRUB_FRAMES`] 等分した、それぞれの区間の真ん中のフレーム（長辺 320 の JPEG。sRGB と
-//!   みなす。サムネイルと同じ）。画面は、グリッドの動画のサムネイルの上でカーソルを左右に動かした位置の番号の
-//!   フレームを出す。
+//!   みなす。サムネイルと同じ）。画面は、取り込み元の動画のサムネイルの上でカーソルを左右に動かした位置の番号の
+//!   フレームを出す。ffmpeg が長辺 320 まで縮めてから渡す（4K の画をパイプに流さない）。
 //! - 作ったフレームは **メモリに覚える**（[`MAX_SCRUB_CACHE_FRAMES`] 枚まで。古いものから捨てる）。ディスクには
-//!   保存しない（アプリを開き直すと、カーソルを載せたときに作り直す）。
+//!   保存しない（まだカタログにない動画なので）。
 //! - 1 度に 1 枚だけ作る（ffmpeg のプロセスを並べない）。作っている間のほかの要求は、待たずに
 //!   [`ApiError::Cancelled`]（画面は、次にカーソルが動いたときに頼み直す）。
+//! - ライブラリの動画のスクラブ表示は、ディスクに作り置きする別の作り（`scrub_cache`）。
 //!
 //! # 静止画の切り出し（[`Core::extract_video_frame`]）
 //!
@@ -30,11 +31,11 @@ use std::sync::Arc;
 
 use chrono::TimeDelta;
 use genzo_media::{
-    CacheSpec, DynRgbImage, ExifData, FfmpegTools, MediaError, ProtectedFiles, WriteOutcome,
-    decode_image_bytes, render_cache_jpeg,
+    CacheSpec, DynRgbImage, ExifData, FfmpegTools, FrameExtract, MediaError, ProtectedFiles,
+    WriteOutcome, decode_image_bytes, render_cache_jpeg,
 };
 use genzo_model::{
-    ConflictPolicy, ExportFormat, ExportSettings, ExportSize, FileId, OutputColorSpace, VariantId,
+    ConflictPolicy, ExportFormat, ExportSettings, ExportSize, OutputColorSpace, VariantId,
 };
 use genzo_worker::Lane;
 use parking_lot::Mutex;
@@ -60,8 +61,9 @@ pub const MAX_SCRUB_CACHE_FRAMES: usize = 400;
 /// 切り出す静止画の JPEG の品質（**仮置き**: 95）。
 pub const STILL_JPEG_QUALITY: u8 = 95;
 
-/// スクラブ表示のフレームの鍵（ファイル・リビジョン・フレームの番号）。
-type ScrubKey = (FileId, u32, u32);
+/// スクラブ表示のフレームの鍵（取り込む前の選択の、走査の番号・一覧の中の番号・フレームの番号）。走査の番号は
+/// 走査ごとに変わるので、走査し直せば作り直す。
+pub(crate) type ScrubKey = (u64, u32, u32);
 
 /// スクラブ表示のフレームのキャッシュ（新しいものを後ろに置く）。
 #[derive(Default)]
@@ -70,7 +72,7 @@ pub(crate) struct ScrubCache {
 }
 
 impl ScrubCache {
-    fn get(&mut self, key: ScrubKey) -> Option<Arc<Vec<u8>>> {
+    pub(crate) fn get(&mut self, key: ScrubKey) -> Option<Arc<Vec<u8>>> {
         let at = self.frames.iter().position(|(k, _)| *k == key)?;
         // 使ったものを後ろへ（古いものから捨てるため）。
         let entry = self.frames.remove(at)?;
@@ -79,7 +81,7 @@ impl ScrubCache {
         Some(jpeg)
     }
 
-    fn put(&mut self, key: ScrubKey, jpeg: Arc<Vec<u8>>) {
+    pub(crate) fn put(&mut self, key: ScrubKey, jpeg: Arc<Vec<u8>>) {
         self.frames.retain(|(k, _)| *k != key);
         self.frames.push_back((key, jpeg));
         while self.frames.len() > MAX_SCRUB_CACHE_FRAMES {
@@ -120,7 +122,7 @@ fn media_err(e: MediaError) -> ApiError {
 }
 
 /// ffmpeg・ffprobe（なければ、使えない理由）。
-fn tools(inner: &Inner) -> Result<FfmpegTools, ApiError> {
+pub(crate) fn tools(inner: &Inner) -> Result<FfmpegTools, ApiError> {
     crate::playback::ffmpeg_tools(&inner.config)
         .filter(FfmpegTools::is_available)
         .ok_or_else(|| {
@@ -132,7 +134,7 @@ fn tools(inner: &Inner) -> Result<FfmpegTools, ApiError> {
 }
 
 /// 動画のファイル（ディスクと照らし合わせた後。見つからなければ [`ApiError::FileAccess`]）。
-fn located_video(
+pub(crate) fn located_video(
     inner: &Arc<Inner>,
     variant_id: VariantId,
 ) -> Result<(VariantFile, std::path::PathBuf), ApiError> {
@@ -152,15 +154,55 @@ fn located_video(
     Ok((file, path))
 }
 
+/// スクラブ表示の `index` 番目のフレーム（長辺 320 の JPEG。モジュールの doc）。動画を ffprobe で調べて長さを
+/// 求め、その区間の真ん中のフレームを ffmpeg で取り出す。
+pub(crate) fn scrub_jpeg(
+    tools: &FfmpegTools,
+    path: &Path,
+    index: u32,
+) -> Result<Vec<u8>, ApiError> {
+    let probe = tools.probe(path).map_err(media_err)?;
+    let position = scrub_position_s(probe.metadata.duration_s, index).ok_or_else(|| {
+        ApiError::InvalidArgument(
+            "動画の長さが分からないため、先頭のフレームだけを出せます".to_owned(),
+        )
+    })?;
+    // その位置にフレームがなければ（最後の区間の真ん中が最後のフレームより後ろの短い動画・長さの記録が実際より
+    // 長い動画）、1 フレーム分だけ前で試し直す（フレームレートが分からなければ 30 fps とみなす）。
+    let small = FrameExtract {
+        max_edge: Some(SCRUB_SPEC.long_edge),
+        keyframe_only: false,
+    };
+    let pixels = match frame_at(tools, path, &probe, position, small) {
+        Err(ApiError::InvalidArgument(_)) if position > 0.0 => {
+            let step = probe
+                .metadata
+                .fps
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .map_or(1.0 / 30.0, |f| 1.0 / f);
+            frame_at(tools, path, &probe, (position - step).max(0.0), small)?
+        }
+        other => other?,
+    };
+    let srgb = genzo_color::IccProfile::standard(genzo_color::StandardProfile::Srgb)
+        .map_err(|e| ApiError::Internal(format!("sRGB のプロファイルを作れません: {e}")))?;
+    Ok(
+        render_cache_jpeg(&pixels, &srgb, genzo_model::Orientation::Normal, SCRUB_SPEC)
+            .map_err(media_err)?
+            .bytes,
+    )
+}
+
 /// `position_s` 秒のフレーム（8bit の RGB）。その位置にフレームがなければ [`ApiError::InvalidArgument`]。
 fn frame_at(
     tools: &FfmpegTools,
     path: &Path,
     probe: &genzo_media::VideoProbe,
     position_s: f64,
+    how: FrameExtract,
 ) -> Result<DynRgbImage, ApiError> {
     let png = tools
-        .extract_frame_png(path, probe, position_s)
+        .extract_frame_png_with(path, probe, position_s, how)
         .map_err(media_err)?;
     if png.is_empty() {
         return Err(ApiError::InvalidArgument(format!(
@@ -180,7 +222,7 @@ fn run_extract(
     let (file, path) = located_video(inner, variant_id)?;
     let probe = tools.probe(&path).map_err(media_err)?;
     let position_ms = (position_s * 1000.0).round() as u64;
-    let pixels = frame_at(&tools, &path, &probe, position_s)?;
+    let pixels = frame_at(&tools, &path, &probe, position_s, FrameExtract::default())?;
     if ctx.is_cancelled() {
         return Err(ApiError::Cancelled);
     }
@@ -252,57 +294,6 @@ fn run_extract(
 }
 
 impl Core {
-    /// スクラブ表示（VID-05）の `index` 番目（0 から [`SCRUB_FRAMES`] − 1）のフレーム（長辺 320 の JPEG。
-    /// モジュールの doc）。
-    ///
-    /// エラー: 動画でない・番号が範囲の外・長さの分からない動画の 1 番目以降なら [`ApiError::InvalidArgument`]、
-    /// ffmpeg がなければ [`ApiError::InvalidArgument`]、ほかのフレームを作っている間は [`ApiError::Cancelled`]。
-    pub fn video_scrub_frame(
-        &self,
-        variant_id: VariantId,
-        index: u32,
-    ) -> Result<Arc<Vec<u8>>, ApiError> {
-        let inner = &self.inner;
-        inner.check_open()?;
-        if index >= SCRUB_FRAMES {
-            return Err(ApiError::InvalidArgument(format!(
-                "スクラブ表示のフレームの番号は 0〜{} です",
-                SCRUB_FRAMES - 1
-            )));
-        }
-        let file = crate::playback::video_file(inner, variant_id)?;
-        let key = (file.file_id, file.revision, index);
-        if let Some(jpeg) = inner.scrub.cache.lock().get(key) {
-            return Ok(jpeg);
-        }
-        // 1 度に 1 枚だけ作る（待たない）。
-        let Some(_one) = inner.scrub.busy.try_lock() else {
-            return Err(ApiError::Cancelled);
-        };
-        let tools = tools(inner)?;
-        let (file, path) = located_video(inner, variant_id)?;
-        let probe = tools.probe(&path).map_err(media_err)?;
-        let position = scrub_position_s(probe.metadata.duration_s, index).ok_or_else(|| {
-            ApiError::InvalidArgument(
-                "動画の長さが分からないため、先頭のフレームだけを出せます".to_owned(),
-            )
-        })?;
-        let pixels = frame_at(&tools, &path, &probe, position)?;
-        let srgb = genzo_color::IccProfile::standard(genzo_color::StandardProfile::Srgb)
-            .map_err(|e| ApiError::Internal(format!("sRGB のプロファイルを作れません: {e}")))?;
-        let jpeg = Arc::new(
-            render_cache_jpeg(&pixels, &srgb, genzo_model::Orientation::Normal, SCRUB_SPEC)
-                .map_err(media_err)?
-                .bytes,
-        );
-        inner
-            .scrub
-            .cache
-            .lock()
-            .put((file.file_id, file.revision, index), Arc::clone(&jpeg));
-        Ok(jpeg)
-    }
-
     /// 動画の `position_seconds` 秒のフレームを静止画（JPEG）として切り出し、動画と同じフォルダに保存して
     /// カタログに登録する（VID-07。P3 のジョブ。ジョブの ID を返す。結果は [`JobResult::VideoFrame`]。モジュールの
     /// doc）。
@@ -373,7 +364,7 @@ mod tests {
     #[test]
     fn scrub_cache_forgets_the_least_recently_used() {
         let mut c = ScrubCache::default();
-        let key = |n: u32| (FileId::new(1), 1, n);
+        let key = |n: u32| (1, 1, n);
         for n in 0..MAX_SCRUB_CACHE_FRAMES as u32 {
             c.put(key(n), Arc::new(vec![n as u8]));
         }

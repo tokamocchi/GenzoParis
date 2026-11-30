@@ -9,8 +9,8 @@ use std::time::Duration;
 
 use genzo_color::transfer::{srgb_decode, srgb_encode};
 use genzo_media::{
-    CacheSpec, FfmpegTools, MediaError, SourceProfile, VideoColorHandling, cache_icc_profile,
-    decode_image_bytes,
+    CacheSpec, FfmpegTools, FrameExtract, MediaError, SourceProfile, VideoColorHandling,
+    cache_icc_profile, decode_image_bytes,
 };
 
 fn tools() -> Option<FfmpegTools> {
@@ -147,8 +147,6 @@ fn thumbnail_colors_use_bt709_matrix() {
         "lavfi",
         "-i",
         "color=c=0xC04020:s=1280x720:d=1:r=10",
-        "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
         "-c:v",
         "libx264",
         "-preset",
@@ -158,6 +156,8 @@ fn thumbnail_colors_use_bt709_matrix() {
         .iter()
         .copied()
         .chain([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
             "-colorspace",
             "bt709",
             "-color_primaries",
@@ -166,10 +166,17 @@ fn thumbnail_colors_use_bt709_matrix() {
             "bt709",
         ])
         .collect();
-    for (name, args) in [
-        ("tagged.mp4", tagged_args),
-        ("untagged.mp4", common.to_vec()),
-    ] {
+    // ffmpeg 9 以降は、scale の出力の行列を色の記録として書くので、記録のない動画を作るために消す（画素は
+    // BT.709 で符号化したまま）。
+    let untagged_args: Vec<&str> = common
+        .iter()
+        .copied()
+        .chain([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown",
+        ])
+        .collect();
+    for (name, args) in [("tagged.mp4", tagged_args), ("untagged.mp4", untagged_args)] {
         let Some(video) = make_video(&t, &dir.path().join(name), &args) else {
             return;
         };
@@ -203,7 +210,8 @@ fn untagged_sd_video_uses_bt601_matrix() {
         "-i",
         "color=c=0xC83C3C:s=640x480:d=1:r=10",
         "-vf",
-        "scale=out_color_matrix=bt601:out_range=tv,format=yuv420p",
+        // ffmpeg 9 以降は、scale の出力の行列を色の記録として書くので消す（画素は BT.601 で符号化したまま）。
+        "scale=out_color_matrix=bt601:out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown",
         "-c:v",
         "libx264",
         "-preset",
@@ -682,4 +690,79 @@ fn proxy_of_non_square_pixels_keeps_the_display_aspect_ratio() {
         .unwrap();
     let sar = String::from_utf8_lossy(&sar.stdout).trim().to_owned();
     assert!(sar == "1:1" || sar == "N/A" || sar == "0:1", "{sar}");
+}
+
+/// 縮小したフレーム・キーフレームだけの取り出し（ライブラリのスクラブ表示の作り置き。VID-05）。
+#[test]
+fn scaled_and_keyframe_only_frames() {
+    let Some(t) = tools() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    // 1 秒ごとに赤の濃さが変わる（0・60・120・180）、キーフレームが 2 秒ごとの 4 秒の動画。
+    let Some(video) = make_video(
+        &t,
+        &dir.path().join("steps.mp4"),
+        &[
+            "-f",
+            "lavfi",
+            "-i",
+            "nullsrc=s=1280x720:r=10:d=4,format=rgb24,geq=r='floor(T)*60':g=0:b=0",
+            "-pix_fmt",
+            "yuv420p",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-g",
+            "20",
+            "-keyint_min",
+            "20",
+            "-sc_threshold",
+            "0",
+        ],
+    ) else {
+        return;
+    };
+    let probe = t.probe(&video).unwrap();
+    let red_at = |position: f64, how: FrameExtract| {
+        let png = t
+            .extract_frame_png_with(&video, &probe, position, how)
+            .unwrap();
+        assert!(!png.is_empty(), "{position} {how:?}");
+        let img = decode_image_bytes(&png).unwrap().pixels.to_rgb8();
+        let (w, h) = img.dimensions();
+        ((w, h), img.pixel(w / 2, h / 2).unwrap()[0])
+    };
+    let small = FrameExtract {
+        max_edge: Some(320),
+        keyframe_only: false,
+    };
+    let key = FrameExtract {
+        max_edge: Some(320),
+        keyframe_only: true,
+    };
+    // 縮小: 長辺 320（縦横比を保つ）。時刻ちょうどのフレーム（2 秒台と 3 秒台で赤の濃さが違う）。色の行列の
+    // 違いで値そのものはずれるので、取り出した画どうしを比べる。
+    let (size, red2) = red_at(2.05, small);
+    assert_eq!(size, (320, 180));
+    let (_, red3) = red_at(3.5, small);
+    assert!(i32::from(red3) - i32::from(red2) > 30, "{red2} {red3}");
+    // キーフレームだけ: 手前のキーフレーム（2 秒）の画。最後の区間でも空にならない。
+    let near = |a: u8, b: u8| (i32::from(a) - i32::from(b)).abs() <= 6;
+    let (size, red) = red_at(3.5, key);
+    assert_eq!(size, (320, 180));
+    assert!(near(red, red2), "{red} vs {red2}");
+    let (_, red) = red_at(3.99, key);
+    assert!(near(red, red2), "{red} vs {red2}");
+    let (_, red0) = red_at(0.0, small);
+    let (_, red) = red_at(1.5, key);
+    assert!(near(red, red0), "{red} vs {red0}");
+    // 長辺の上限より小さい動画は拡大しない。
+    let (size, _) = red_at(
+        0.0,
+        FrameExtract {
+            max_edge: Some(4000),
+            keyframe_only: true,
+        },
+    );
+    assert_eq!(size, (1280, 720));
 }

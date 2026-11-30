@@ -81,6 +81,8 @@ export const mapCacheInfo = () => call<MapCacheInfo>("map_cache_info");
 export const clearMapCache = () => call<MapCacheInfo>("clear_map_cache");
 /** OSM のページ（帰属の表示・地図の誤りの報告・利用ポリシー）を既定のブラウザで開く（WebView の中では開かない）。 */
 export const openMapLink = (kind: MapLink) => call<void>("open_map_link", { kind });
+/** FFmpeg の公式サイトのダウンロードのページ（https://ffmpeg.org/download.html。これだけ）を既定のブラウザで開く。 */
+export const openFfmpegDownload = () => call<void>("open_ffmpeg_download");
 
 // ログ・クラッシュレポート（SYS-07。ローカルだけ。外部へは送信しない）
 export const logFolderInfo = () => call<LogFolderInfo>("log_folder_info");

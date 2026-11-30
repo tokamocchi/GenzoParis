@@ -7,9 +7,10 @@
 //! | `genzo://localhost/video/{variant_id}` / `http://genzo.localhost/video/...` | 動画の元のファイル（VID-04。Range の要求に応える） |
 //! | `genzo://localhost/video-proxy/{variant_id}` / `http://genzo.localhost/video-proxy/...` | 動画の再生用のファイル（H.264 ＋ AAC の MP4。なければ 404） |
 //! | `genzo://localhost/tile/{z}/{x}/{y}` / `http://genzo.localhost/tile/...` | 地図のタイル（PNG。オンラインの地図が有効なときだけ。LIB-21。[`reply_tile`]） |
-//! | `genzo://localhost/scrub/{variant_id}/{index}` / `http://genzo.localhost/scrub/...` | 動画のスクラブ表示のフレーム（VID-05。JPEG。`index` は 0 から genzo-api の `SCRUB_FRAMES` − 1。利用者の ffmpeg で作る。作っている間のほかの要求は 503） |
+//! | `genzo://localhost/scrub/{variant_id}/{slot}?rev={key}` / `http://genzo.localhost/scrub/...` | ライブラリの動画のスクラブ表示の、作り置きのフレーム（VID-05。JPEG。`slot` は 0 から genzo-api の `SCRUB_SLOTS` − 1。作るのは `video_scrub_status` のコマンドで、ここでは作らない。まだなければ 404。`rev` が作り置きのキーと同じなら、WebView に長く覚えさせる） |
 //! | `genzo://localhost/import-thumb/{scan_id}/{index}` / `http://genzo.localhost/import-thumb/...` | 取り込む前の選択の、取り込み元のファイルのサムネイル（JPEG。コアが覚えている走査の結果の番号で指定する。パスは受け取らない。genzo-api の `Core::import_source_thumbnail`） |
 //! | `genzo://localhost/import-tiny/{scan_id}/{index}` / `http://genzo.localhost/import-tiny/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの小さなサムネイル（JPEG。長辺 160 まで。カメラが埋め込んだ小さな画像を使う。番号で指定する。先に出して、import-thumb に差し替える） |
+//! | `genzo://localhost/import-scrub/{scan_id}/{index}/{frame}` / `http://genzo.localhost/import-scrub/...` | 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。JPEG。番号で指定する。パスは受け取らない。`frame` は 0 から genzo-api の `SCRUB_FRAMES` − 1。作っている間のほかの要求は 503。genzo-api の `Core::import_source_scrub_frame`） |
 //! | `genzo://localhost/import-preview/{scan_id}/{index}` / `http://genzo.localhost/import-preview/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの大きいプレビュー（JPEG。長辺 2560。番号で指定する。パスは受け取らない） |
 //!
 //! 動画（[`reply_media`]）:
@@ -170,7 +171,7 @@ pub enum Route {
     Video(VariantId),
     /// 動画の再生用のファイル。
     VideoProxy(VariantId),
-    /// 動画のスクラブ表示のフレーム（動画と、フレームの番号）。
+    /// ライブラリの動画のスクラブ表示の、作り置きのフレーム（動画と、区間の番号）。
     Scrub {
         /// 動画。
         id: VariantId,
@@ -198,6 +199,15 @@ pub enum Route {
         /// 一覧の中の番号。
         index: u32,
     },
+    /// 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（走査の番号・一覧の中の番号・フレームの番号）。
+    ImportScrub {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 一覧の中の番号。
+        index: u32,
+        /// フレームの番号。
+        frame: u32,
+    },
     /// 地図のタイル（ズーム `z` の `(x, y)`。オンラインの地図が有効なときだけ。カタログによらない）。
     Tile {
         /// ズーム。
@@ -223,6 +233,17 @@ pub fn parse(path: &str) -> Option<Route> {
         return (parts.next().is_none() && id > 0).then_some(Route::Scrub {
             id: VariantId::new(id),
             index,
+        });
+    }
+    if kind == "import-scrub" {
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let scan_id = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        let index = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        let frame = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        return parts.next().is_none().then_some(Route::ImportScrub {
+            scan_id,
+            index,
+            frame,
         });
     }
     if kind == "import-thumb" || kind == "import-tiny" || kind == "import-preview" {
@@ -584,13 +605,9 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
                 Reply::empty(error_status(&e))
             }
         },
-        // 走査の番号ごとに内容は変わらない（走査し直すと番号が変わる）が、取り込み元のファイルは外で変わりうるので、
-        // 長くはキャッシュさせない。
-        // 動画の内容が変わらない限り同じ画像だが、内容が変わっても URI は同じなので、長くはキャッシュさせない。
+        // 作り置きのキーが URI に付いていれば、内容は変わらない（元の内容が変わるとキーが変わる）。
         Route::Scrub { id, index } => match core.video_scrub_frame(id, index) {
-            Ok(jpeg) => Reply::jpeg(jpeg.as_ref().clone(), false),
-            // ほかのフレームを作っている間（取り消し扱い）は、後で頼み直してもらう。
-            Err(e) if e.is_cancelled() => Reply::empty(503),
+            Ok((jpeg, key)) => Reply::jpeg(jpeg, rev == Some(key.as_str())),
             Err(e) => {
                 tracing::debug!(%e, ?id, index, "スクラブ表示のフレームを返せない");
                 Reply::empty(error_status(&e))
@@ -618,6 +635,19 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
             Ok(jpeg) => Reply::import_jpeg(jpeg),
             Err(e) => {
                 tracing::debug!(%e, scan_id, index, "取り込み元のプレビューを返せない");
+                Reply::empty(error_status(&e))
+            }
+        },
+        Route::ImportScrub {
+            scan_id,
+            index,
+            frame,
+        } => match core.import_source_scrub_frame(scan_id, index, frame) {
+            Ok(jpeg) => Reply::import_jpeg(jpeg.as_ref().clone()),
+            // ほかのフレームを作っている間（取り消し扱い）は、後で頼み直してもらう。
+            Err(e) if e.is_cancelled() => Reply::empty(503),
+            Err(e) => {
+                tracing::debug!(%e, scan_id, index, frame, "取り込み元のスクラブ表示のフレームを返せない");
                 Reply::empty(error_status(&e))
             }
         },
@@ -843,6 +873,17 @@ mod tests {
         assert_eq!(parse("/import-preview/3"), None);
         assert_eq!(parse("/import-preview/3/-1"), None);
         assert_eq!(parse("/import-preview/3/1/2"), None);
+        assert_eq!(
+            parse("/import-scrub/3/12/9"),
+            Some(Route::ImportScrub {
+                scan_id: 3,
+                index: 12,
+                frame: 9
+            })
+        );
+        assert_eq!(parse("/import-scrub/3/12"), None);
+        assert_eq!(parse("/import-scrub/3/12/-1"), None);
+        assert_eq!(parse("/import-scrub/3/12/1/2"), None);
         assert_eq!(parse("/import-thumb/3"), None);
         assert_eq!(parse("/import-thumb/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3/-1"), None);

@@ -84,7 +84,8 @@ impl Core {
     /// キャッシュを回収するジョブを投入する（4.1 節「回収」。アイドル時に呼ぶ）: カタログに存在しない
     /// variant のサムネイル（L0）を削除し、L1 の索引とフォルダの内容を突き合わせ、上限容量を超えた分を
     /// 古いものから削除する。動画の再生用のファイル（VID-04）も、今の内容のものでないものと上限を超えた分を
-    /// 削除する（`playback` の doc）。ジョブの ID を返す。
+    /// 削除する（`playback` の doc）。ライブラリの動画のスクラブ表示の作り置き（VID-05）も同じ（`scrub_cache` の
+    /// doc）。ジョブの ID を返す。
     pub fn collect_cache_garbage(&self) -> Result<u64, ApiError> {
         self.inner.check_open()?;
         Ok(spawn_job(
@@ -133,11 +134,14 @@ impl Core {
                 // 3. 動画の再生用のファイル（VID-04）: 今のキーでないもの・上限を超えた分・古い一時ファイル。
                 let (video_proxies_removed, proxy_temp_removed) =
                     crate::playback::collect_garbage(inner)?;
+                // 4. ライブラリの動画のスクラブ表示の作り置き（VID-05）: 今のキーでないもの・上限を超えた分。
+                let video_scrubs_removed = crate::scrub_cache::collect_garbage(inner)?;
                 Ok(JobResult::CollectGarbage {
                     thumbnails_removed,
                     previews_removed,
                     temp_files_removed: temp_files_removed + proxy_temp_removed,
                     video_proxies_removed,
+                    video_scrubs_removed,
                 })
             },
         ))

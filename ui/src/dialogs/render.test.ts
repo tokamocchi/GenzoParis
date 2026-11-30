@@ -31,6 +31,7 @@ import { clearResults, recordResult } from "./resultLog";
 import { SettingsDialog } from "./SettingsDialog";
 import { SettingsSchema } from "./SettingsSchema";
 import { ShortcutsDialog } from "./ShortcutsDialog";
+import { VideoToolsNotice } from "./VideoToolsNotice";
 import { oneDriveNotice, WelcomeScreen } from "./WelcomeScreen";
 
 const status: AppStatus = {
@@ -127,15 +128,30 @@ describe("ダイアログ", () => {
     appStore.set({ catalog });
   });
 
-  it("取り込み（ffprobe がないときの注意）", () => {
+  it("取り込み（FFmpeg の案内は、動画のある一覧を読むまで出さない）", () => {
     const html = render(createElement(ImportReview));
     expect(html).toContain("サブフォルダも含める");
-    expect(html).toContain("ffprobe");
+    expect(html).not.toContain("FFmpeg が必要です");
     // 重複と思われるもの（IMP-04）・RAW と JPEG（IMP-06）の選択。初めの値はカタログの設定。
     expect(html).toContain("重複と思われるものを取り込まない");
     expect(html).toContain("RAW と同時記録の JPEG を別々の写真として取り込む");
     expect(html).toMatch(/<input type="checkbox" checked=""\/><span>重複と思われるもの/);
     expect(html).toMatch(/<input type="checkbox"\/><span>RAW と同時記録の JPEG/);
+  });
+
+  it("FFmpeg の案内（動画があり、ffmpeg・ffprobe が見つからないときだけ。公式サイトへの案内）", () => {
+    const html = render(createElement(VideoToolsNotice, { videos: 1234 }));
+    expect(html).toContain("動画 1,234 件のサムネイルと情報を読むには、FFmpeg が必要です");
+    expect(html).toContain("ffprobe（動画の長さ");
+    expect(html).toContain("FFmpeg の公式サイトを開く");
+    expect(html).toContain("https://ffmpeg.org/download.html");
+    expect(html).not.toContain("install");
+    expect(html).toContain("入ったか確かめる");
+    expect(html).toContain("フォルダを指定…");
+    // 動画がない・両方見つかっているときは出さない。
+    expect(render(createElement(VideoToolsNotice, { videos: 0 }))).toBe("");
+    appStore.set({ catalog: { ...catalog, tools: { ffmpeg: "/usr/bin/ffmpeg", ffprobe: "/usr/bin/ffprobe" } } });
+    expect(render(createElement(VideoToolsNotice, { videos: 3 }))).toBe("");
   });
 
   it("取り込み（既定はその場で追加。コピーの欄は出さない）", () => {

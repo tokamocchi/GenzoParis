@@ -78,7 +78,7 @@ describe("ジョブ", () => {
     expect(formatJobAmount({ kind: "import", done: 0, total: 0 })).toBe("");
   });
 
-  it("キャッシュの整理の結果（動画の再生用のファイルを含む。古いコアでは 0）", () => {
+  it("キャッシュの整理の結果（動画の再生用のファイル・スクラブ表示の作り置きを含む。古いコアでは 0）", () => {
     const r = {
       type: "collect_garbage" as const,
       thumbnails_removed: 2,
@@ -86,9 +86,10 @@ describe("ジョブ", () => {
       temp_files_removed: 0,
     };
     expect(describeGarbage(r)).toBe(
-      "キャッシュを整理しました（サムネイル 2 件・プレビュー 1,200 件・動画の再生用のファイル 0 個・一時ファイル 0 個を削除）",
+      "キャッシュを整理しました（サムネイル 2 件・プレビュー 1,200 件・動画の再生用のファイル 0 個・スクラブ表示の作り置き 0 本分・一時ファイル 0 個を削除）",
     );
     expect(describeGarbage({ ...r, video_proxies_removed: 3 })).toContain("動画の再生用のファイル 3 個");
+    expect(describeGarbage({ ...r, video_scrubs_removed: 4 })).toContain("スクラブ表示の作り置き 4 本分");
   });
 
   it("実行中を先に、新しい順", () => {

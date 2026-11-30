@@ -21,7 +21,7 @@
 // 「参照…」「追加…」で OS のフォルダの選択から選んだものはフォルダなので、確かめない。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import * as appApi from "../api/app";
 import * as core from "../api/core";
@@ -36,7 +36,7 @@ import type {
   ImportSourceScan,
   NamePreview,
 } from "../api/types";
-import { importPreviewUrl, importThumbUrl, importTinyUrl } from "../api/uri";
+import { importPreviewUrl, importScrubUrl, importThumbUrl, importTinyUrl } from "../api/uri";
 import { Icon } from "../components/Icon";
 import { formatBytes, formatDuration } from "../format";
 import { isTyping } from "../keyboard";
@@ -58,7 +58,6 @@ import {
   importPresetChoice,
   nonFolderPaths,
   validateImportForm,
-  videoToolsWarning,
 } from "./importLogic";
 import "./importReview.css";
 import {
@@ -112,7 +111,9 @@ import {
   withBursts,
   countsAsImport,
 } from "./importReviewLogic";
+import { SCRUB_FRAMES, SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
 import { ImportSettings } from "./ImportSettings";
+import { VideoToolsNotice } from "./VideoToolsNotice";
 import { chooseFolder } from "./native";
 import { ErrorBox } from "./parts";
 import { loadStored, saveStored } from "./storage";
@@ -362,6 +363,71 @@ function ThumbImage(props: { scanId: number; index: number }) {
   );
 }
 
+/** 取り込み前のスクラブ表示のフレームを読めなかったときに、同じフレームを頼み直す間隔と回数（仮置き）。 */
+const SCRUB_RETRY_MS = 400;
+const SCRUB_MAX_RETRIES = 8;
+
+/**
+ * 動画のスクラブ表示（VID-05。ライブラリのグリッドと同じ動き）: カーソルを載せて少し待つと、カーソルの左右の
+ * 位置のフレームを重ねて出す。フレームはコアが利用者の ffmpeg で 1 枚ずつ作る（作っている間のほかの要求は 503）。
+ * 読めなかったら、カーソルが止まっていても同じフレームを少し待って頼み直す（ffmpeg がないなど直らない失敗で
+ * 頼み続けないよう、回数に上限を付ける）。
+ */
+function useScrub(enabled: boolean) {
+  const [frame, setFrame] = useState<number | null>(null);
+  const [retry, setRetry] = useState(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hovered = useRef(0);
+  /** 今出しているフレーム（読めなかった知らせが、前のフレームのものかを見分ける）。 */
+  const shown = useRef<number | null>(null);
+  const clearRetry = () => {
+    if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  };
+  const show = (index: number | null) => {
+    if (index === shown.current) return;
+    shown.current = index;
+    clearRetry();
+    setRetry(0);
+    setFrame(index);
+  };
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+      if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+    },
+    [],
+  );
+  const onMouseMove = (e: MouseEvent<HTMLElement>) => {
+    if (!enabled) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const index = scrubIndex(e.clientX - box.left, box.width);
+    hovered.current = index;
+    if (frame !== null) show(index);
+    else if (timer.current === null) {
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        show(hovered.current);
+      }, SCRUB_HOVER_DELAY_MS);
+    }
+  };
+  const onMouseLeave = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    show(null);
+  };
+  /** `failed` のフレームを読めなかった（ほかのフレームを作っていた・作れない）。 */
+  const onFrameError = (failed: number) => {
+    if (failed !== shown.current || retryTimer.current !== null || retry >= SCRUB_MAX_RETRIES) return;
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      if (shown.current === failed) setRetry((r) => r + 1);
+    }, SCRUB_RETRY_MS);
+  };
+  return { frame: enabled ? frame : null, retry, onMouseMove, onMouseLeave, onFrameError };
+}
+
 /** サムネイルの 1 つ。 */
 const Tile = memo(function Tile(props: {
   scanId: number;
@@ -387,6 +453,7 @@ const Tile = memo(function Tile(props: {
   onBurst: (key: number) => void;
 }) {
   const { item, position, burst } = props;
+  const scrub = useScrub(props.video);
   const cls = `imp-tile${props.selected ? " on" : ""}${props.focused ? " focus" : ""}${props.imported ? " imported" : ""}${burst?.folded ? " folded" : ""}`;
   return (
     <div
@@ -399,8 +466,28 @@ const Tile = memo(function Tile(props: {
       }}
       onDoubleClick={() => props.onOpen(position)}
     >
-      <div className="imp-tile-img">
+      <div className="imp-tile-img" onMouseMove={scrub.onMouseMove} onMouseLeave={scrub.onMouseLeave}>
         <ThumbImage scanId={props.scanId} index={item.primary} />
+        {scrub.frame !== null && (
+          <img
+            className="imp-scrub"
+            src={importScrubUrl(props.scanId, item.primary, scrub.frame, scrub.retry)}
+            alt=""
+            decoding="async"
+            draggable={false}
+            // ffmpeg がない・ほかのフレームを作っている間は出ない（サムネイルのまま。少し待って頼み直す）。
+            onError={(e) => {
+              e.currentTarget.style.visibility = "hidden";
+              if (scrub.frame !== null) scrub.onFrameError(scrub.frame);
+            }}
+            onLoad={(e) => {
+              e.currentTarget.style.visibility = "visible";
+            }}
+          />
+        )}
+        {scrub.frame !== null && (
+          <span className="imp-scrub-bar" style={{ width: `${((scrub.frame + 1) / SCRUB_FRAMES) * 100}%` }} />
+        )}
         <input
           type="checkbox"
           ref={(el) => {
@@ -491,7 +578,6 @@ function InfoRow(props: { label: string; value: string | null | undefined; title
 // ---------------------------------------------------------------------------
 
 export function ImportReview() {
-  const tools = useApp((s) => s.catalog?.tools ?? null);
   const coreSettings = useApp((s) => s.catalog?.core_settings ?? null);
   const savedPrefs = useApp((s) => s.status?.settings.import ?? null);
   const [choice, setChoice] = useState<ImportChoice>(() => importChoiceFrom(coreSettings));
@@ -1213,7 +1299,6 @@ export function ImportReview() {
   }, []);
 
   // --- 表示 ---
-  const toolsWarning = videoToolsWarning(tools);
   const notes = loaded ? reviewNotes(loaded.scan, loaded.requested) : [];
   const toggleSet = (set: ReadonlySet<string>, key: string) => {
     const next = new Set(set);
@@ -1394,6 +1479,7 @@ export function ImportReview() {
       </aside>
 
       <main className="imp-center">
+        {loaded && <VideoToolsNotice videos={counts.videos} />}
         {view === "grid" ? (
           <>
             <div className="imp-toolbar">
@@ -1772,14 +1858,6 @@ export function ImportReview() {
               : "元のファイルはコピー・移動せず、今の場所のままカタログに登録します（元のファイルは変更しません）。同じフォルダをもう一度取り込んでも二重には登録しません。"}
             対象は ARW・DNG・JPEG・TIFF・PNG の写真と、MP4・MOV の動画です。設定は次に取り込むときの既定として覚えます。
           </div>
-          {toolsWarning && (
-            <div className="dlg-warn">
-              {toolsWarning}
-              <div className="hint">
-                FFmpeg はアプリに同梱していません。FFmpeg を入れて（見つからなければ設定の「一般」でフォルダを指定して）、アプリを再起動すると使います。
-              </div>
-            </div>
-          )}
         </details>
       </aside>
 

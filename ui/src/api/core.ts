@@ -115,6 +115,7 @@ import type {
   VariantMarks,
   ViewOutputSize,
   VideoPlayback,
+  VideoScrubStatus,
   VideoProxyCacheStatus,
   VolumeInfo,
   FileMovePlan,
@@ -903,6 +904,9 @@ export const relocateFolder = async (folder_id: FolderId, path: string): Promise
 /** 動画の再生の情報（元のファイルを読めるか・再生用のファイル・作れない理由）。 */
 export const videoPlayback = async (variant_id: VariantId): Promise<VideoPlayback> =>
   strip(await execute({ type: "video_playback", variant_id }, "video_playback"));
+/** ライブラリの動画のスクラブ表示の作り置きの状況（全部できていなければ、コアが作り始める。VID-05）。 */
+export const videoScrubStatus = async (variant_id: VariantId): Promise<VideoScrubStatus> =>
+  strip(await execute({ type: "video_scrub_status", variant_id }, "video_scrub_status"));
 /** 再生用のファイルを作る（ジョブ。同じ動画を作っている途中なら、そのジョブ）。 */
 export const createVideoProxy = async (variant_id: VariantId): Promise<number> =>
   (await execute({ type: "create_video_proxy", variant_id }, "job_started")).job_id;

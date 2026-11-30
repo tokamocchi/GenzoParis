@@ -47,9 +47,22 @@ export function importPreviewUrl(scanId: number, index: number): string {
   return `${base()}/import-preview/${scanId}/${index}`;
 }
 
-/** 動画のスクラブ表示のフレーム（VID-05。`index` は 0 から SCRUB_FRAMES − 1。genzo-app の protocol.rs の scrub）。 */
-export function scrubUrl(id: VariantId, index: number): string {
-  return `${base()}/scrub/${id}/${index}`;
+/**
+ * 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。`frame` は 0 から SCRUB_FRAMES − 1。
+ * 走査の番号と一覧の中の番号で指定する。genzo-app の protocol.rs の import-scrub）。
+ */
+export function importScrubUrl(scanId: number, index: number, frame: number, retry = 0): string {
+  // `retry` は頼み直しの回数（同じフレームを WebView に読み直させるだけ。コアは見ない）。
+  const url = `${base()}/import-scrub/${scanId}/${index}/${frame}`;
+  return retry > 0 ? `${url}?retry=${retry}` : url;
+}
+
+/**
+ * ライブラリの動画のスクラブ表示の、作り置きのフレーム（VID-05。`slot` は 0 から作り置きの等分の数 − 1。`key` は
+ * 作り置きのキー（videoScrubStatus の key）で、付けると WebView が長く覚える。genzo-app の protocol.rs の scrub）。
+ */
+export function scrubUrl(id: VariantId, slot: number, key: string): string {
+  return `${base()}/scrub/${id}/${slot}?rev=${encodeURIComponent(key)}`;
 }
 
 /** 標準プレビュー（L1）。なければ 404 になり、作り終えたら thumbnail_updated のイベントが来る。 */

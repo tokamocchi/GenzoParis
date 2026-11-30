@@ -110,7 +110,9 @@ pub use rename::{RENAME_TEMP_PREFIX, case_rename_temp_path, rename_case_safe, re
 pub use safe_write::{
     Destination, ProtectedFiles, WriteOutcome, resolve_destination, write_atomically,
 };
-pub use video::{FfmpegTools, VideoColorHandling, VideoProbe, VideoThumbnail, parse_ffprobe_json};
+pub use video::{
+    FfmpegTools, FrameExtract, VideoColorHandling, VideoProbe, VideoThumbnail, parse_ffprobe_json,
+};
 pub use video_proxy::{
     PROXY_FORMAT_VERSION, PROXY_LONG_EDGE, ProxyEncoder, default_proxy_threads, pick_proxy_encoder,
     verify_proxy,

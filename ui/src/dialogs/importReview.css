@@ -358,6 +358,31 @@
 .imp-tile.on.imported .imp-tile-img > img:first-child {
   opacity: 0.6;
 }
+/* 動画のスクラブ表示（VID-05）: サムネイルの上に、カーソルの位置のフレームを重ねる（濃さはサムネイルと同じ）。 */
+.imp-tile-img > img.imp-scrub {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: var(--bg-2);
+  visibility: hidden;
+  opacity: 0.3;
+}
+.imp-tile.on .imp-tile-img > img.imp-scrub {
+  opacity: 1;
+}
+.imp-tile.on.imported .imp-tile-img > img.imp-scrub {
+  opacity: 0.6;
+}
+.imp-scrub-bar {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent);
+  pointer-events: none;
+}
 .imp-tile.focus .imp-tile-img {
   outline-color: var(--select);
 }
@@ -609,4 +634,47 @@ button.imp-mark.burst:disabled {
 .imp-foot .btn {
   flex: none;
   min-width: 84px;
+}
+
+/* FFmpeg が見つからないときの案内（VideoToolsNotice）。一覧の上に出す。 */
+.imp-tools-notice {
+  flex: none;
+  margin: 8px 12px 0;
+  padding: 10px 14px;
+  border: 1px solid var(--warn);
+  border-left-width: 4px;
+  border-radius: var(--radius);
+  background: var(--bg-2);
+  font-size: 12px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+.imp-tools-notice p {
+  margin: 6px 0;
+}
+.imp-tools-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--warn);
+}
+.imp-tools-head strong {
+  flex: 1;
+  color: var(--fg-0);
+  font-size: 13px;
+}
+.imp-tools-cmd {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 6px 0;
+}
+.imp-tools-cmd code {
+  padding: 3px 8px;
+  border-radius: var(--radius);
+  background: var(--bg-0);
+  font-family: var(--mono);
+  user-select: all;
+  -webkit-user-select: all;
 }
