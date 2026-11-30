@@ -1099,6 +1099,12 @@ pub enum Command {
         /// 動画。
         variant_id: VariantId,
     },
+    /// ライブラリの動画のスクラブ表示（VID-05）の作り置きの状況（全部できていなければ、作るよう頼む。
+    /// [`crate::Core::video_scrub_status`]）。→ [`Response::VideoScrubStatus`]
+    VideoScrubStatus {
+        /// 動画。
+        variant_id: VariantId,
+    },
     /// 再生用のファイルを作る（専用のスレッドのジョブ。同じ動画を作っている途中なら、そのジョブ。
     /// [`crate::Core::create_video_proxy`]）。→ [`Response::JobStarted`]
     CreateVideoProxy {
@@ -1615,6 +1621,8 @@ pub enum Response {
     CompositeCheck(crate::types::CompositeCheck),
     /// 動画の再生の情報（VID-04）。
     VideoPlayback(VideoPlayback),
+    /// ライブラリの動画のスクラブ表示の作り置きの状況（VID-05）。
+    VideoScrubStatus(crate::types::VideoScrubStatus),
     /// 再生用のファイルのキャッシュの状況。
     VideoProxyCache(VideoProxyCacheStatus),
     /// 機材の一覧（LIB-16）。
@@ -2315,6 +2323,9 @@ impl Core {
             C::IdentifyFile { path } => R::FileIdentity(self.identify_file(&path)?),
             C::ImportNamePreview { copy } => R::NamePreview(self.import_name_preview(&copy)),
             C::VideoPlayback { variant_id } => R::VideoPlayback(self.video_playback(variant_id)?),
+            C::VideoScrubStatus { variant_id } => {
+                R::VideoScrubStatus(self.video_scrub_status(variant_id)?)
+            }
             C::CreateVideoProxy { variant_id } => R::JobStarted {
                 job_id: self.create_video_proxy(variant_id)?,
             },
@@ -3416,6 +3427,9 @@ mod tests {
             Command::CancelViewRegions,
             Command::ReleaseView,
             Command::VideoPlayback {
+                variant_id: VariantId::new(9),
+            },
+            Command::VideoScrubStatus {
                 variant_id: VariantId::new(9),
             },
             Command::CreateVideoProxy {

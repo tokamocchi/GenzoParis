@@ -183,6 +183,10 @@ pub enum JobResult {
         /// ファイルのもの。生成の途中で終了した一時ファイルは `temp_files_removed` に数える）。
         #[serde(default)]
         video_proxies_removed: u64,
+        /// 削除した、ライブラリの動画のスクラブ表示の作り置き（VID-05）の動画の数（上限を超えた分と、カタログに
+        /// ない・内容が変わったファイルのもの。`scrub_cache` の doc）。
+        #[serde(default)]
+        video_scrubs_removed: u64,
     },
     /// ファイルの内容のハッシュの計算。
     HashFiles(HashReport),
@@ -1692,6 +1696,23 @@ pub struct VideoProxyReport {
     pub reused: bool,
     /// 使ったエンコーダー（ffmpeg の名前。作らなかったら `None`）。
     pub encoder: Option<String>,
+}
+
+/// ライブラリの動画のスクラブ表示（VID-05）の作り置きの状況（[`crate::Core::video_scrub_status`]。
+/// `scrub_cache` の doc）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VideoScrubStatus {
+    pub variant_id: VariantId,
+    /// 動画の長さを等分する数（フレームの番号は 0 からこの数 − 1。[`crate::SCRUB_SLOTS`]）。
+    pub slots: u32,
+    /// 作ったフレームの番号（小さい順）。
+    pub ready: Vec<u32>,
+    /// 作り置きのキー（元のファイルの内容が変わると変わる。画面はフレームの URI に付けて、WebView に覚えさせる）。
+    pub key: String,
+    /// まだ全部はできておらず、作っている（または作るのを待っている）。
+    pub generating: bool,
+    /// 作れない理由（ffmpeg がない・長さが分からない・取り出しに失敗したなど。作るのをやめた）。
+    pub unavailable: Option<String>,
 }
 
 /// 再生用のファイルのキャッシュの状況（[`crate::Core::video_proxy_cache`]）。

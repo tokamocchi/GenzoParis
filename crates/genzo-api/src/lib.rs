@@ -162,6 +162,7 @@ mod profiles;
 mod region;
 mod relink;
 mod render;
+mod scrub_cache;
 mod search;
 mod settings;
 mod snapshots;
@@ -223,6 +224,9 @@ pub use previews::{L0_FORMAT_VERSION, L1_FORMAT_VERSION};
 pub use profiles::{MAX_PROFILE_ENTRIES, PROFILES_DIR, inspect_profile_file, load_profile_files};
 pub use region::{MAX_REGION_OUTPUT_PIXELS, MAX_REGION_SCALE, MAX_REGION_SOURCE_PIXELS};
 pub use relink::{MAX_RELINK_CANDIDATES, MAX_RELINK_TARGETS};
+pub use scrub_cache::{
+    SCRUB_CACHE_CAPACITY_BYTES, SCRUB_CACHE_DIR, SCRUB_COARSE_SLOTS, SCRUB_SLOTS,
+};
 pub use search::MAX_RANGE_LEN;
 pub use settings::{
     KEY_DEFAULT_EXPORT_COLOR_SPACE, KEY_DEFAULT_UTC_OFFSET_MINUTES, KEY_HASH_IN_BACKGROUND,

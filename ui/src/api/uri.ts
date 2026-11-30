@@ -55,9 +55,12 @@ export function importScrubUrl(scanId: number, index: number, frame: number): st
   return `${base()}/import-scrub/${scanId}/${index}/${frame}`;
 }
 
-/** 動画のスクラブ表示のフレーム（VID-05。`index` は 0 から SCRUB_FRAMES − 1。genzo-app の protocol.rs の scrub）。 */
-export function scrubUrl(id: VariantId, index: number): string {
-  return `${base()}/scrub/${id}/${index}`;
+/**
+ * ライブラリの動画のスクラブ表示の、作り置きのフレーム（VID-05。`slot` は 0 から作り置きの等分の数 − 1。`key` は
+ * 作り置きのキー（videoScrubStatus の key）で、付けると WebView が長く覚える。genzo-app の protocol.rs の scrub）。
+ */
+export function scrubUrl(id: VariantId, slot: number, key: string): string {
+  return `${base()}/scrub/${id}/${slot}?rev=${encodeURIComponent(key)}`;
 }
 
 /** 標準プレビュー（L1）。なければ 404 になり、作り終えたら thumbnail_updated のイベントが来る。 */

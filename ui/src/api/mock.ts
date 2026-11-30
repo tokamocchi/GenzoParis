@@ -69,6 +69,7 @@ import type {
   VariantKeywords,
   VariantSummary,
   VideoPlayback,
+  VideoScrubStatus,
   VideoProxyCacheStatus,
   ViewOutputSize,
   Watermark,
@@ -1292,8 +1293,22 @@ export const MOCK_VIDEO_PROXY_CACHE: VideoProxyCacheStatus = {
   removed: 0,
 };
 
+/** スクラブ表示の作り置きの状況の見本（全部できている）。 */
+export function mockVideoScrubStatus(variant_id: number, over: Partial<VideoScrubStatus> = {}): VideoScrubStatus {
+  return {
+    variant_id,
+    slots: 60,
+    ready: Array.from({ length: 60 }, (_, i) => i),
+    key: "0123456789abcdef0123456789abcdef",
+    generating: false,
+    unavailable: null,
+    ...over,
+  };
+}
+
 /**
- * 動画の再生のコマンドの応答を足す（video_playback・create_video_proxy・video_proxy_cache・clear_video_proxies）。
+ * 動画の再生のコマンドの応答を足す（video_playback・video_scrub_status・create_video_proxy・video_proxy_cache・
+ * clear_video_proxies）。
  * `playback` は variant ごとの再生の情報（なければ mockVideoPlayback）。作ったジョブの番号は `jobs` に残す。
  */
 export function mockVideoCommands(
@@ -1308,6 +1323,8 @@ export function mockVideoCommands(
     switch (c.type) {
       case "video_playback":
         return { type: "video_playback", ...playback(c.variant_id as number) };
+      case "video_scrub_status":
+        return { type: "video_scrub_status", ...mockVideoScrubStatus(c.variant_id as number) };
       case "create_video_proxy": {
         const job_id = 900 + jobs.length;
         jobs.push({ variant_id: c.variant_id as number, job_id });

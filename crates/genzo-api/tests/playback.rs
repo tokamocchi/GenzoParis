@@ -318,8 +318,20 @@ fn json_commands() {
     core.close().unwrap();
 }
 
-/// スクラブ表示のフレーム（VID-05）と、動画からの静止画の切り出し（VID-07）。ffmpeg がなければ、使えない理由を
-/// 返すことだけを確かめる。
+/// 作り置きが全部できるまで待つ（最大 60 秒）。
+fn wait_scrub(core: &Core, video: genzo_api::VariantId) -> genzo_api::VideoScrubStatus {
+    let started = std::time::Instant::now();
+    loop {
+        let st = core.video_scrub_status(video).unwrap();
+        if !st.generating || started.elapsed() > std::time::Duration::from_secs(60) {
+            return st;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// ライブラリのスクラブ表示の作り置き（VID-05。`scrub_cache`）と、動画からの静止画の切り出し（VID-07）。ffmpeg が
+/// なければ、使えない理由を返すことだけを確かめる。
 #[test]
 fn scrub_frames_and_still_extraction() {
     let env = Env::new();
@@ -335,6 +347,10 @@ fn scrub_frames_and_still_extraction() {
         Err(ApiError::InvalidArgument(_))
     ));
     assert!(matches!(
+        core.video_scrub_status(photo),
+        Err(ApiError::InvalidArgument(_))
+    ));
+    assert!(matches!(
         core.extract_video_frame(photo, 0.0),
         Err(ApiError::InvalidArgument(_))
     ));
@@ -344,7 +360,7 @@ fn scrub_frames_and_still_extraction() {
     }
     let video = by_name(&items, "clip.mp4").variant_id;
     assert!(matches!(
-        core.video_scrub_frame(video, genzo_api::SCRUB_FRAMES),
+        core.video_scrub_frame(video, genzo_api::SCRUB_SLOTS),
         Err(ApiError::InvalidArgument(_))
     ));
     assert!(matches!(
@@ -353,17 +369,28 @@ fn scrub_frames_and_still_extraction() {
     ));
     let before = hashes(&env.photos);
 
-    // スクラブ表示: 番号ごとの JPEG。2 回目はメモリから（同じバイト列）。
-    let first = core.video_scrub_frame(video, 0).unwrap();
-    assert_eq!(&first[..2], [0xFF, 0xD8]);
-    let last = core
-        .video_scrub_frame(video, genzo_api::SCRUB_FRAMES - 1)
-        .unwrap();
-    assert_eq!(&last[..2], [0xFF, 0xD8]);
-    assert!(std::sync::Arc::ptr_eq(
-        &first,
-        &core.video_scrub_frame(video, 0).unwrap()
+    // スクラブ表示: 作る前は見つからない。状況を頼むと作り始め、全部できたら番号ごとの JPEG を返す。
+    assert!(matches!(
+        core.video_scrub_frame(video, 0),
+        Err(ApiError::NotFound(_))
     ));
+    let first = core.video_scrub_status(video).unwrap();
+    assert_eq!(first.slots, genzo_api::SCRUB_SLOTS);
+    assert!(first.generating && first.unavailable.is_none(), "{first:?}");
+    let done = wait_scrub(&core, video);
+    assert!(done.unavailable.is_none(), "{done:?}");
+    assert_eq!(done.ready, (0..genzo_api::SCRUB_SLOTS).collect::<Vec<_>>());
+    assert_eq!(done.key, first.key);
+    for slot in [0, 29, genzo_api::SCRUB_SLOTS - 1] {
+        let (jpeg, key) = core.video_scrub_frame(video, slot).unwrap();
+        assert_eq!(&jpeg[..2], [0xFF, 0xD8]);
+        assert_eq!(key, done.key);
+    }
+    let scrub_dir = env.dir.path().join("data").join(genzo_api::SCRUB_CACHE_DIR);
+    assert_eq!(std::fs::read_dir(&scrub_dir).unwrap().count(), 1);
+    // キャッシュの回収は、今の内容のものを消さない。
+    wait_ok(&core, core.collect_cache_garbage().unwrap());
+    assert!(core.video_scrub_frame(video, 0).is_ok());
     assert_eq!(hashes(&env.photos), before, "元のフォルダは変えない");
 
     // 静止画の切り出し: 動画と同じフォルダに書いて、登録する。撮影日時は動画の撮影日時 ＋ 時刻。
@@ -455,5 +482,50 @@ fn scrub_frames_of_import_sources() {
     ));
     assert_eq!(hashes(&env.photos), before, "元のフォルダは変えない");
     assert!(all_items(&core).is_empty(), "何も登録しない");
+    core.close().unwrap();
+}
+
+/// ライブラリのスクラブ表示の作り置きは、開き直しても使える（ディスクから読む）。キャッシュの回収で、今の
+/// キーでないもの（カタログにないファイルのもの）を消す。ffmpeg がなければ、作れない理由を返す。
+#[test]
+fn scrub_strips_survive_reopening_and_are_collected() {
+    let env = Env::new();
+    let has_video = make_video(&env.photos.join("clip.mp4"), "2024-05-01T03:00:00Z");
+    if !has_video {
+        return;
+    }
+    let core = env.open();
+    import(&core, &env.photos);
+    let video = by_name(&all_items(&core), "clip.mp4").variant_id;
+    let done = wait_scrub(&core, video);
+    assert_eq!(
+        done.ready.len(),
+        genzo_api::SCRUB_SLOTS as usize,
+        "{done:?}"
+    );
+    core.close().unwrap();
+
+    let core = env.open();
+    let again = core.video_scrub_status(video).unwrap();
+    assert_eq!(again.ready.len(), genzo_api::SCRUB_SLOTS as usize);
+    assert!(!again.generating);
+    assert_eq!(again.key, done.key);
+    // 形の合うほかのフォルダ（カタログにないファイルのもの）は消し、形の違うものは残す。
+    let root = env.dir.path().join("data").join(genzo_api::SCRUB_CACHE_DIR);
+    let stale = root.join(format!("999999-{}", "0".repeat(32)));
+    std::fs::create_dir_all(&stale).unwrap();
+    std::fs::write(stale.join("00.jpg"), b"x").unwrap();
+    std::fs::write(root.join("note.txt"), b"keep").unwrap();
+    let JobResult::CollectGarbage {
+        video_scrubs_removed,
+        ..
+    } = wait_ok(&core, core.collect_cache_garbage().unwrap())
+    else {
+        panic!()
+    };
+    assert_eq!(video_scrubs_removed, 1);
+    assert!(!stale.exists());
+    assert!(root.join("note.txt").exists());
+    assert!(core.video_scrub_frame(video, 0).is_ok());
     core.close().unwrap();
 }

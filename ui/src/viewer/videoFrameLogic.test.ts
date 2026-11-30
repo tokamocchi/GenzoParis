@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { JobInfo, VideoFrameReport } from "../api/types";
 import { scrubUrl, setWindowsStyleForTest } from "../api/uri";
-import { SCRUB_FRAMES, describeFrameJob, describeFrameReport, scrubIndex } from "./videoFrameLogic";
+import { SCRUB_FRAMES, describeFrameJob, describeFrameReport, nearestReady, scrubIndex } from "./videoFrameLogic";
 
 describe("動画のスクラブ表示（VID-05）", () => {
   it("カーソルの位置を、フレームの番号にする（端は範囲に収める）", () => {
@@ -16,10 +16,26 @@ describe("動画のスクラブ表示（VID-05）", () => {
     expect(scrubIndex(Number.NaN, 200)).toBe(0);
   });
 
-  it("フレームの URI は、動画と番号で作る", () => {
+  it("フレームの URI は、動画と番号と作り置きのキーで作る", () => {
     setWindowsStyleForTest(false);
-    expect(scrubUrl(12, 3)).toBe("genzo://localhost/scrub/12/3");
+    expect(scrubUrl(12, 3, "abc")).toBe("genzo://localhost/scrub/12/3?rev=abc");
     setWindowsStyleForTest(null);
+  });
+
+  it("60 等分でも、カーソルの位置を番号にする", () => {
+    expect(scrubIndex(0, 300, 60)).toBe(0);
+    expect(scrubIndex(5, 300, 60)).toBe(1);
+    expect(scrubIndex(299, 300, 60)).toBe(59);
+  });
+
+  it("作っている途中は、できた中でいちばん近いフレームを出す", () => {
+    expect(nearestReady([], 5)).toBeNull();
+    expect(nearestReady([3, 9, 15], 0)).toBe(3);
+    expect(nearestReady([3, 9, 15], 7)).toBe(9);
+    // 同じだけ離れていれば前のもの。
+    expect(nearestReady([3, 9, 15], 6)).toBe(3);
+    expect(nearestReady([3, 9, 15], 59)).toBe(15);
+    expect(nearestReady([3, 4, 9], 4)).toBe(4);
   });
 });
 

@@ -7,7 +7,7 @@
 //! | `genzo://localhost/video/{variant_id}` / `http://genzo.localhost/video/...` | 動画の元のファイル（VID-04。Range の要求に応える） |
 //! | `genzo://localhost/video-proxy/{variant_id}` / `http://genzo.localhost/video-proxy/...` | 動画の再生用のファイル（H.264 ＋ AAC の MP4。なければ 404） |
 //! | `genzo://localhost/tile/{z}/{x}/{y}` / `http://genzo.localhost/tile/...` | 地図のタイル（PNG。オンラインの地図が有効なときだけ。LIB-21。[`reply_tile`]） |
-//! | `genzo://localhost/scrub/{variant_id}/{index}` / `http://genzo.localhost/scrub/...` | 動画のスクラブ表示のフレーム（VID-05。JPEG。`index` は 0 から genzo-api の `SCRUB_FRAMES` − 1。利用者の ffmpeg で作る。作っている間のほかの要求は 503） |
+//! | `genzo://localhost/scrub/{variant_id}/{slot}?rev={key}` / `http://genzo.localhost/scrub/...` | ライブラリの動画のスクラブ表示の、作り置きのフレーム（VID-05。JPEG。`slot` は 0 から genzo-api の `SCRUB_SLOTS` − 1。作るのは `video_scrub_status` のコマンドで、ここでは作らない。まだなければ 404。`rev` が作り置きのキーと同じなら、WebView に長く覚えさせる） |
 //! | `genzo://localhost/import-thumb/{scan_id}/{index}` / `http://genzo.localhost/import-thumb/...` | 取り込む前の選択の、取り込み元のファイルのサムネイル（JPEG。コアが覚えている走査の結果の番号で指定する。パスは受け取らない。genzo-api の `Core::import_source_thumbnail`） |
 //! | `genzo://localhost/import-tiny/{scan_id}/{index}` / `http://genzo.localhost/import-tiny/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの小さなサムネイル（JPEG。長辺 160 まで。カメラが埋め込んだ小さな画像を使う。番号で指定する。先に出して、import-thumb に差し替える） |
 //! | `genzo://localhost/import-scrub/{scan_id}/{index}/{frame}` / `http://genzo.localhost/import-scrub/...` | 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。JPEG。番号で指定する。パスは受け取らない。`frame` は 0 から genzo-api の `SCRUB_FRAMES` − 1。作っている間のほかの要求は 503。genzo-api の `Core::import_source_scrub_frame`） |
@@ -171,7 +171,7 @@ pub enum Route {
     Video(VariantId),
     /// 動画の再生用のファイル。
     VideoProxy(VariantId),
-    /// 動画のスクラブ表示のフレーム（動画と、フレームの番号）。
+    /// ライブラリの動画のスクラブ表示の、作り置きのフレーム（動画と、区間の番号）。
     Scrub {
         /// 動画。
         id: VariantId,
@@ -605,13 +605,9 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
                 Reply::empty(error_status(&e))
             }
         },
-        // 走査の番号ごとに内容は変わらない（走査し直すと番号が変わる）が、取り込み元のファイルは外で変わりうるので、
-        // 長くはキャッシュさせない。
-        // 動画の内容が変わらない限り同じ画像だが、内容が変わっても URI は同じなので、長くはキャッシュさせない。
+        // 作り置きのキーが URI に付いていれば、内容は変わらない（元の内容が変わるとキーが変わる）。
         Route::Scrub { id, index } => match core.video_scrub_frame(id, index) {
-            Ok(jpeg) => Reply::jpeg(jpeg.as_ref().clone(), false),
-            // ほかのフレームを作っている間（取り消し扱い）は、後で頼み直してもらう。
-            Err(e) if e.is_cancelled() => Reply::empty(503),
+            Ok((jpeg, key)) => Reply::jpeg(jpeg, rev == Some(key.as_str())),
             Err(e) => {
                 tracing::debug!(%e, ?id, index, "スクラブ表示のフレームを返せない");
                 Reply::empty(error_status(&e))

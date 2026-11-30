@@ -902,8 +902,8 @@ impl Core {
     }
 
     /// 覚えている走査の結果の `index` 番目の動画の、スクラブ表示（VID-05）の `frame` 番目（0 から
-    /// [`crate::SCRUB_FRAMES`] − 1）のフレーム（長辺 320 の JPEG）。作り方・キャッシュ・「1 度に 1 枚」は
-    /// [`Core::video_scrub_frame`] と同じ（`video_frames` のモジュールの doc）。作っている間は、裏の撮影情報の
+    /// [`crate::SCRUB_FRAMES`] − 1）のフレーム（長辺 320 の JPEG）。作り方・メモリのキャッシュ・「1 度に 1 枚」は
+    /// `video_frames` のモジュールの doc。作っている間は、裏の撮影情報の
     /// 読み取りが待つ（サムネイル・プレビューと同じ。カーソルを載せている動画を先にする）。
     ///
     /// エラー: 走査の結果が新しいものに変わっている・番号が範囲の外なら [`ApiError::NotFound`]、動画でない・
@@ -937,7 +937,7 @@ impl Core {
                 "スクラブ表示は動画だけです".to_owned(),
             ));
         }
-        let key = ScrubKey::Source(scan_id, index, frame);
+        let key: ScrubKey = (scan_id, index, frame);
         if let Some(jpeg) = inner.scrub.cache.lock().get(key) {
             return Ok(jpeg);
         }

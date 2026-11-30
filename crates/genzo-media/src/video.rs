@@ -394,6 +394,16 @@ pub(crate) fn file_url(path: &Path) -> OsString {
     s
 }
 
+/// フレームの取り出し方（[`FfmpegTools::extract_frame_png_with`]）。既定は、元の大きさで、指定した時刻ちょうどの
+/// フレーム（[`FfmpegTools::extract_frame_png`] と同じ）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FrameExtract {
+    /// 長辺の上限（画素。縦横比を保って縮める。拡大はしない）。`None` なら元の大きさ。
+    pub max_edge: Option<u32>,
+    /// 手前のキーフレームの画を、キーフレームだけをデコードして取り出す（速い。時刻はずれる）。
+    pub keyframe_only: bool,
+}
+
 /// FFmpeg / ffprobe の実行ファイルとタイムアウト。
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FfmpegTools {
@@ -486,6 +496,22 @@ impl FfmpegTools {
         probe: &VideoProbe,
         position_s: f64,
     ) -> Result<Vec<u8>> {
+        self.extract_frame_png_with(path, probe, position_s, FrameExtract::default())
+    }
+
+    /// [`extract_frame_png`](Self::extract_frame_png) の、取り出し方（縮小・キーフレームだけ）を選べる版。
+    ///
+    /// `keyframe_only` では、`position_s` の手前のキーフレームへ移り、キーフレームだけをデコードする
+    /// （`-skip_frame nokey -noaccurate_seek`）。`position_s` ちょうどのフレームではなく、手前のキーフレームの
+    /// 画になる（キーフレームの間隔だけずれる）代わりに、途中のフレームをデコードしない分だけ速い。手前に
+    /// キーフレームがあれば必ず 1 枚出る（最後の区間でも空にならない）。
+    pub fn extract_frame_png_with(
+        &self,
+        path: &Path,
+        probe: &VideoProbe,
+        position_s: f64,
+        how: FrameExtract,
+    ) -> Result<Vec<u8>> {
         let mut args: Vec<OsString> = [
             "-hide_banner",
             "-nostdin",
@@ -497,12 +523,36 @@ impl FfmpegTools {
         .iter()
         .map(OsString::from)
         .collect();
+        if how.keyframe_only {
+            for a in ["-skip_frame", "nokey"] {
+                args.push(a.into());
+            }
+        }
         if position_s > 0.0 && position_s.is_finite() {
             args.push("-ss".into());
             args.push(format!("{position_s:.3}").into());
+            if how.keyframe_only {
+                args.push("-noaccurate_seek".into());
+            }
         }
         args.push("-i".into());
         args.push(file_url(path));
+        let matrix = input_color_matrix(probe);
+        // 縮小は、色の変換（行列）と同じ scale で行う（4K の PNG をパイプに流さない）。
+        let filter = match how.max_edge.filter(|e| *e > 0) {
+            // 長い辺を e まで縮める（短い辺は縦横比から。e より小さい動画は拡大しない）。
+            Some(e) => format!(
+                "scale=w='if(gte(iw,ih),min(iw,{e}),-1)':h='if(gte(iw,ih),-1,min(ih,{e}))':in_color_matrix={matrix},format=rgb24"
+            ),
+            None => format!("scale=in_color_matrix={matrix},format=rgb24"),
+        };
+        if how.keyframe_only {
+            // 手前のキーフレームは `-ss` より前の時刻（負の時刻）になる。出力のフレームレートの調整に捨てられない
+            // ように、時刻をそのまま通す（ffmpeg 9.1 で確認）。
+            for a in ["-fps_mode", "passthrough"] {
+                args.push(a.into());
+            }
+        }
         for a in [
             "-map".to_owned(),
             format!("0:{}", probe.stream_index),
@@ -512,10 +562,7 @@ impl FfmpegTools {
             "-sn".to_owned(),
             "-dn".to_owned(),
             "-vf".to_owned(),
-            format!(
-                "scale=in_color_matrix={},format=rgb24",
-                input_color_matrix(probe)
-            ),
+            filter,
             "-c:v".to_owned(),
             "png".to_owned(),
             // 標準出力に流すだけなので圧縮しない（速さを優先）。

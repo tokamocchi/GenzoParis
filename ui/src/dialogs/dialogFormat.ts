@@ -137,7 +137,9 @@ export function describeIntegrity(r: IntegrityReport): { ok: boolean; lines: str
 export function describeGarbage(r: Extract<JobResult, { type: "collect_garbage" }>): string {
   return `キャッシュを整理しました（サムネイル ${formatCount(r.thumbnails_removed)} 件・プレビュー ${formatCount(
     r.previews_removed,
-  )} 件・動画の再生用のファイル ${formatCount(r.video_proxies_removed ?? 0)} 個・一時ファイル ${formatCount(
+  )} 件・動画の再生用のファイル ${formatCount(r.video_proxies_removed ?? 0)} 個・スクラブ表示の作り置き ${formatCount(
+    r.video_scrubs_removed ?? 0,
+  )} 本分・一時ファイル ${formatCount(
     r.temp_files_removed,
   )} 個を削除）`;
 }
