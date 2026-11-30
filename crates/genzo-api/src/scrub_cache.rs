@@ -331,26 +331,42 @@ fn evict(root: &Path, capacity: u64, keep: Option<&Path>) -> u64 {
     removed
 }
 
+/// 作れない理由を、その内容（キー）の作り置きにだけ覚える（今の作り置きのキーが違えば何もしない）。
+fn record_failure(state: &mut StripState, file_id: FileId, key: &str, message: String) {
+    if let Some(s) = state.strips.get_mut(&file_id)
+        && s.key == key
+    {
+        s.error = Some(message);
+    }
+}
+
 /// 1 本の動画の作り置きを、残りの分だけ作る。粗い分を作った後、ほかの動画の粗い分を待っていれば、続きを後回しに
 /// する（`true` を返す。頼みの列の後ろに戻す）。
 fn build(inner: &Arc<Inner>, task: &Task) -> bool {
-    let fail = |message: String| {
-        let mut st = inner.scrub_strips.lock();
-        if let Some(s) = st.strips.get_mut(&task.file_id) {
-            s.error = Some(message);
-        }
+    // 作れない理由は、作っていた内容（キー）の作り置きにだけ覚える。作っている途中に元のファイルが置き換えられ、
+    // 状況の頼みで新しい内容のキーに替わっていたら、古い内容の失敗を新しいほうに付けない。
+    let fail = |key: &str, message: String| {
+        record_failure(&mut inner.scrub_strips.lock(), task.file_id, key, message);
     };
+    // ファイルを照合する前の失敗は、頼まれたときのキーのものとする。
+    let requested = inner
+        .scrub_strips
+        .lock()
+        .strips
+        .get(&task.file_id)
+        .map(|s| s.key.clone())
+        .unwrap_or_default();
     let tools = match tools(inner) {
         Ok(t) => t,
         Err(e) => {
-            fail(e.to_string());
+            fail(&requested, e.to_string());
             return false;
         }
     };
     let (file, path) = match located_video(inner, task.variant_id) {
         Ok(v) => v,
         Err(e) => {
-            fail(e.to_string());
+            fail(&requested, e.to_string());
             return false;
         }
     };
@@ -381,7 +397,7 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
     let probe = match tools.probe(&path) {
         Ok(p) => p,
         Err(e) => {
-            fail(ApiError::from(e).to_string());
+            fail(&key, ApiError::from(e).to_string());
             return false;
         }
     };
@@ -390,11 +406,14 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
         .duration_s
         .filter(|d| d.is_finite() && *d > 0.0)
     else {
-        fail("動画の長さが分からないため、スクラブ表示を作れません".to_owned());
+        fail(
+            &key,
+            "動画の長さが分からないため、スクラブ表示を作れません".to_owned(),
+        );
         return false;
     };
     if let Err(e) = fs::create_dir_all(&dir) {
-        fail(ApiError::io(&dir, e).to_string());
+        fail(&key, ApiError::io(&dir, e).to_string());
         return false;
     }
     touch_used(&dir);
@@ -447,7 +466,7 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
         });
         if let Some(message) = failed.into_inner() {
             tracing::debug!(%message, file_id = file.file_id.get(), "スクラブ表示の作り置きをやめる");
-            fail(message);
+            fail(&key, message);
             return false;
         }
         if inner.check_open().is_err() {
@@ -719,6 +738,31 @@ mod tests {
         }
         assert!((slot_position_s(60.0, 0) - 0.5).abs() < 1e-9);
         assert!((slot_position_s(60.0, SCRUB_SLOTS - 1) - 59.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn failures_are_kept_only_for_the_key_that_failed() {
+        let mut st = StripState::default();
+        let id = FileId::new(5);
+        let old = scrub_key("g", id, 1);
+        let new = scrub_key("g", id, 2);
+        st.strips.insert(
+            id,
+            Strip {
+                key: new.clone(),
+                ready: 0,
+                error: None,
+                touched: None,
+            },
+        );
+        // 置き換える前の内容を作っていた途中の失敗は、置き換えた後の作り置きに付けない。
+        record_failure(&mut st, id, &old, "古い内容の失敗".to_owned());
+        assert_eq!(st.strips[&id].error, None);
+        record_failure(&mut st, id, &new, "今の内容の失敗".to_owned());
+        assert_eq!(st.strips[&id].error.as_deref(), Some("今の内容の失敗"));
+        // 覚えていない動画には何もしない。
+        record_failure(&mut st, FileId::new(6), &new, "x".to_owned());
+        assert!(!st.strips.contains_key(&FileId::new(6)));
     }
 
     #[test]
