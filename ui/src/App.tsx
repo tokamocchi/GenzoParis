@@ -33,7 +33,7 @@ import { LibraryLeftPanel } from "./library/LibraryLeftPanel";
 import { MetadataPanel } from "./library/MetadataPanel";
 import { PhotoDragGhost } from "./library/PhotoDragGhost";
 import { actions, appStore, useApp } from "./state/app";
-import { openCompare, openSurvey, stepSurvey } from "./state/compare";
+import { openCompare, openSurvey } from "./state/compare";
 import { developStore, installDevelopEvents, redo, undo } from "./state/develop";
 import { openRenameFiles } from "./state/files";
 import { deleteKeyAction, focusKeywordInput, toggleTargetCollection } from "./state/organize";
@@ -93,16 +93,11 @@ async function boot(setFatal: (m: string) => void): Promise<void> {
  */
 /**
  * 付けて次へ（Shift を押しながらの評価・フラグ・カラーラベルのキー）: 「自動で次へ」が切でも、付けたら次の写真へ
- * 進む。ルーペ・現像・グリッド（1 枚だけを選んでいるとき）は state/app.ts が進める。選別表示では作業中の写真を
- * 次の枠へ移す。比較表示では進まない（候補を替えるのは ← →）。
+ * 進む（state/app.ts の afterMark。ルーペ・現像・グリッド（1 枚だけを選んでいるとき）は次の写真へ、選別表示では
+ * 次の枠へ。比較表示では進まない。書けなかったとき・待つ間に別の写真へ移ったときも進まない）。
  */
-function andNext(run: (opts: { advance: true }) => Promise<boolean | undefined>): () => void {
-  return () => {
-    void run({ advance: true }).then((ok) => {
-      // 書けなかったときは進まない（印の付いていない写真を飛ばさないように）。
-      if (ok && appStore.get().mode === "survey") stepSurvey(1);
-    });
-  };
+function andNext(run: (opts: { advance: true }) => Promise<unknown>): () => void {
+  return () => void run({ advance: true });
 }
 
 function useGlobalHotkeys(enabled: boolean) {

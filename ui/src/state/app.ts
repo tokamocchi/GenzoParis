@@ -998,16 +998,29 @@ function enqueueMark<T>(run: () => Promise<T>): Promise<T | undefined> {
   return next;
 }
 
+/** 選別表示で、作業中の写真を次の枠へ移す処理（state/compare.ts が登録する。互いに取り込み合わないように）。 */
+let surveyStep: (() => void) | null = null;
+
+/** 選別表示の「付けて次へ」で使う、次の枠へ移す処理を登録する（state/compare.ts）。 */
+export function registerSurveyStep(step: () => void): void {
+  surveyStep = step;
+}
+
 /**
  * 印を付けた後: 「自動で次へ」がオンか、`advance`（Shift を押しながらのキー。付けて次へ）なら次の写真へ進む。
+ *
+ * `from` は、印を付け始めたときの表示中の写真。コアの応答を待つ間に利用者が別の写真へ移っていたら進まない
+ * （移った先の、まだ印を付けていない写真を飛ばさないように）。
  */
-async function afterMark(advance = false): Promise<void> {
+async function afterMark(advance: boolean, from: VariantId | null): Promise<void> {
   const s = appStore.get();
   if (!advance && !s.autoAdvance) return;
-  // 比較表示・選別表示では次へ進まない（表示中の写真は作業中の面・枠の写真なので。決定事項ログ No.115・116。
-  // 選別表示の「付けて次へ」は、App.tsx が作業中の写真を次の枠へ移す）。
+  if (s.selection.current !== from) return;
+  // 比較表示・選別表示では「自動で次へ」は働かない（表示中の写真は作業中の面・枠の写真なので。決定事項ログ
+  // No.115・116）。選別表示の「付けて次へ」は、作業中の写真を次の枠へ移す。比較表示では進まない。
   if (s.mode === "loupe" || s.mode === "develop") await moveSelection(1);
   else if (selectsMany(s.mode) && s.selection.ids.length <= 1) await moveSelection(1);
+  else if (s.mode === "survey" && advance) surveyStep?.();
 }
 
 /** 印を付けるときの指定。 */
@@ -1059,6 +1072,7 @@ async function mark(
   // コアの応答を待つ間にカタログを閉じた・切り替えたら、そこでやめる（前のカタログの写真の id を新しいカタログに
   // 書かない・新しいカタログの履歴に前のカタログの変更を積まない）。
   const live = sameCatalog();
+  const from = appStore.get().selection.current;
   try {
     const before = await core.variantMarks(ids);
     if (!live()) return false;
@@ -1085,7 +1099,7 @@ async function mark(
     reportError(e, `${MARK_LABEL[kind]}を変えられません`);
     return false;
   }
-  await afterMark(opts.advance);
+  await afterMark(opts.advance ?? false, from);
   return true;
 }
 

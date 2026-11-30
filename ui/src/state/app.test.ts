@@ -822,6 +822,22 @@ describe("選別のキー（付けて次へ・評価の上げ下げ・取り消�
     expect(appStore.get().toasts.at(-1)?.message).toContain("取り消せる");
   });
 
+  it("付けて次へ: コアの応答を待つ間に別の写真へ移ったら、進まない（移った先の写真を飛ばさない）", async () => {
+    appStore.set({ mode: "loupe", autoAdvance: false });
+    await show(3);
+    const write = overrides.set_rating;
+    let moved: Promise<unknown> | null = null;
+    overrides.set_rating = (c) => {
+      // 書き込みの応答が届く前に、利用者が位置 7 の写真へ移った。
+      moved = actions.selectIndex(7);
+      return write(c);
+    };
+    await actions.setRating(4, { advance: true });
+    await moved;
+    expect(ratings[idAt(3)]).toBe(4);
+    expect(appStore.get().selection.currentIndex).toBe(7);
+  });
+
   it("付けて次へ: 書けなかったら false を返し、進まない", async () => {
     appStore.set({ mode: "loupe", autoAdvance: false });
     await show(3);

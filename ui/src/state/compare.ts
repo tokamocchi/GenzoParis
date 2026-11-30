@@ -20,7 +20,7 @@ import {
   surveyPhotos,
   swapPair,
 } from "../viewer/compareLogic";
-import { actions, appStore } from "./app";
+import { actions, appStore, registerSurveyStep } from "./app";
 import { searchCache } from "./search";
 import { createStore, useStore } from "./store";
 
@@ -204,3 +204,6 @@ export function removeSurveyPhoto(id: VariantId): boolean {
   void actions.selectIds(next.ids, next.current);
   return true;
 }
+
+// 選別表示の「付けて次へ」（Shift を押しながらの評価・フラグ・ラベルのキー。state/app.ts の afterMark）。
+registerSurveyStep(() => stepSurvey(1));

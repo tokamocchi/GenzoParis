@@ -269,6 +269,14 @@ describe("選別表示（N）", () => {
     expect(removeSurveyPhoto(11)).toBe(false);
   });
 
+  it("付けて次へ（Shift を押しながらのキー）は、作業中の写真を次の枠へ移す", async () => {
+    actions.setAutoAdvance(false);
+    await actions.setFlag(1, { advance: true });
+    await settle();
+    expect(commands("set_flag").at(-1)).toEqual({ type: "set_flag", variant_ids: [13], flag: 1 });
+    expect(selection().current).toBe(15);
+  });
+
   it("評価は作業中の写真に付き、「自動で次へ」でも進まない", async () => {
     actions.setAutoAdvance(true);
     await actions.setFlag(1);
