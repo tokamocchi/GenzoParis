@@ -822,6 +822,34 @@ describe("選別のキー（付けて次へ・評価の上げ下げ・取り消�
     expect(appStore.get().toasts.at(-1)?.message).toContain("取り消せる");
   });
 
+  it("付けて次へ: 書けなかったら false を返し、進まない", async () => {
+    appStore.set({ mode: "loupe", autoAdvance: false });
+    await show(3);
+    overrides.set_rating = () => {
+      throw new ApiError({ ...closedError, message: "書けません" });
+    };
+    expect(await actions.setRating(4, { advance: true })).toBe(false);
+    expect(appStore.get().selection.currentIndex).toBe(3);
+  });
+
+  it("評価の上げ下げが途中で失敗したら、書けた分だけを取り消せる", async () => {
+    ratings = { 101: 1, 102: 3 };
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101, 102], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    // ★2 にする書き込み（101）は通り、★4 にする書き込み（102）は失敗する。
+    overrides.set_rating = (c) => {
+      if (c.rating === 4) throw new ApiError({ ...closedError, message: "書けません" });
+      for (const id of c.variant_ids as number[]) ratings[id] = c.rating as number;
+      return { type: "updated", count: (c.variant_ids as number[]).length };
+    };
+    expect(await actions.stepRating(1)).toBe(false);
+    expect(ratings).toEqual({ 101: 2, 102: 3 });
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 1, 102: 3 });
+  });
+
   it("値が変わらない操作は履歴に積まない（取り消しで、その前の変更が戻る）", async () => {
     ratings = { 101: 0 };
     appStore.set({

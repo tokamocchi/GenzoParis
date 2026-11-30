@@ -73,7 +73,7 @@ import {
   zoomOffset,
 } from "./viewerMath";
 import { VideoPlayer } from "./VideoPlayer";
-import { clearLoupeZoomRequest, loupeZoomRequested } from "./zoomRequest";
+import { clearLoupeZoomRequest, takeLoupeZoomRequest } from "./zoomRequest";
 import "./viewer.css";
 
 /** 一時的な知らせ（等倍表示を使えない理由など）を出しておく時間（ミリ秒。仮置き）。 */
@@ -422,11 +422,14 @@ function PhotoView(props: {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [zoom.kind]);
 
-  // グリッドの Z で開いた: 写真の中央を等倍にする（zoomRequest.ts）。
+  // グリッドの Z で開いた: 写真の中央を等倍にする（zoomRequest.ts。頼みは 1 回だけ受け取る）。受け取ったことは
+  // この面が覚える（開発時の StrictMode は effect を 2 回動かし、1 回めの等倍の準備を後始末で捨てるため）。
   const startZoomRef = useRef(startZoom);
   startZoomRef.current = startZoom;
+  const zoomOnOpen = useRef(false);
   useEffect(() => {
-    if (loupeZoomRequested(id)) startZoomRef.current(0.5, 0.5);
+    if (takeLoupeZoomRequest(id)) zoomOnOpen.current = true;
+    if (zoomOnOpen.current) startZoomRef.current(0.5, 0.5);
   }, [id]);
 
   const hover = useRef<{ u: number; v: number } | null>(null);

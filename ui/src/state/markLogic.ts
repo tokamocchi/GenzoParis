@@ -49,6 +49,18 @@ export function editOf(kind: MarkKind, marks: readonly VariantMarks[], next: (m:
   return before.size > 0 ? { kind, before, after } : null;
 }
 
+/** 変更のうち、写真 `ids` の分だけ（途中まで書けた変更を履歴に積むため）。1 枚もなければ null。 */
+export function partOf(edit: MarkEdit, ids: readonly VariantId[]): MarkEdit | null {
+  const before = new Map<VariantId, MarkValue>();
+  const after = new Map<VariantId, MarkValue>();
+  for (const id of ids) {
+    if (!edit.before.has(id)) continue;
+    before.set(id, edit.before.get(id) as MarkValue);
+    after.set(id, edit.after.get(id) as MarkValue);
+  }
+  return before.size > 0 ? { kind: edit.kind, before, after } : null;
+}
+
 /** 値ごとに写真をまとめる（同じ値の写真を 1 回の書き込みにする。値が最初に出た順）。 */
 export function groupByValue(values: ReadonlyMap<VariantId, MarkValue>): { value: MarkValue; ids: VariantId[] }[] {
   const groups = new Map<MarkValue, VariantId[]>();

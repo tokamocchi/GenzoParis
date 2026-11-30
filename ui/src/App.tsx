@@ -96,10 +96,11 @@ async function boot(setFatal: (m: string) => void): Promise<void> {
  * 進む。ルーペ・現像・グリッド（1 枚だけを選んでいるとき）は state/app.ts が進める。選別表示では作業中の写真を
  * 次の枠へ移す。比較表示では進まない（候補を替えるのは ← →）。
  */
-function andNext(run: (opts: { advance: true }) => Promise<void>): () => void {
+function andNext(run: (opts: { advance: true }) => Promise<boolean | undefined>): () => void {
   return () => {
-    void run({ advance: true }).then(() => {
-      if (appStore.get().mode === "survey") stepSurvey(1);
+    void run({ advance: true }).then((ok) => {
+      // 書けなかったときは進まない（印の付いていない写真を飛ばさないように）。
+      if (ok && appStore.get().mode === "survey") stepSurvey(1);
     });
   };
 }

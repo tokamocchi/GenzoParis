@@ -49,6 +49,7 @@ import {
   type MarkValue,
   editOf,
   groupByValue,
+  partOf,
   steppedRating,
 } from "./markLogic";
 import { type CatalogChangeSet, searchCache, thumbRevs } from "./search";
@@ -986,11 +987,14 @@ let markQueue: Promise<void> = Promise.resolve();
  * 選別の操作を列に入れる（`run` は自分の番が来てから対象を決める）。列に入れた後でカタログを切り替えたら
  * 行わない（新しいカタログの選択に、前のカタログで押した操作を付けないように）。
  */
-function enqueueMark(run: () => Promise<void>): Promise<void> {
+function enqueueMark<T>(run: () => Promise<T>): Promise<T | undefined> {
   const session = catalogSession;
-  const guarded = () => (session === catalogSession ? run() : Promise.resolve());
+  const guarded = (): Promise<T | undefined> => (session === catalogSession ? run() : Promise.resolve(undefined));
   const next = markQueue.then(guarded, guarded);
-  markQueue = next.catch(() => undefined);
+  markQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
   return next;
 }
 
@@ -1033,26 +1037,44 @@ async function writeMark(kind: MarkKind, ids: VariantId[], value: MarkValue): Pr
 
 /**
  * 印を付ける: 変える前の値をコアから読み、書いて、変わった写真を履歴に積む。`next` が関数なら写真ごとの値
- * （評価の上げ下げ。変わる写真だけを値ごとにまとめて書く）、値ならすべての対象にその値を書く。
+ * （評価の上げ下げ。変わる写真だけを値ごとにまとめて書く）、値ならすべての対象にその値を書く。書けたら true
+ * （失敗は知らせて false。「付けて次へ」は書けたときだけ進む）。
+ *
+ * 値ごとの書き込みは別々のコマンドなので、途中で失敗したら、書けた分だけを履歴に積む（書けた分を取り消せる
+ * ように）。
  */
 async function mark(
   kind: MarkKind,
   ids: VariantId[],
   next: MarkValue | ((m: VariantMarks) => MarkValue),
   opts: MarkOptions = {},
-): Promise<void> {
-  if (ids.length === 0) return;
+): Promise<boolean> {
+  if (ids.length === 0) return false;
   try {
     const before = await core.variantMarks(ids);
     const perPhoto = typeof next === "function";
     const edit = editOf(kind, before, perPhoto ? next : () => next);
     if (!perPhoto) await writeMark(kind, ids, next);
-    else if (edit) for (const g of groupByValue(edit.after)) await writeMark(kind, g.ids, g.value);
+    else if (edit) {
+      const written: VariantId[] = [];
+      try {
+        for (const g of groupByValue(edit.after)) {
+          await writeMark(kind, g.ids, g.value);
+          written.push(...g.ids);
+        }
+      } catch (e) {
+        const partial = partOf(edit, written);
+        if (partial) markHistory.push(partial);
+        throw e;
+      }
+    }
     if (edit) markHistory.push(edit);
-    await afterMark(opts.advance);
   } catch (e) {
     reportError(e, `${MARK_LABEL[kind]}を変えられません`);
+    return false;
   }
+  await afterMark(opts.advance);
+  return true;
 }
 
 /** 履歴の変更を書き戻す（取り消しなら前の値、やり直しなら後の値）。 */
