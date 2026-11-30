@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { FrameInfo } from "../api/types";
 import { regionFor } from "../state/region";
 import {
+  LOUPE_DOUBLE_CLICK_MS,
   MAX_FILMSTRIP_SCROLL_PX,
   MAX_REGION_PIXELS,
   L1_SETTLE_MS,
@@ -14,6 +15,7 @@ import {
   formatCodec,
   formatFps,
   formatResolution,
+  isSecondClick,
   keepVisibleOffset,
   l1RequestDelay,
   limitRegion,
@@ -425,5 +427,20 @@ describe("書式", () => {
   it("解像度", () => {
     expect(formatResolution(3840, 2160)).toBe("3840 × 2160");
     expect(formatResolution(null, 2160)).toBe("—");
+  });
+});
+
+describe("isSecondClick", () => {
+  const a = { t: 1000, x: 100, y: 100 };
+  it("前のクリックがなければ 1 回め", () => {
+    expect(isSecondClick(null, a)).toBe(false);
+  });
+  it("待ちの間に近くで押せば 2 回め", () => {
+    expect(isSecondClick(a, { t: 1000 + LOUPE_DOUBLE_CLICK_MS, x: 103, y: 102 })).toBe(true);
+  });
+  it("待ちを過ぎた・離れた・時刻が戻ったら 1 回め", () => {
+    expect(isSecondClick(a, { t: 1001 + LOUPE_DOUBLE_CLICK_MS, x: 100, y: 100 })).toBe(false);
+    expect(isSecondClick(a, { t: 1100, x: 130, y: 100 })).toBe(false);
+    expect(isSecondClick(a, { t: 900, x: 100, y: 100 })).toBe(false);
   });
 });
