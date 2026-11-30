@@ -10,6 +10,7 @@
 //! | `genzo://localhost/scrub/{variant_id}/{index}` / `http://genzo.localhost/scrub/...` | 動画のスクラブ表示のフレーム（VID-05。JPEG。`index` は 0 から genzo-api の `SCRUB_FRAMES` − 1。利用者の ffmpeg で作る。作っている間のほかの要求は 503） |
 //! | `genzo://localhost/import-thumb/{scan_id}/{index}` / `http://genzo.localhost/import-thumb/...` | 取り込む前の選択の、取り込み元のファイルのサムネイル（JPEG。コアが覚えている走査の結果の番号で指定する。パスは受け取らない。genzo-api の `Core::import_source_thumbnail`） |
 //! | `genzo://localhost/import-tiny/{scan_id}/{index}` / `http://genzo.localhost/import-tiny/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの小さなサムネイル（JPEG。長辺 160 まで。カメラが埋め込んだ小さな画像を使う。番号で指定する。先に出して、import-thumb に差し替える） |
+//! | `genzo://localhost/import-scrub/{scan_id}/{index}/{frame}` / `http://genzo.localhost/import-scrub/...` | 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。JPEG。番号で指定する。パスは受け取らない。`frame` は 0 から genzo-api の `SCRUB_FRAMES` − 1。作っている間のほかの要求は 503。genzo-api の `Core::import_source_scrub_frame`） |
 //! | `genzo://localhost/import-preview/{scan_id}/{index}` / `http://genzo.localhost/import-preview/...` | 取り込みの選別画面（IMP-10）の、取り込み元のファイルの大きいプレビュー（JPEG。長辺 2560。番号で指定する。パスは受け取らない） |
 //!
 //! 動画（[`reply_media`]）:
@@ -198,6 +199,15 @@ pub enum Route {
         /// 一覧の中の番号。
         index: u32,
     },
+    /// 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（走査の番号・一覧の中の番号・フレームの番号）。
+    ImportScrub {
+        /// 走査の番号。
+        scan_id: u64,
+        /// 一覧の中の番号。
+        index: u32,
+        /// フレームの番号。
+        frame: u32,
+    },
     /// 地図のタイル（ズーム `z` の `(x, y)`。オンラインの地図が有効なときだけ。カタログによらない）。
     Tile {
         /// ズーム。
@@ -223,6 +233,17 @@ pub fn parse(path: &str) -> Option<Route> {
         return (parts.next().is_none() && id > 0).then_some(Route::Scrub {
             id: VariantId::new(id),
             index,
+        });
+    }
+    if kind == "import-scrub" {
+        let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+        let scan_id = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        let index = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        let frame = parts.next().filter(|s| digits(s))?.parse().ok()?;
+        return parts.next().is_none().then_some(Route::ImportScrub {
+            scan_id,
+            index,
+            frame,
         });
     }
     if kind == "import-thumb" || kind == "import-tiny" || kind == "import-preview" {
@@ -621,6 +642,19 @@ pub fn reply(state: &AppState, path: &str, rev: Option<&str>) -> Reply {
                 Reply::empty(error_status(&e))
             }
         },
+        Route::ImportScrub {
+            scan_id,
+            index,
+            frame,
+        } => match core.import_source_scrub_frame(scan_id, index, frame) {
+            Ok(jpeg) => Reply::import_jpeg(jpeg.as_ref().clone()),
+            // ほかのフレームを作っている間（取り消し扱い）は、後で頼み直してもらう。
+            Err(e) if e.is_cancelled() => Reply::empty(503),
+            Err(e) => {
+                tracing::debug!(%e, scan_id, index, frame, "取り込み元のスクラブ表示のフレームを返せない");
+                Reply::empty(error_status(&e))
+            }
+        },
         Route::Video(_) | Route::VideoProxy(_) | Route::Tile { .. } => {
             unreachable!("上で返した")
         }
@@ -843,6 +877,17 @@ mod tests {
         assert_eq!(parse("/import-preview/3"), None);
         assert_eq!(parse("/import-preview/3/-1"), None);
         assert_eq!(parse("/import-preview/3/1/2"), None);
+        assert_eq!(
+            parse("/import-scrub/3/12/9"),
+            Some(Route::ImportScrub {
+                scan_id: 3,
+                index: 12,
+                frame: 9
+            })
+        );
+        assert_eq!(parse("/import-scrub/3/12"), None);
+        assert_eq!(parse("/import-scrub/3/12/-1"), None);
+        assert_eq!(parse("/import-scrub/3/12/1/2"), None);
         assert_eq!(parse("/import-thumb/3"), None);
         assert_eq!(parse("/import-thumb/3/1/2"), None);
         assert_eq!(parse("/import-thumb/3/-1"), None);

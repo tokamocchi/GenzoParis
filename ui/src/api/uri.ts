@@ -47,6 +47,14 @@ export function importPreviewUrl(scanId: number, index: number): string {
   return `${base()}/import-preview/${scanId}/${index}`;
 }
 
+/**
+ * 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。`frame` は 0 から SCRUB_FRAMES − 1。
+ * 走査の番号と一覧の中の番号で指定する。genzo-app の protocol.rs の import-scrub）。
+ */
+export function importScrubUrl(scanId: number, index: number, frame: number): string {
+  return `${base()}/import-scrub/${scanId}/${index}/${frame}`;
+}
+
 /** 動画のスクラブ表示のフレーム（VID-05。`index` は 0 から SCRUB_FRAMES − 1。genzo-app の protocol.rs の scrub）。 */
 export function scrubUrl(id: VariantId, index: number): string {
   return `${base()}/scrub/${id}/${index}`;

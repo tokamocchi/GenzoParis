@@ -21,7 +21,7 @@
 // 「参照…」「追加…」で OS のフォルダの選択から選んだものはフォルダなので、確かめない。
 
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type MouseEvent, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import * as appApi from "../api/app";
 import * as core from "../api/core";
@@ -36,7 +36,7 @@ import type {
   ImportSourceScan,
   NamePreview,
 } from "../api/types";
-import { importPreviewUrl, importThumbUrl, importTinyUrl } from "../api/uri";
+import { importPreviewUrl, importScrubUrl, importThumbUrl, importTinyUrl } from "../api/uri";
 import { Icon } from "../components/Icon";
 import { formatBytes, formatDuration } from "../format";
 import { isTyping } from "../keyboard";
@@ -112,6 +112,7 @@ import {
   withBursts,
   countsAsImport,
 } from "./importReviewLogic";
+import { SCRUB_FRAMES, SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
 import { ImportSettings } from "./ImportSettings";
 import { chooseFolder } from "./native";
 import { ErrorBox } from "./parts";
@@ -362,6 +363,42 @@ function ThumbImage(props: { scanId: number; index: number }) {
   );
 }
 
+/**
+ * 動画のスクラブ表示（VID-05。ライブラリのグリッドと同じ動き）: カーソルを載せて少し待つと、カーソルの左右の
+ * 位置のフレームを重ねて出す。フレームはコアが利用者の ffmpeg で 1 枚ずつ作る（作っている間のほかの要求は 503
+ * で、次にカーソルが動いたときに頼み直す）。
+ */
+function useScrub(enabled: boolean) {
+  const [frame, setFrame] = useState<number | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const hovered = useRef(0);
+  useEffect(
+    () => () => {
+      if (timer.current !== null) clearTimeout(timer.current);
+    },
+    [],
+  );
+  const onMouseMove = (e: MouseEvent<HTMLElement>) => {
+    if (!enabled) return;
+    const box = e.currentTarget.getBoundingClientRect();
+    const index = scrubIndex(e.clientX - box.left, box.width);
+    hovered.current = index;
+    if (frame !== null) setFrame(index);
+    else if (timer.current === null) {
+      timer.current = setTimeout(() => {
+        timer.current = null;
+        setFrame(hovered.current);
+      }, SCRUB_HOVER_DELAY_MS);
+    }
+  };
+  const onMouseLeave = () => {
+    if (timer.current !== null) clearTimeout(timer.current);
+    timer.current = null;
+    setFrame(null);
+  };
+  return { frame: enabled ? frame : null, onMouseMove, onMouseLeave };
+}
+
 /** サムネイルの 1 つ。 */
 const Tile = memo(function Tile(props: {
   scanId: number;
@@ -387,6 +424,7 @@ const Tile = memo(function Tile(props: {
   onBurst: (key: number) => void;
 }) {
   const { item, position, burst } = props;
+  const scrub = useScrub(props.video);
   const cls = `imp-tile${props.selected ? " on" : ""}${props.focused ? " focus" : ""}${props.imported ? " imported" : ""}${burst?.folded ? " folded" : ""}`;
   return (
     <div
@@ -399,8 +437,27 @@ const Tile = memo(function Tile(props: {
       }}
       onDoubleClick={() => props.onOpen(position)}
     >
-      <div className="imp-tile-img">
+      <div className="imp-tile-img" onMouseMove={scrub.onMouseMove} onMouseLeave={scrub.onMouseLeave}>
         <ThumbImage scanId={props.scanId} index={item.primary} />
+        {scrub.frame !== null && (
+          <img
+            className="imp-scrub"
+            src={importScrubUrl(props.scanId, item.primary, scrub.frame)}
+            alt=""
+            decoding="async"
+            draggable={false}
+            // ffmpeg がない・ほかのフレームを作っている間は出ない（サムネイルのまま）。
+            onError={(e) => {
+              e.currentTarget.style.visibility = "hidden";
+            }}
+            onLoad={(e) => {
+              e.currentTarget.style.visibility = "visible";
+            }}
+          />
+        )}
+        {scrub.frame !== null && (
+          <span className="imp-scrub-bar" style={{ width: `${((scrub.frame + 1) / SCRUB_FRAMES) * 100}%` }} />
+        )}
         <input
           type="checkbox"
           ref={(el) => {

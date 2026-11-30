@@ -13,6 +13,8 @@
 //!   保存しない（アプリを開き直すと、カーソルを載せたときに作り直す）。
 //! - 1 度に 1 枚だけ作る（ffmpeg のプロセスを並べない）。作っている間のほかの要求は、待たずに
 //!   [`ApiError::Cancelled`]（画面は、次にカーソルが動いたときに頼み直す）。
+//! - 取り込む前の選択の、取り込み元の動画にも使う（[`Core::import_source_scrub_frame`]。`import_scan`）。
+//!   キャッシュと「1 度に 1 枚」は、カタログの動画と分け合う。
 //!
 //! # 静止画の切り出し（[`Core::extract_video_frame`]）
 //!
@@ -60,8 +62,15 @@ pub const MAX_SCRUB_CACHE_FRAMES: usize = 400;
 /// 切り出す静止画の JPEG の品質（**仮置き**: 95）。
 pub const STILL_JPEG_QUALITY: u8 = 95;
 
-/// スクラブ表示のフレームの鍵（ファイル・リビジョン・フレームの番号）。
-type ScrubKey = (FileId, u32, u32);
+/// スクラブ表示のフレームの鍵。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ScrubKey {
+    /// カタログの動画（ファイル・リビジョン・フレームの番号）。
+    Catalog(FileId, u32, u32),
+    /// 取り込む前の選択の、取り込み元の動画（走査の番号・一覧の中の番号・フレームの番号）。走査の番号は走査ごとに
+    /// 変わるので、走査し直せば作り直す。
+    Source(u64, u32, u32),
+}
 
 /// スクラブ表示のフレームのキャッシュ（新しいものを後ろに置く）。
 #[derive(Default)]
@@ -70,7 +79,7 @@ pub(crate) struct ScrubCache {
 }
 
 impl ScrubCache {
-    fn get(&mut self, key: ScrubKey) -> Option<Arc<Vec<u8>>> {
+    pub(crate) fn get(&mut self, key: ScrubKey) -> Option<Arc<Vec<u8>>> {
         let at = self.frames.iter().position(|(k, _)| *k == key)?;
         // 使ったものを後ろへ（古いものから捨てるため）。
         let entry = self.frames.remove(at)?;
@@ -79,7 +88,7 @@ impl ScrubCache {
         Some(jpeg)
     }
 
-    fn put(&mut self, key: ScrubKey, jpeg: Arc<Vec<u8>>) {
+    pub(crate) fn put(&mut self, key: ScrubKey, jpeg: Arc<Vec<u8>>) {
         self.frames.retain(|(k, _)| *k != key);
         self.frames.push_back((key, jpeg));
         while self.frames.len() > MAX_SCRUB_CACHE_FRAMES {
@@ -120,7 +129,7 @@ fn media_err(e: MediaError) -> ApiError {
 }
 
 /// ffmpeg・ffprobe（なければ、使えない理由）。
-fn tools(inner: &Inner) -> Result<FfmpegTools, ApiError> {
+pub(crate) fn tools(inner: &Inner) -> Result<FfmpegTools, ApiError> {
     crate::playback::ffmpeg_tools(&inner.config)
         .filter(FfmpegTools::is_available)
         .ok_or_else(|| {
@@ -150,6 +159,41 @@ fn located_video(
     };
     let path = file.path.clone().ok_or_else(|| missing(&file))?;
     Ok((file, path))
+}
+
+/// スクラブ表示の `index` 番目のフレーム（長辺 320 の JPEG。モジュールの doc）。動画を ffprobe で調べて長さを
+/// 求め、その区間の真ん中のフレームを ffmpeg で取り出す。
+pub(crate) fn scrub_jpeg(
+    tools: &FfmpegTools,
+    path: &Path,
+    index: u32,
+) -> Result<Vec<u8>, ApiError> {
+    let probe = tools.probe(path).map_err(media_err)?;
+    let position = scrub_position_s(probe.metadata.duration_s, index).ok_or_else(|| {
+        ApiError::InvalidArgument(
+            "動画の長さが分からないため、先頭のフレームだけを出せます".to_owned(),
+        )
+    })?;
+    // その位置にフレームがなければ（最後の区間の真ん中が最後のフレームより後ろの短い動画・長さの記録が実際より
+    // 長い動画）、1 フレーム分だけ前で試し直す（フレームレートが分からなければ 30 fps とみなす）。
+    let pixels = match frame_at(tools, path, &probe, position) {
+        Err(ApiError::InvalidArgument(_)) if position > 0.0 => {
+            let step = probe
+                .metadata
+                .fps
+                .filter(|f| f.is_finite() && *f > 0.0)
+                .map_or(1.0 / 30.0, |f| 1.0 / f);
+            frame_at(tools, path, &probe, (position - step).max(0.0))?
+        }
+        other => other?,
+    };
+    let srgb = genzo_color::IccProfile::standard(genzo_color::StandardProfile::Srgb)
+        .map_err(|e| ApiError::Internal(format!("sRGB のプロファイルを作れません: {e}")))?;
+    Ok(
+        render_cache_jpeg(&pixels, &srgb, genzo_model::Orientation::Normal, SCRUB_SPEC)
+            .map_err(media_err)?
+            .bytes,
+    )
 }
 
 /// `position_s` 秒のフレーム（8bit の RGB）。その位置にフレームがなければ [`ApiError::InvalidArgument`]。
@@ -271,7 +315,7 @@ impl Core {
             )));
         }
         let file = crate::playback::video_file(inner, variant_id)?;
-        let key = (file.file_id, file.revision, index);
+        let key = ScrubKey::Catalog(file.file_id, file.revision, index);
         if let Some(jpeg) = inner.scrub.cache.lock().get(key) {
             return Ok(jpeg);
         }
@@ -281,25 +325,11 @@ impl Core {
         };
         let tools = tools(inner)?;
         let (file, path) = located_video(inner, variant_id)?;
-        let probe = tools.probe(&path).map_err(media_err)?;
-        let position = scrub_position_s(probe.metadata.duration_s, index).ok_or_else(|| {
-            ApiError::InvalidArgument(
-                "動画の長さが分からないため、先頭のフレームだけを出せます".to_owned(),
-            )
-        })?;
-        let pixels = frame_at(&tools, &path, &probe, position)?;
-        let srgb = genzo_color::IccProfile::standard(genzo_color::StandardProfile::Srgb)
-            .map_err(|e| ApiError::Internal(format!("sRGB のプロファイルを作れません: {e}")))?;
-        let jpeg = Arc::new(
-            render_cache_jpeg(&pixels, &srgb, genzo_model::Orientation::Normal, SCRUB_SPEC)
-                .map_err(media_err)?
-                .bytes,
+        let jpeg = Arc::new(scrub_jpeg(&tools, &path, index)?);
+        inner.scrub.cache.lock().put(
+            ScrubKey::Catalog(file.file_id, file.revision, index),
+            Arc::clone(&jpeg),
         );
-        inner
-            .scrub
-            .cache
-            .lock()
-            .put((file.file_id, file.revision, index), Arc::clone(&jpeg));
         Ok(jpeg)
     }
 
@@ -373,7 +403,7 @@ mod tests {
     #[test]
     fn scrub_cache_forgets_the_least_recently_used() {
         let mut c = ScrubCache::default();
-        let key = |n: u32| (FileId::new(1), 1, n);
+        let key = |n: u32| ScrubKey::Catalog(FileId::new(1), 1, n);
         for n in 0..MAX_SCRUB_CACHE_FRAMES as u32 {
             c.put(key(n), Arc::new(vec![n as u8]));
         }
@@ -384,5 +414,19 @@ mod tests {
         assert!(c.get(key(1)).is_none());
         assert!(c.get(key(9999)).is_some());
         assert_eq!(c.frames.len(), MAX_SCRUB_CACHE_FRAMES);
+    }
+
+    #[test]
+    fn scrub_cache_keeps_catalog_and_import_source_frames_apart() {
+        let mut c = ScrubCache::default();
+        c.put(ScrubKey::Catalog(FileId::new(3), 1, 2), Arc::new(vec![1]));
+        c.put(ScrubKey::Source(3, 1, 2), Arc::new(vec![2]));
+        assert_eq!(
+            *c.get(ScrubKey::Catalog(FileId::new(3), 1, 2)).unwrap(),
+            vec![1]
+        );
+        assert_eq!(*c.get(ScrubKey::Source(3, 1, 2)).unwrap(), vec![2]);
+        // 走査し直す（番号が変わる）と、前の走査のフレームは使わない。
+        assert!(c.get(ScrubKey::Source(4, 1, 2)).is_none());
     }
 }

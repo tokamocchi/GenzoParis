@@ -402,3 +402,58 @@ fn scrub_frames_and_still_extraction() {
     );
     core.close().unwrap();
 }
+
+/// 取り込む前の選択の、取り込み元の動画のスクラブ表示（VID-05）。何も登録せず、元のフォルダも変えない。ffmpeg が
+/// なければ、使えない理由を返すことだけを確かめる。
+#[test]
+fn scrub_frames_of_import_sources() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("photo.jpg"), (32, 24), 1, None);
+    let has_video = make_video(&env.photos.join("clip.mp4"), "2024-05-01T03:00:00Z");
+    let core = env.open();
+    let scan = core
+        .scan_import_sources(std::slice::from_ref(&env.photos), true)
+        .unwrap();
+    let at = |n: &str| scan.files.iter().find(|f| f.name == n).map(|f| f.index);
+    // 写真・範囲の外のフレームの番号は断り、古い走査・範囲の外の番号は見つからない（ffmpeg の有無によらない）。
+    assert!(matches!(
+        core.import_source_scrub_frame(scan.scan_id, at("photo.jpg").unwrap(), 0),
+        Err(ApiError::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        core.import_source_scrub_frame(scan.scan_id, 999, 0),
+        Err(ApiError::NotFound(_))
+    ));
+    assert!(matches!(
+        core.import_source_scrub_frame(scan.scan_id + 1, 0, 0),
+        Err(ApiError::NotFound(_))
+    ));
+    if !has_video {
+        core.close().unwrap();
+        return;
+    }
+    let video = at("clip.mp4").unwrap();
+    assert!(matches!(
+        core.import_source_scrub_frame(scan.scan_id, video, genzo_api::SCRUB_FRAMES),
+        Err(ApiError::InvalidArgument(_))
+    ));
+    let before = hashes(&env.photos);
+    let first = core
+        .import_source_scrub_frame(scan.scan_id, video, 0)
+        .unwrap();
+    assert_eq!(&first[..2], [0xFF, 0xD8]);
+    let last = core
+        .import_source_scrub_frame(scan.scan_id, video, genzo_api::SCRUB_FRAMES - 1)
+        .unwrap();
+    assert_eq!(&last[..2], [0xFF, 0xD8]);
+    // 2 回目はメモリから（同じバイト列）。
+    assert!(std::sync::Arc::ptr_eq(
+        &first,
+        &core
+            .import_source_scrub_frame(scan.scan_id, video, 0)
+            .unwrap()
+    ));
+    assert_eq!(hashes(&env.photos), before, "元のフォルダは変えない");
+    assert!(all_items(&core).is_empty(), "何も登録しない");
+    core.close().unwrap();
+}
