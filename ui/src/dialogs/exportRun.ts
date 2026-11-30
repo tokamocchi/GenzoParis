@@ -122,14 +122,23 @@ export async function exportWithPreset(variantIds: VariantId[], preset: PresetIn
   }
   try {
     let destDir = settings.destination;
+    // 書き出し先のないプリセットのために、その場で選んだフォルダ。
+    let picked: string | null = null;
     if (destDir === null) {
       // 書き出し先のないプリセット: その場で選ぶ（最初の場所は、最近使った書き出し先）。取り消したら何もしない。
-      destDir = await chooseFolder(`「${preset.name}」の書き出し先のフォルダを選ぶ`, recentDestinations()[0] ?? null);
-      if (destDir === null) return;
+      picked = await chooseFolder(`「${preset.name}」の書き出し先のフォルダを選ぶ`, recentDestinations()[0] ?? null);
+      if (picked === null) return;
+      destDir = picked;
     }
     const form = formForPreset(settings, defaultColorSpace(), destDir);
     if (!requestFromForm(form)) {
-      actions.openDialog({ kind: "export", variantIds, presetId: preset.id });
+      // 選んだフォルダは、ダイアログの書き出し先に引き継ぐ（前回の書き出し先に戻さない。PR #39 の Codex の指摘）。
+      actions.openDialog({
+        kind: "export",
+        variantIds,
+        presetId: preset.id,
+        ...(picked === null ? {} : { destDir: picked }),
+      });
       actions.notify(
         "info",
         `書き出しプリセット「${preset.name}」だけでは書き出せないため、書き出しのダイアログを開きました（赤い説明の項目を直してください）`,

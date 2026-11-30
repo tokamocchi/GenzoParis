@@ -246,6 +246,12 @@ describe("プリセットで書き出す", () => {
     expect(appStore.get().dialog).toEqual({ kind: "export", variantIds: [5], presetId: web.id });
     expect(exportCommands()).toEqual([]);
     expect(toasts()[0]).toContain("「Web 用」だけでは書き出せない");
+    // 書き出し先のないプリセットで、その場で選んだフォルダは、ダイアログの書き出し先に引き継ぐ（前回の書き出し先に
+    // 戻さない）。
+    picked.folder = "/picked";
+    await exportWithPreset([5], { ...foreign, export: { ...foreign.export!, destination: null } });
+    expect(appStore.get().dialog).toEqual({ kind: "export", variantIds: [5], presetId: web.id, destDir: "/picked" });
+    expect(exportCommands()).toEqual([]);
   });
 
   it("使えないプリセットは知らせるだけ", async () => {

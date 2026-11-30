@@ -247,6 +247,28 @@ describe("ダイアログ", () => {
     expect(html).toContain("書き出したファイルの場所を表示する");
   });
 
+  it("書き出し: その場で選んだ書き出し先で開く（前回の書き出し先にしない。書き出し先のないプリセットを当てても残る）", () => {
+    const [web] = mockExportPresets();
+    const data = new Map<string, string>();
+    (globalThis as { localStorage?: unknown }).localStorage = {
+      getItem: (k: string) => data.get(k) ?? null,
+      setItem: (k: string, v: string) => void data.set(k, String(v)),
+      removeItem: (k: string) => void data.delete(k),
+    };
+    data.set("genzo.dialogs.export.last", JSON.stringify({ v: 1, form: { destDir: "/前回の場所" }, defaultColorSpace: "srgb" }));
+    presetsStore.set({ export: [{ ...web, export: { ...web.export!, destination: null } }] });
+    try {
+      const html = render(createElement(ExportDialog, { variantIds: [1], presetId: web.id, destDir: "/その場で選んだ場所" }));
+      expect(html).toContain("/その場で選んだ場所");
+      expect(html).not.toContain("/前回の場所");
+      // 指定がなければ、前回の書き出し先。
+      expect(render(createElement(ExportDialog, { variantIds: [1] }))).toContain("/前回の場所");
+    } finally {
+      delete (globalThis as { localStorage?: unknown }).localStorage;
+      presetsStore.set({ export: null });
+    }
+  });
+
   it("書き出し: フォルダ分けをオンにした前回の設定（テンプレート・ひな形・誤りの説明）", () => {
     const data = new Map<string, string>();
     (globalThis as { localStorage?: unknown }).localStorage = {

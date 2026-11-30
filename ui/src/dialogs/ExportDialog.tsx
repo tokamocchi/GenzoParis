@@ -973,10 +973,18 @@ export function ExportDialog(props: {
   variantIds: VariantId[];
   /** 最初に選ぶ書き出しプリセット（EXP-10。プリセットだけでは書き出せなかったときに、選んだ状態で開く）。 */
   presetId?: string;
+  /**
+   * 最初の書き出し先（EXP-10。書き出し先のないプリセットのために、その場で選んだフォルダ。前回の書き出し先の代わりに
+   * 使う。書き出し先のないプリセットを当てても、書き出し先は今の値のままなので、選んだフォルダが残る）。
+   */
+  destDir?: string;
 }) {
   const coreDefault: OutputColorSpace = useApp((s) => s.catalog?.core_settings.default_export_color_space ?? "srgb");
   const presets = usePresets((s) => s.export);
-  const [form, setForm] = useState<ExportForm>(() => restoreExportForm(loadStored(EXPORT_STORE_KEY), coreDefault));
+  const [form, setForm] = useState<ExportForm>(() => {
+    const restored = restoreExportForm(loadStored(EXPORT_STORE_KEY), coreDefault);
+    return props.destDir === undefined ? restored : { ...restored, destDir: props.destDir };
+  });
   const [presetId, setPresetId] = useState<string | null>(
     () => props.presetId ?? restoreExportPresetId(loadStored(EXPORT_STORE_KEY)),
   );
