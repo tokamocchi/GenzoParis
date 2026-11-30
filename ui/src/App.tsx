@@ -91,6 +91,15 @@ async function boot(setFatal: (m: string) => void): Promise<void> {
  * 全体のショートカット（グリッドの矢印キーは Grid、比較表示・選別表示の矢印キーは CompareView・SurveyView が
  * 受け持つ）。
  */
+/**
+ * 付けて次へ（Shift を押しながらの評価・フラグ・カラーラベルのキー）: 「自動で次へ」が切でも、付けたら次の写真へ
+ * 進む（state/app.ts の afterMark。ルーペ・現像・グリッド（1 枚だけを選んでいるとき）は次の写真へ、選別表示では
+ * 次の枠へ。比較表示では進まない。書けなかったとき・待つ間に別の写真へ移ったときも進まない）。
+ */
+function andNext(run: (opts: { advance: true }) => Promise<unknown>): () => void {
+  return () => void run({ advance: true });
+}
+
 function useGlobalHotkeys(enabled: boolean) {
   const mode = useApp((s) => s.mode);
   useHotkeys(
@@ -121,6 +130,27 @@ function useGlobalHotkeys(enabled: boolean) {
       "7": () => actions.toggleColorLabel("yellow"),
       "8": () => actions.toggleColorLabel("green"),
       "9": () => actions.toggleColorLabel("blue"),
+      // 付けて次へ（Shift）。
+      "shift+0": andNext((o) => actions.setRating(0, o)),
+      "shift+1": andNext((o) => actions.setRating(1, o)),
+      "shift+2": andNext((o) => actions.setRating(2, o)),
+      "shift+3": andNext((o) => actions.setRating(3, o)),
+      "shift+4": andNext((o) => actions.setRating(4, o)),
+      "shift+5": andNext((o) => actions.setRating(5, o)),
+      "shift+p": andNext((o) => actions.setFlag(1, o)),
+      "shift+x": andNext((o) => actions.setFlag(-1, o)),
+      "shift+u": andNext((o) => actions.setFlag(0, o)),
+      "shift+6": andNext((o) => actions.toggleColorLabel("red", o)),
+      "shift+7": andNext((o) => actions.toggleColorLabel("yellow", o)),
+      "shift+8": andNext((o) => actions.toggleColorLabel("green", o)),
+      "shift+9": andNext((o) => actions.toggleColorLabel("blue", o)),
+      // 評価の上げ下げ。現像の画面では [ ] がブラシ・スポット修正の大きさなので、使わない。
+      ...(mode !== "develop"
+        ? {
+            "]": () => actions.stepRating(1),
+            "[": () => actions.stepRating(-1),
+          }
+        : {}),
       ...(mode === "loupe" || mode === "map" || mode === "develop"
         ? {
             ArrowLeft: () => actions.moveSelection(-1),
@@ -182,7 +212,7 @@ function useGlobalHotkeys(enabled: boolean) {
       F2: () => {
         if (appStore.get().mode !== "develop") openRenameFiles();
       },
-      // 現像設定のコピー・貼り付け（DEV-30）と Undo / Redo（DEV-27）
+      // 現像設定のコピー・貼り付け（DEV-30）と Undo / Redo（DEV-27・選別の印は LIB-05）
       "mod+shift+c": async () => {
         const id = appStore.get().selection.current;
         if (id === null) return;
@@ -200,14 +230,18 @@ function useGlobalHotkeys(enabled: boolean) {
         }
         if (targets.length > 0) actions.openDialog({ kind: "paste_settings", targets });
       },
+      // 現像の画面では現像の Undo / Redo、ほかの画面では選別の印（評価・フラグ・カラーラベル）の取り消し・やり直し。
       "mod+z": () => {
         if (appStore.get().mode === "develop") void undo();
+        else void actions.undoMark();
       },
       "mod+shift+z": () => {
         if (appStore.get().mode === "develop") void redo();
+        else void actions.redoMark();
       },
       "mod+y": () => {
         if (appStore.get().mode === "develop") void redo();
+        else void actions.redoMark();
       },
     },
     enabled,

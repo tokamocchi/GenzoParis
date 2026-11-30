@@ -1644,6 +1644,14 @@ export interface ShownVariants {
   variant_ids: VariantId[];
 }
 
+/** 写真の選別の印（variant_marks。評価・フラグ・カラーラベル）。 */
+export interface VariantMarks {
+  variant_id: VariantId;
+  rating: Rating;
+  flag: Flag;
+  color_label: ColorLabel | null;
+}
+
 export interface FileInfo {
   file_id: FileId;
   role: FileRole;
@@ -2331,6 +2339,7 @@ export type Command =
   | { type: "range"; generation: number; start: number; len: number }
   | { type: "index_of"; variant_id: VariantId }
   | { type: "shown_variants"; variant_ids: VariantId[] }
+  | { type: "variant_marks"; variant_ids: VariantId[] }
   | { type: "set_rating"; variant_ids: VariantId[]; rating: Rating }
   | { type: "set_flag"; variant_ids: VariantId[]; flag: Flag }
   | { type: "set_color_label"; variant_ids: VariantId[]; label: ColorLabel | null }
@@ -2543,6 +2552,7 @@ export type Response =
   | ({ type: "range" } & RangeResult)
   | ({ type: "index_of" } & IndexOf)
   | ({ type: "shown_variants" } & ShownVariants)
+  | { type: "variant_marks"; marks: VariantMarks[] }
   | { type: "updated"; count: number }
   | ({ type: "pasted" } & PasteReport)
   | ({ type: "details" } & VariantDetails)

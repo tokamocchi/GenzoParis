@@ -101,7 +101,49 @@ impl AssetRecord {
     }
 }
 
+/// 選別の印（評価・フラグ・カラーラベル。[`Catalog::marks_of_variants`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct VariantMarks {
+    /// variant。
+    pub variant_id: VariantId,
+    /// 評価。
+    pub rating: Rating,
+    /// フラグ。
+    pub flag: Flag,
+    /// カラーラベル。
+    pub color_label: Option<ColorLabel>,
+}
+
 impl Catalog {
+    /// 選別の印（評価・フラグ・カラーラベル）を、`variant_ids` と同じ順で返す（変える前の値を覚えて、後で
+    /// 元に戻すため）。存在しない id は飛ばす。同じ id を並べれば、その数だけ返す。
+    pub fn marks_of_variants(&self, variant_ids: &[VariantId]) -> Result<Vec<VariantMarks>> {
+        if variant_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT v.id, v.rating, v.flag, v.color_label
+             FROM json_each(?1) j
+             JOIN variant v ON v.id = j.value
+             ORDER BY j.key",
+        )?;
+        let mut rows = stmt.query([ids_to_json(variant_ids)])?;
+        let mut out = Vec::with_capacity(variant_ids.len());
+        while let Some(row) = rows.next()? {
+            let rating: i64 = row.get(1)?;
+            let flag: i64 = row.get(2)?;
+            let color_label: Option<String> = row.get(3)?;
+            out.push(VariantMarks {
+                variant_id: VariantId::new(row.get(0)?),
+                rating: Rating::try_from(rating)
+                    .map_err(|e| CatalogError::Corrupt(e.to_string()))?,
+                flag: Flag::try_from(flag).map_err(|e| CatalogError::Corrupt(e.to_string()))?,
+                color_label: color_label.as_deref().map(parse_enum).transpose()?,
+            });
+        }
+        Ok(out)
+    }
+
     /// 評価を一括で変更する（1 つのトランザクション）。変更した variant の数を返す。
     pub fn set_rating(&mut self, variant_ids: &[VariantId], rating: Rating) -> Result<usize> {
         self.update_variants(variant_ids, "rating", i64::from(rating).into())

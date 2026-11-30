@@ -81,6 +81,11 @@ beforeEach(async () => {
         const i = order.indexOf(c.variant_id as number);
         return { type: "index_of", generation, index: i >= 0 ? i : null };
       }
+      case "variant_marks":
+        return {
+          type: "variant_marks",
+          marks: (c.variant_ids as number[]).map((id) => ({ variant_id: id, rating: 0, flag: 0, color_label: null })),
+        };
       case "shown_variants":
         return {
           type: "shown_variants",
@@ -262,6 +267,14 @@ describe("選別表示（N）", () => {
     await settle();
     expect(selection().ids).toEqual([11]);
     expect(removeSurveyPhoto(11)).toBe(false);
+  });
+
+  it("付けて次へ（Shift を押しながらのキー）は、作業中の写真を次の枠へ移す", async () => {
+    actions.setAutoAdvance(false);
+    await actions.setFlag(1, { advance: true });
+    await settle();
+    expect(commands("set_flag").at(-1)).toEqual({ type: "set_flag", variant_ids: [13], flag: 1 });
+    expect(selection().current).toBe(15);
   });
 
   it("評価は作業中の写真に付き、「自動で次へ」でも進まない", async () => {

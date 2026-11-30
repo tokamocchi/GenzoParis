@@ -35,11 +35,23 @@ import type {
   SearchSort,
   SnapshotId,
   VariantId,
+  VariantMarks,
   VariantSummary,
 } from "../api/types";
 import { describeImportReport } from "../dialogs/importLogic";
 import { notifyResult } from "../dialogs/resultLog";
 import { describeCheckJob } from "../library/fileOpsLogic";
+import {
+  MARK_LABEL,
+  type MarkEdit,
+  MarkHistory,
+  type MarkKind,
+  type MarkValue,
+  editOf,
+  groupByValue,
+  partOf,
+  steppedRating,
+} from "./markLogic";
 import { type CatalogChangeSet, searchCache, thumbRevs } from "./search";
 import { createStore, useStore } from "./store";
 
@@ -975,19 +987,148 @@ let markQueue: Promise<void> = Promise.resolve();
  * 選別の操作を列に入れる（`run` は自分の番が来てから対象を決める）。列に入れた後でカタログを切り替えたら
  * 行わない（新しいカタログの選択に、前のカタログで押した操作を付けないように）。
  */
-function enqueueMark(run: () => Promise<void>): Promise<void> {
+function enqueueMark<T>(run: () => Promise<T>): Promise<T | undefined> {
   const session = catalogSession;
-  const guarded = () => (session === catalogSession ? run() : Promise.resolve());
+  const guarded = (): Promise<T | undefined> => (session === catalogSession ? run() : Promise.resolve(undefined));
   const next = markQueue.then(guarded, guarded);
-  markQueue = next.catch(() => undefined);
+  markQueue = next.then(
+    () => undefined,
+    () => undefined,
+  );
   return next;
 }
 
-async function afterMark(): Promise<void> {
+/** 選別表示で、作業中の写真を次の枠へ移す処理（state/compare.ts が登録する。互いに取り込み合わないように）。 */
+let surveyStep: (() => void) | null = null;
+
+/** 選別表示の「付けて次へ」で使う、次の枠へ移す処理を登録する（state/compare.ts）。 */
+export function registerSurveyStep(step: () => void): void {
+  surveyStep = step;
+}
+
+/**
+ * 印を付けた後: 「自動で次へ」がオンか、`advance`（Shift を押しながらのキー。付けて次へ）なら次の写真へ進む。
+ *
+ * `from` は、印を付け始めたときの表示中の写真。コアの応答を待つ間に利用者が別の写真へ移っていたら進まない
+ * （移った先の、まだ印を付けていない写真を飛ばさないように）。
+ */
+async function afterMark(advance: boolean, from: VariantId | null): Promise<void> {
   const s = appStore.get();
-  // 比較表示・選別表示では次へ進まない（表示中の写真は作業中の面・枠の写真なので。決定事項ログ No.115・116）。
-  if (s.autoAdvance && (s.mode === "loupe" || s.mode === "develop")) await moveSelection(1);
-  else if (s.autoAdvance && selectsMany(s.mode) && s.selection.ids.length <= 1) await moveSelection(1);
+  if (!advance && !s.autoAdvance) return;
+  if (s.selection.current !== from) return;
+  // 比較表示・選別表示では「自動で次へ」は働かない（表示中の写真は作業中の面・枠の写真なので。決定事項ログ
+  // No.115・116）。選別表示の「付けて次へ」は、作業中の写真を次の枠へ移す。比較表示では進まない。
+  if (s.mode === "loupe" || s.mode === "develop") await moveSelection(1);
+  else if (selectsMany(s.mode) && s.selection.ids.length <= 1) await moveSelection(1);
+  else if (s.mode === "survey" && advance) surveyStep?.();
+}
+
+/** 印を付けるときの指定。 */
+export interface MarkOptions {
+  /** 付けたら次の写真へ進む（「自動で次へ」が切でも。Shift を押しながらのキー）。 */
+  advance?: boolean;
+}
+
+/** 選別の印の取り消し・やり直しの履歴（state/markLogic.ts。カタログを開く・閉じると忘れる）。 */
+const markHistory = new MarkHistory();
+
+/** 選別の印の履歴を忘れる（カタログを開く・閉じるとき。テストからも使う）。 */
+export function forgetMarkHistory(): void {
+  markHistory.clear();
+}
+
+/** 今のカタログが、呼んだときのカタログのままかを調べる関数（開く・閉じるたびに catalogSession が増える）。 */
+function sameCatalog(): () => boolean {
+  const session = catalogSession;
+  return () => session === catalogSession;
+}
+
+/** 印を書く（コアの 1 回の書き込み）。 */
+async function writeMark(kind: MarkKind, ids: VariantId[], value: MarkValue): Promise<void> {
+  if (ids.length === 0) return;
+  if (kind === "rating") await core.setRating(ids, value as Rating);
+  else if (kind === "flag") await core.setFlag(ids, value as Flag);
+  else {
+    await core.setColorLabel(ids, value as ColorLabel | null);
+    for (const id of ids) writtenColorLabels.set(id, value as ColorLabel | null);
+  }
+}
+
+/**
+ * 印を付ける: 変える前の値をコアから読み、書いて、変わった写真を履歴に積む。`next` が関数なら写真ごとの値
+ * （評価の上げ下げ。変わる写真だけを値ごとにまとめて書く）、値ならすべての対象にその値を書く。書けたら true
+ * （失敗は知らせて false。「付けて次へ」は書けたときだけ進む）。
+ *
+ * 値ごとの書き込みは別々のコマンドなので、途中で失敗したら、書けた分だけを履歴に積む（書けた分を取り消せる
+ * ように）。
+ */
+async function mark(
+  kind: MarkKind,
+  ids: VariantId[],
+  next: MarkValue | ((m: VariantMarks) => MarkValue),
+  opts: MarkOptions = {},
+): Promise<boolean> {
+  if (ids.length === 0) return false;
+  // コアの応答を待つ間にカタログを閉じた・切り替えたら、そこでやめる（前のカタログの写真の id を新しいカタログに
+  // 書かない・新しいカタログの履歴に前のカタログの変更を積まない）。
+  const live = sameCatalog();
+  const from = appStore.get().selection.current;
+  try {
+    const before = await core.variantMarks(ids);
+    if (!live()) return false;
+    const perPhoto = typeof next === "function";
+    const edit = editOf(kind, before, perPhoto ? next : () => next);
+    if (!perPhoto) await writeMark(kind, ids, next);
+    else if (edit) {
+      const written: VariantId[] = [];
+      try {
+        for (const g of groupByValue(edit.after)) {
+          if (!live()) return false;
+          await writeMark(kind, g.ids, g.value);
+          written.push(...g.ids);
+        }
+      } catch (e) {
+        const partial = partOf(edit, written);
+        if (partial && live()) markHistory.push(partial);
+        throw e;
+      }
+    }
+    if (!live()) return false;
+    if (edit) markHistory.push(edit);
+  } catch (e) {
+    reportError(e, `${MARK_LABEL[kind]}を変えられません`);
+    return false;
+  }
+  await afterMark(opts.advance ?? false, from);
+  return true;
+}
+
+/**
+ * 履歴の変更を書き戻す（取り消しなら前の値、やり直しなら後の値）。すべて書けたら `settle`。値ごとの書き込みは
+ * 別々のコマンドなので、途中で失敗したら、書けた写真を `settlePart` に渡す（履歴を、書けた分と残りに分ける）。
+ */
+async function replayMark(
+  edit: MarkEdit,
+  values: Map<VariantId, MarkValue>,
+  done: string,
+  settle: () => void,
+  settlePart: (written: VariantId[]) => void,
+): Promise<void> {
+  const live = sameCatalog();
+  const written: VariantId[] = [];
+  try {
+    for (const g of groupByValue(values)) {
+      if (!live()) return;
+      await writeMark(edit.kind, g.ids, g.value);
+      written.push(...g.ids);
+    }
+    if (!live()) return;
+    settle();
+    notify("info", `${MARK_LABEL[edit.kind]}の変更を${done}（${values.size.toLocaleString()} 枚）`);
+  } catch (e) {
+    if (live() && written.length > 0) settlePart(written);
+    reportError(e, `${MARK_LABEL[edit.kind]}を変えられません`);
+  }
 }
 
 /**
@@ -1030,17 +1171,6 @@ function loadedColorLabels(ids: readonly VariantId[]): (ColorLabel | null | unde
   return ids.map((id) => found.get(id));
 }
 
-/** カラーラベルを付ける・外す（評価・フラグと同じく、「自動で次へ」がオンなら次の写真へ）。 */
-async function applyColorLabel(ids: VariantId[], label: ColorLabel | null): Promise<void> {
-  if (ids.length === 0) return;
-  try {
-    await core.setColorLabel(ids, label);
-    for (const id of ids) writtenColorLabels.set(id, label);
-    await afterMark();
-  } catch (e) {
-    reportError(e, "カラーラベルを変えられません");
-  }
-}
 
 // ---------------------------------------------------------------------------
 // イベント
@@ -1215,6 +1345,7 @@ function forgetCatalogState(): void {
   if (invalidateTimer !== null) clearTimeout(invalidateTimer);
   invalidateTimer = null;
   thumbRevs.clear();
+  forgetMarkHistory();
 }
 
 /** カタログを開いた後の状態にする。 */
@@ -1524,42 +1655,77 @@ export const actions = {
   targets,
   pasteTargets,
   // 選別（LIB-04・05）
-  setRating(rating: Rating) {
+  setRating(rating: Rating, opts?: MarkOptions) {
+    return enqueueMark(() => mark("rating", targets(), rating, opts));
+  },
+  /** 写真を指定して評価を付ける（選別表示の枠の ★ のクリック。次の写真へは進まない）。 */
+  setRatingOf(ids: VariantId[], rating: Rating) {
     return enqueueMark(async () => {
-      const ids = targets();
       if (ids.length === 0) return;
+      const live = sameCatalog();
       try {
-        await core.setRating(ids, rating);
-        await afterMark();
+        const edit = editOf("rating", await core.variantMarks(ids), () => rating);
+        if (!live()) return;
+        await writeMark("rating", ids, rating);
+        if (edit && live()) markHistory.push(edit);
       } catch (e) {
         reportError(e, "評価を変えられません");
       }
     });
   },
-  setFlag(flag: Flag) {
+  /** 評価を 1 つ上げる・下げる（]・[。写真ごとに今の評価から動かす。★0〜5 の外には動かない）。 */
+  stepRating(delta: 1 | -1) {
+    return enqueueMark(() => mark("rating", targets(), (m) => steppedRating(m.rating, delta)));
+  },
+  setFlag(flag: Flag, opts?: MarkOptions) {
+    return enqueueMark(() => mark("flag", targets(), flag, opts));
+  },
+  setColorLabel(label: ColorLabel | null, opts?: MarkOptions) {
+    return enqueueMark(() => mark("color_label", targets(), label, opts));
+  },
+  /** 直前の選別の印の変更（評価・フラグ・カラーラベル）を取り消す（Ctrl / ⌘ + Z。現像の画面の外）。 */
+  undoMark() {
     return enqueueMark(async () => {
-      const ids = targets();
-      if (ids.length === 0) return;
-      try {
-        await core.setFlag(ids, flag);
-        await afterMark();
-      } catch (e) {
-        reportError(e, "フラグを変えられません");
+      const edit = markHistory.peekUndo();
+      if (!edit) {
+        notify("info", "取り消せる評価・フラグ・カラーラベルの変更がありません");
+        return;
       }
+      await replayMark(
+        edit,
+        edit.before,
+        "取り消しました",
+        () => markHistory.settleUndo(edit),
+        (written) => markHistory.settleUndoPart(edit, written),
+      );
     });
   },
-  setColorLabel(label: ColorLabel | null) {
-    return enqueueMark(() => applyColorLabel(targets(), label));
+  /** 取り消した選別の印の変更をやり直す（Ctrl / ⌘ + Shift + Z・Ctrl / ⌘ + Y）。 */
+  redoMark() {
+    return enqueueMark(async () => {
+      const edit = markHistory.peekRedo();
+      if (!edit) {
+        notify("info", "やり直せる評価・フラグ・カラーラベルの変更がありません");
+        return;
+      }
+      await replayMark(
+        edit,
+        edit.after,
+        "やり直しました",
+        () => markHistory.settleRedo(edit),
+        (written) => markHistory.settleRedoPart(edit, written),
+      );
+    });
   },
   /**
    * カラーラベルのキー（6〜9）: 対象の写真がすべてそのラベルなら外し（なしにする）、そうでなければ付ける
    * （Lightroom と同じ。混在するときは付ける）。今のラベルは読み込み済みの検索結果で調べる（読み込んで
    * いない写真があれば、付ける）。
    */
-  toggleColorLabel(label: ColorLabel) {
+  toggleColorLabel(label: ColorLabel, opts?: MarkOptions) {
     return enqueueMark(() => {
       const ids = targets();
-      return applyColorLabel(ids, nextColorLabel(label, loadedColorLabels(ids)));
+      return mark("color_label", ids, nextColorLabel(label, loadedColorLabels(ids)), opts);
     });
   },
   // 取り込み

@@ -83,6 +83,11 @@ beforeEach(() => {
         const id = c.variant_id as number;
         return { type: "index_of", generation, index: positions.get(id) ?? null };
       }
+      case "variant_marks":
+        return {
+          type: "variant_marks",
+          marks: (c.variant_ids as number[]).map((id) => ({ variant_id: id, rating: 0, flag: 0, color_label: null })),
+        };
       case "shown_variants": {
         const ids = c.variant_ids as number[];
         return { type: "shown_variants", generation, variant_ids: [...new Set(ids.filter((id) => positions.has(id)))] };

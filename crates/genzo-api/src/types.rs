@@ -1213,6 +1213,30 @@ pub struct ShownVariants {
     pub variant_ids: Vec<VariantId>,
 }
 
+/// 写真の選別の印（評価・フラグ・カラーラベル。[`crate::Core::variant_marks`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct VariantMarks {
+    /// variant。
+    pub variant_id: VariantId,
+    /// 評価。
+    pub rating: Rating,
+    /// フラグ。
+    pub flag: Flag,
+    /// カラーラベル（なければ `null`）。
+    pub color_label: Option<ColorLabel>,
+}
+
+impl From<genzo_catalog::VariantMarks> for VariantMarks {
+    fn from(m: genzo_catalog::VariantMarks) -> Self {
+        Self {
+            variant_id: m.variant_id,
+            rating: m.rating,
+            flag: m.flag,
+            color_label: m.color_label,
+        }
+    }
+}
+
 /// variant の詳細（メタデータの表示。LIB-14）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VariantDetails {
