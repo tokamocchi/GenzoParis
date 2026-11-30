@@ -51,8 +51,10 @@ export function importPreviewUrl(scanId: number, index: number): string {
  * 取り込む前の選択の、取り込み元の動画のスクラブ表示のフレーム（VID-05。`frame` は 0 から SCRUB_FRAMES − 1。
  * 走査の番号と一覧の中の番号で指定する。genzo-app の protocol.rs の import-scrub）。
  */
-export function importScrubUrl(scanId: number, index: number, frame: number): string {
-  return `${base()}/import-scrub/${scanId}/${index}/${frame}`;
+export function importScrubUrl(scanId: number, index: number, frame: number, retry = 0): string {
+  // `retry` は頼み直しの回数（同じフレームを WebView に読み直させるだけ。コアは見ない）。
+  const url = `${base()}/import-scrub/${scanId}/${index}/${frame}`;
+  return retry > 0 ? `${url}?retry=${retry}` : url;
 }
 
 /**

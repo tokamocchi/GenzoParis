@@ -363,18 +363,39 @@ function ThumbImage(props: { scanId: number; index: number }) {
   );
 }
 
+/** 取り込み前のスクラブ表示のフレームを読めなかったときに、同じフレームを頼み直す間隔と回数（仮置き）。 */
+const SCRUB_RETRY_MS = 400;
+const SCRUB_MAX_RETRIES = 8;
+
 /**
  * 動画のスクラブ表示（VID-05。ライブラリのグリッドと同じ動き）: カーソルを載せて少し待つと、カーソルの左右の
- * 位置のフレームを重ねて出す。フレームはコアが利用者の ffmpeg で 1 枚ずつ作る（作っている間のほかの要求は 503
- * で、次にカーソルが動いたときに頼み直す）。
+ * 位置のフレームを重ねて出す。フレームはコアが利用者の ffmpeg で 1 枚ずつ作る（作っている間のほかの要求は 503）。
+ * 読めなかったら、カーソルが止まっていても同じフレームを少し待って頼み直す（ffmpeg がないなど直らない失敗で
+ * 頼み続けないよう、回数に上限を付ける）。
  */
 function useScrub(enabled: boolean) {
   const [frame, setFrame] = useState<number | null>(null);
+  const [retry, setRetry] = useState(0);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hovered = useRef(0);
+  /** 今出しているフレーム（読めなかった知らせが、前のフレームのものかを見分ける）。 */
+  const shown = useRef<number | null>(null);
+  const clearRetry = () => {
+    if (retryTimer.current !== null) clearTimeout(retryTimer.current);
+    retryTimer.current = null;
+  };
+  const show = (index: number | null) => {
+    if (index === shown.current) return;
+    shown.current = index;
+    clearRetry();
+    setRetry(0);
+    setFrame(index);
+  };
   useEffect(
     () => () => {
       if (timer.current !== null) clearTimeout(timer.current);
+      if (retryTimer.current !== null) clearTimeout(retryTimer.current);
     },
     [],
   );
@@ -383,20 +404,28 @@ function useScrub(enabled: boolean) {
     const box = e.currentTarget.getBoundingClientRect();
     const index = scrubIndex(e.clientX - box.left, box.width);
     hovered.current = index;
-    if (frame !== null) setFrame(index);
+    if (frame !== null) show(index);
     else if (timer.current === null) {
       timer.current = setTimeout(() => {
         timer.current = null;
-        setFrame(hovered.current);
+        show(hovered.current);
       }, SCRUB_HOVER_DELAY_MS);
     }
   };
   const onMouseLeave = () => {
     if (timer.current !== null) clearTimeout(timer.current);
     timer.current = null;
-    setFrame(null);
+    show(null);
   };
-  return { frame: enabled ? frame : null, onMouseMove, onMouseLeave };
+  /** `failed` のフレームを読めなかった（ほかのフレームを作っていた・作れない）。 */
+  const onFrameError = (failed: number) => {
+    if (failed !== shown.current || retryTimer.current !== null || retry >= SCRUB_MAX_RETRIES) return;
+    retryTimer.current = setTimeout(() => {
+      retryTimer.current = null;
+      if (shown.current === failed) setRetry((r) => r + 1);
+    }, SCRUB_RETRY_MS);
+  };
+  return { frame: enabled ? frame : null, retry, onMouseMove, onMouseLeave, onFrameError };
 }
 
 /** サムネイルの 1 つ。 */
@@ -442,13 +471,14 @@ const Tile = memo(function Tile(props: {
         {scrub.frame !== null && (
           <img
             className="imp-scrub"
-            src={importScrubUrl(props.scanId, item.primary, scrub.frame)}
+            src={importScrubUrl(props.scanId, item.primary, scrub.frame, scrub.retry)}
             alt=""
             decoding="async"
             draggable={false}
-            // ffmpeg がない・ほかのフレームを作っている間は出ない（サムネイルのまま）。
+            // ffmpeg がない・ほかのフレームを作っている間は出ない（サムネイルのまま。少し待って頼み直す）。
             onError={(e) => {
               e.currentTarget.style.visibility = "hidden";
+              if (scrub.frame !== null) scrub.onFrameError(scrub.frame);
             }}
             onLoad={(e) => {
               e.currentTarget.style.visibility = "visible";

@@ -156,6 +156,9 @@ struct Strip {
     ready: u64,
     /// 作れない理由（作るのをやめた）。
     error: Option<String>,
+    /// `error` が、元のファイルに届かなかったこと（取り外せるドライブ・NAS が一時的に見えないなど）によるものか。
+    /// それなら、状況の頼みで元のファイルを照合できたときに消して作り直す（[`retry_if_source_found`]）。
+    source_error: bool,
     /// 最後に「使った」を記録した時刻。
     touched: Option<Instant>,
 }
@@ -333,11 +336,29 @@ fn evict(root: &Path, capacity: u64, keep: Option<FileId>) -> u64 {
 }
 
 /// 作れない理由を、その内容（キー）の作り置きにだけ覚える（今の作り置きのキーが違えば何もしない）。
-fn record_failure(state: &mut StripState, file_id: FileId, key: &str, message: String) {
+/// `from_source` は、元のファイルに届かなかったことによる失敗か（[`Strip::source_error`]）。
+fn record_failure(
+    state: &mut StripState,
+    file_id: FileId,
+    key: &str,
+    message: String,
+    from_source: bool,
+) {
     if let Some(s) = state.strips.get_mut(&file_id)
         && s.key == key
     {
         s.error = Some(message);
+        s.source_error = from_source;
+    }
+}
+
+/// 元のファイルを照合できたとき: 元のファイルに届かなかったことによる失敗なら、消して作り直せるようにする
+/// （ドライブ・NAS が戻った。内容は変わっていないのでキーは同じ）。それ以外の失敗（動画を読めないなど）は
+/// 残す。
+fn retry_if_source_found(strip: &mut Strip) {
+    if strip.source_error {
+        strip.error = None;
+        strip.source_error = false;
     }
 }
 
@@ -346,9 +367,16 @@ fn record_failure(state: &mut StripState, file_id: FileId, key: &str, message: S
 fn build(inner: &Arc<Inner>, task: &Task) -> bool {
     // 作れない理由は、作っていた内容（キー）の作り置きにだけ覚える。作っている途中に元のファイルが置き換えられ、
     // 状況の頼みで新しい内容のキーに替わっていたら、古い内容の失敗を新しいほうに付けない。
-    let fail = |key: &str, message: String| {
-        record_failure(&mut inner.scrub_strips.lock(), task.file_id, key, message);
+    let fail_with = |key: &str, message: String, from_source: bool| {
+        record_failure(
+            &mut inner.scrub_strips.lock(),
+            task.file_id,
+            key,
+            message,
+            from_source,
+        );
     };
+    let fail = |key: &str, message: String| fail_with(key, message, false);
     // ファイルを照合する前の失敗は、頼まれたときのキーのものとする。
     let requested = inner
         .scrub_strips
@@ -367,7 +395,8 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
     let (file, path) = match located_video(inner, task.variant_id) {
         Ok(v) => v,
         Err(e) => {
-            fail(&requested, e.to_string());
+            // 元のファイルに届かない（見つからない・確かめられない）: ドライブが戻れば作り直す。
+            fail_with(&requested, e.to_string(), true);
             return false;
         }
     };
@@ -379,6 +408,7 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
             key: key.clone(),
             ready: 0,
             error: None,
+            source_error: false,
             touched: None,
         });
         if entry.key != key {
@@ -387,6 +417,7 @@ fn build(inner: &Arc<Inner>, task: &Task) -> bool {
                 key: key.clone(),
                 ready: ready_slots_on_disk(&dir),
                 error: None,
+                source_error: false,
                 touched: None,
             };
         }
@@ -613,9 +644,9 @@ impl Core {
         // キーが変わり、古い内容の作り置きを使わない）。変わっていなければ大きさと更新日時を見るだけ。見つから
         // ない・確かめられないときは、カタログの記録のまま（作り置きがあれば出す。作るほうは作れない理由を返す）。
         let token = genzo_jobs::CancellationToken::new();
-        let file = match refresh_variant_file(inner, &file, Lane::Light, &token) {
-            Ok(Some(current)) => current,
-            Ok(None) | Err(_) => file,
+        let (file, source_found) = match refresh_variant_file(inner, &file, Lane::Light, &token) {
+            Ok(Some(current)) => (current, true),
+            Ok(None) | Err(_) => (file, false),
         };
         let key = scrub_key(&inner.cache_generation, file.file_id, file.revision);
         let dir = inner.scrub_strips.lock().strip_dir(file.file_id, &key);
@@ -635,6 +666,7 @@ impl Core {
                 key: key.clone(),
                 ready: 0,
                 error: None,
+                source_error: false,
                 touched: None,
             });
             if entry.key != key {
@@ -642,11 +674,15 @@ impl Core {
                     key: key.clone(),
                     ready: 0,
                     error: None,
+                    source_error: false,
                     touched: None,
                 };
             }
             if let Some(ready) = on_disk {
                 entry.ready |= ready;
+            }
+            if source_found {
+                retry_if_source_found(entry);
             }
             let touch =
                 entry.ready != 0 && entry.touched.is_none_or(|t| t.elapsed() >= TOUCH_INTERVAL);
@@ -751,17 +787,47 @@ mod tests {
                 key: new.clone(),
                 ready: 0,
                 error: None,
+                source_error: false,
                 touched: None,
             },
         );
         // 置き換える前の内容を作っていた途中の失敗は、置き換えた後の作り置きに付けない。
-        record_failure(&mut st, id, &old, "古い内容の失敗".to_owned());
+        record_failure(&mut st, id, &old, "古い内容の失敗".to_owned(), false);
         assert_eq!(st.strips[&id].error, None);
-        record_failure(&mut st, id, &new, "今の内容の失敗".to_owned());
+        record_failure(&mut st, id, &new, "今の内容の失敗".to_owned(), false);
         assert_eq!(st.strips[&id].error.as_deref(), Some("今の内容の失敗"));
         // 覚えていない動画には何もしない。
-        record_failure(&mut st, FileId::new(6), &new, "x".to_owned());
+        record_failure(&mut st, FileId::new(6), &new, "x".to_owned(), false);
         assert!(!st.strips.contains_key(&FileId::new(6)));
+    }
+
+    #[test]
+    fn only_source_access_failures_are_retried_when_the_source_is_found() {
+        let id = FileId::new(5);
+        let key = scrub_key("g", id, 1);
+        let mut st = StripState::default();
+        st.strips.insert(
+            id,
+            Strip {
+                key: key.clone(),
+                ready: 0,
+                error: None,
+                source_error: false,
+                touched: None,
+            },
+        );
+        // ドライブが一時的に見えなかった失敗は、元のファイルを照合できたら消す（作り直す）。
+        record_failure(&mut st, id, &key, "見つかりません".to_owned(), true);
+        let s = st.strips.get_mut(&id).unwrap();
+        assert!(s.source_error);
+        retry_if_source_found(s);
+        assert_eq!(s.error, None);
+        assert!(!s.source_error);
+        // 動画そのものを読めない失敗は残す（頼まれるたびに作り直さない）。
+        record_failure(&mut st, id, &key, "長さが分からない".to_owned(), false);
+        let s = st.strips.get_mut(&id).unwrap();
+        retry_if_source_found(s);
+        assert_eq!(s.error.as_deref(), Some("長さが分からない"));
     }
 
     #[test]
