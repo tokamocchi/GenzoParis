@@ -61,6 +61,12 @@ export function partOf(edit: MarkEdit, ids: readonly VariantId[]): MarkEdit | nu
   return before.size > 0 ? { kind: edit.kind, before, after } : null;
 }
 
+/** 変更を、写真 `ids` の分と残りに分ける（どちらも、1 枚もなければ null）。 */
+export function splitEdit(edit: MarkEdit, ids: readonly VariantId[]): [MarkEdit | null, MarkEdit | null] {
+  const taken = new Set(ids);
+  return [partOf(edit, ids), partOf(edit, [...edit.before.keys()].filter((id) => !taken.has(id)))];
+}
+
 /** 値ごとに写真をまとめる（同じ値の写真を 1 回の書き込みにする。値が最初に出た順）。 */
 export function groupByValue(values: ReadonlyMap<VariantId, MarkValue>): { value: MarkValue; ids: VariantId[] }[] {
   const groups = new Map<MarkValue, VariantId[]>();
@@ -113,6 +119,29 @@ export class MarkHistory {
     if (this.undone[this.undone.length - 1] !== edit) return;
     this.undone.pop();
     this.done.push(edit);
+  }
+
+  /**
+   * 取り消しが途中で失敗した（値ごとの書き込みは別々なので）: 書き戻せた写真 `ids` の分をやり直しの側へ移し、
+   * 残りを取り消しの側に残す（書けた分も書けなかった分も、後で戻せる・やり直せるように）。
+   */
+  settleUndoPart(edit: MarkEdit, ids: readonly VariantId[]): void {
+    if (this.done[this.done.length - 1] !== edit) return;
+    const [part, rest] = splitEdit(edit, ids);
+    if (!part) return;
+    this.done.pop();
+    if (rest) this.done.push(rest);
+    this.undone.push(part);
+  }
+
+  /** やり直しが途中で失敗した: 書けた写真 `ids` の分を取り消しの側へ戻し、残りをやり直しの側に残す。 */
+  settleRedoPart(edit: MarkEdit, ids: readonly VariantId[]): void {
+    if (this.undone[this.undone.length - 1] !== edit) return;
+    const [part, rest] = splitEdit(edit, ids);
+    if (!part) return;
+    this.undone.pop();
+    if (rest) this.undone.push(rest);
+    this.done.push(part);
   }
 
   clear(): void {

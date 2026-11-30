@@ -868,6 +868,32 @@ describe("選別のキー（付けて次へ・評価の上げ下げ・取り消�
     expect(sentCommands("set_rating")).toHaveLength(0);
   });
 
+  it("やり直しが途中で失敗しても、書けた分は取り消せる（新しい変更の後でも）", async () => {
+    ratings = { 101: 1, 102: 3, 103: 0 };
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101, 102], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    await actions.stepRating(1);
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 1, 102: 3, 103: 0 });
+    // やり直し: ★2 にする書き込み（101）は通り、★4 にする書き込み（102）は失敗する。
+    const write = overrides.set_rating;
+    overrides.set_rating = (c) => {
+      if (c.rating === 4) throw new ApiError({ ...closedError, message: "書けません" });
+      return write(c);
+    };
+    await actions.redoMark();
+    expect(ratings).toEqual({ 101: 2, 102: 3, 103: 0 });
+    overrides.set_rating = write;
+    // 新しい変更（やり直しの側を捨てる）の後でも、書けた分（101）は取り消しの履歴に残っている。
+    appStore.set({ selection: { ids: [103], current: 103, currentIndex: 3, anchorIndex: 3, anchorId: 103 } });
+    await actions.setRating(5);
+    await actions.undoMark();
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 1, 102: 3, 103: 0 });
+  });
+
   it("値が変わらない操作は履歴に積まない（取り消しで、その前の変更が戻る）", async () => {
     ratings = { 101: 0 };
     appStore.set({

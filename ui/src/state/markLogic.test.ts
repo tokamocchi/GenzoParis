@@ -73,6 +73,24 @@ describe("取り消し・やり直しの履歴（MarkHistory）", () => {
     expect(h.peekRedo()).toBeUndefined();
   });
 
+  it("途中まで書けた取り消し・やり直しは、書けた分と残りに分ける", () => {
+    const h = new MarkHistory();
+    const e = editOf("rating", [mark(1, 1), mark(2, 2)], (m) => (m.rating + 1) as never)!;
+    h.push(e);
+    // 取り消し: 写真 1 だけ書き戻せた。
+    h.settleUndoPart(e, [1]);
+    expect([...h.peekUndo()!.before]).toEqual([[2, 2]]);
+    expect([...h.peekRedo()!.after]).toEqual([[1, 2]]);
+    // やり直し: 書けた写真がなければ、そのまま。
+    const redo = h.peekRedo()!;
+    h.settleRedoPart(redo, []);
+    expect(h.peekRedo()).toBe(redo);
+    // すべて書けた分を渡したら、残りは作らない。
+    h.settleRedoPart(redo, [1]);
+    expect(h.peekRedo()).toBeUndefined();
+    expect([...h.peekUndo()!.after]).toEqual([[1, 2]]);
+  });
+
   it("上限を超えたら古い変更から捨てる", () => {
     const h = new MarkHistory(2);
     const [a, b, c] = [edit(1), edit(2), edit(3)];

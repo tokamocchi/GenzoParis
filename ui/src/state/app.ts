@@ -1089,20 +1089,31 @@ async function mark(
   return true;
 }
 
-/** 履歴の変更を書き戻す（取り消しなら前の値、やり直しなら後の値）。 */
-async function replayMark(edit: MarkEdit, values: Map<VariantId, MarkValue>, done: string): Promise<boolean> {
+/**
+ * 履歴の変更を書き戻す（取り消しなら前の値、やり直しなら後の値）。すべて書けたら `settle`。値ごとの書き込みは
+ * 別々のコマンドなので、途中で失敗したら、書けた写真を `settlePart` に渡す（履歴を、書けた分と残りに分ける）。
+ */
+async function replayMark(
+  edit: MarkEdit,
+  values: Map<VariantId, MarkValue>,
+  done: string,
+  settle: () => void,
+  settlePart: (written: VariantId[]) => void,
+): Promise<void> {
   const live = sameCatalog();
+  const written: VariantId[] = [];
   try {
     for (const g of groupByValue(values)) {
-      if (!live()) return false;
+      if (!live()) return;
       await writeMark(edit.kind, g.ids, g.value);
+      written.push(...g.ids);
     }
-    if (!live()) return false;
+    if (!live()) return;
+    settle();
     notify("info", `${MARK_LABEL[edit.kind]}の変更を${done}（${values.size.toLocaleString()} 枚）`);
-    return true;
   } catch (e) {
+    if (live() && written.length > 0) settlePart(written);
     reportError(e, `${MARK_LABEL[edit.kind]}を変えられません`);
-    return false;
   }
 }
 
@@ -1666,7 +1677,13 @@ export const actions = {
         notify("info", "取り消せる評価・フラグ・カラーラベルの変更がありません");
         return;
       }
-      if (await replayMark(edit, edit.before, "取り消しました")) markHistory.settleUndo(edit);
+      await replayMark(
+        edit,
+        edit.before,
+        "取り消しました",
+        () => markHistory.settleUndo(edit),
+        (written) => markHistory.settleUndoPart(edit, written),
+      );
     });
   },
   /** 取り消した選別の印の変更をやり直す（Ctrl / ⌘ + Shift + Z・Ctrl / ⌘ + Y）。 */
@@ -1677,7 +1694,13 @@ export const actions = {
         notify("info", "やり直せる評価・フラグ・カラーラベルの変更がありません");
         return;
       }
-      if (await replayMark(edit, edit.after, "やり直しました")) markHistory.settleRedo(edit);
+      await replayMark(
+        edit,
+        edit.after,
+        "やり直しました",
+        () => markHistory.settleRedo(edit),
+        (written) => markHistory.settleRedoPart(edit, written),
+      );
     });
   },
   /**
