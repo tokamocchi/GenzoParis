@@ -1024,6 +1024,12 @@ export function forgetMarkHistory(): void {
   markHistory.clear();
 }
 
+/** 今のカタログが、呼んだときのカタログのままかを調べる関数（開く・閉じるたびに catalogSession が増える）。 */
+function sameCatalog(): () => boolean {
+  const session = catalogSession;
+  return () => session === catalogSession;
+}
+
 /** 印を書く（コアの 1 回の書き込み）。 */
 async function writeMark(kind: MarkKind, ids: VariantId[], value: MarkValue): Promise<void> {
   if (ids.length === 0) return;
@@ -1050,8 +1056,12 @@ async function mark(
   opts: MarkOptions = {},
 ): Promise<boolean> {
   if (ids.length === 0) return false;
+  // コアの応答を待つ間にカタログを閉じた・切り替えたら、そこでやめる（前のカタログの写真の id を新しいカタログに
+  // 書かない・新しいカタログの履歴に前のカタログの変更を積まない）。
+  const live = sameCatalog();
   try {
     const before = await core.variantMarks(ids);
+    if (!live()) return false;
     const perPhoto = typeof next === "function";
     const edit = editOf(kind, before, perPhoto ? next : () => next);
     if (!perPhoto) await writeMark(kind, ids, next);
@@ -1059,15 +1069,17 @@ async function mark(
       const written: VariantId[] = [];
       try {
         for (const g of groupByValue(edit.after)) {
+          if (!live()) return false;
           await writeMark(kind, g.ids, g.value);
           written.push(...g.ids);
         }
       } catch (e) {
         const partial = partOf(edit, written);
-        if (partial) markHistory.push(partial);
+        if (partial && live()) markHistory.push(partial);
         throw e;
       }
     }
+    if (!live()) return false;
     if (edit) markHistory.push(edit);
   } catch (e) {
     reportError(e, `${MARK_LABEL[kind]}を変えられません`);
@@ -1079,8 +1091,13 @@ async function mark(
 
 /** 履歴の変更を書き戻す（取り消しなら前の値、やり直しなら後の値）。 */
 async function replayMark(edit: MarkEdit, values: Map<VariantId, MarkValue>, done: string): Promise<boolean> {
+  const live = sameCatalog();
   try {
-    for (const g of groupByValue(values)) await writeMark(edit.kind, g.ids, g.value);
+    for (const g of groupByValue(values)) {
+      if (!live()) return false;
+      await writeMark(edit.kind, g.ids, g.value);
+    }
+    if (!live()) return false;
     notify("info", `${MARK_LABEL[edit.kind]}の変更を${done}（${values.size.toLocaleString()} 枚）`);
     return true;
   } catch (e) {
@@ -1620,10 +1637,12 @@ export const actions = {
   setRatingOf(ids: VariantId[], rating: Rating) {
     return enqueueMark(async () => {
       if (ids.length === 0) return;
+      const live = sameCatalog();
       try {
         const edit = editOf("rating", await core.variantMarks(ids), () => rating);
+        if (!live()) return;
         await writeMark("rating", ids, rating);
-        if (edit) markHistory.push(edit);
+        if (edit && live()) markHistory.push(edit);
       } catch (e) {
         reportError(e, "評価を変えられません");
       }

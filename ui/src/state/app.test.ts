@@ -850,6 +850,24 @@ describe("選別のキー（付けて次へ・評価の上げ下げ・取り消�
     expect(ratings).toEqual({ 101: 1, 102: 3 });
   });
 
+  it("今の値を読む間にカタログを閉じたら、書かない・履歴にも積まない", async () => {
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    const marks = overrides.variant_marks;
+    overrides.variant_marks = (c) => {
+      // 応答が届く前に閉じた。
+      actions.catalogClosed();
+      return marks(c);
+    };
+    expect(await actions.setRating(3)).toBe(false);
+    expect(sentCommands("set_rating")).toHaveLength(0);
+    overrides.variant_marks = marks;
+    await actions.undoMark();
+    expect(sentCommands("set_rating")).toHaveLength(0);
+  });
+
   it("値が変わらない操作は履歴に積まない（取り消しで、その前の変更が戻る）", async () => {
     ratings = { 101: 0 };
     appStore.set({
