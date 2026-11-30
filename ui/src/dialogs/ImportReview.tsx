@@ -58,7 +58,6 @@ import {
   importPresetChoice,
   nonFolderPaths,
   validateImportForm,
-  videoToolsWarning,
 } from "./importLogic";
 import "./importReview.css";
 import {
@@ -114,6 +113,7 @@ import {
 } from "./importReviewLogic";
 import { SCRUB_FRAMES, SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
 import { ImportSettings } from "./ImportSettings";
+import { VideoToolsNotice } from "./VideoToolsNotice";
 import { chooseFolder } from "./native";
 import { ErrorBox } from "./parts";
 import { loadStored, saveStored } from "./storage";
@@ -548,7 +548,6 @@ function InfoRow(props: { label: string; value: string | null | undefined; title
 // ---------------------------------------------------------------------------
 
 export function ImportReview() {
-  const tools = useApp((s) => s.catalog?.tools ?? null);
   const coreSettings = useApp((s) => s.catalog?.core_settings ?? null);
   const savedPrefs = useApp((s) => s.status?.settings.import ?? null);
   const [choice, setChoice] = useState<ImportChoice>(() => importChoiceFrom(coreSettings));
@@ -1270,7 +1269,6 @@ export function ImportReview() {
   }, []);
 
   // --- 表示 ---
-  const toolsWarning = videoToolsWarning(tools);
   const notes = loaded ? reviewNotes(loaded.scan, loaded.requested) : [];
   const toggleSet = (set: ReadonlySet<string>, key: string) => {
     const next = new Set(set);
@@ -1451,6 +1449,7 @@ export function ImportReview() {
       </aside>
 
       <main className="imp-center">
+        {loaded && <VideoToolsNotice videos={counts.videos} />}
         {view === "grid" ? (
           <>
             <div className="imp-toolbar">
@@ -1829,14 +1828,6 @@ export function ImportReview() {
               : "元のファイルはコピー・移動せず、今の場所のままカタログに登録します（元のファイルは変更しません）。同じフォルダをもう一度取り込んでも二重には登録しません。"}
             対象は ARW・DNG・JPEG・TIFF・PNG の写真と、MP4・MOV の動画です。設定は次に取り込むときの既定として覚えます。
           </div>
-          {toolsWarning && (
-            <div className="dlg-warn">
-              {toolsWarning}
-              <div className="hint">
-                FFmpeg はアプリに同梱していません。FFmpeg を入れて（見つからなければ設定の「一般」でフォルダを指定して）、アプリを再起動すると使います。
-              </div>
-            </div>
-          )}
         </details>
       </aside>
 

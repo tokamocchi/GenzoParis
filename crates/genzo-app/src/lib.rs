@@ -349,6 +349,7 @@ pub fn run() {
             commands::map_cache_info,
             commands::clear_map_cache,
             commands::open_map_link,
+            commands::open_ffmpeg_download,
             commands::locate_tools,
             commands::path_kinds,
             commands::reveal_variant_file,

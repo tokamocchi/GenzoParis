@@ -513,6 +513,28 @@ pub async fn clear_map_cache(state: Shared<'_>) -> Result<genzo_geo::CacheInfo, 
     blocking(move || map::clear_cache(&state)).await
 }
 
+/// FFmpeg の公式サイトのダウンロードのページ（[`open_ffmpeg_download`] が開くページ。これだけ）。
+pub const FFMPEG_DOWNLOAD_URL: &str = "https://ffmpeg.org/download.html";
+
+/// FFmpeg の公式サイトのダウンロードのページを既定のブラウザで開く（取り込みの画面の、FFmpeg が見つからない
+/// ときの案内から。FFmpeg は同梱しない。決定事項ログ No.62）。開くのは [`FFMPEG_DOWNLOAD_URL`] だけで、
+/// 任意の URL は受け取らない（opener は JS に公開しない）。
+#[tauri::command]
+pub async fn open_ffmpeg_download(app: AppHandle) -> Result<(), ErrorInfo> {
+    blocking(move || {
+        app.opener()
+            .open_url(FFMPEG_DOWNLOAD_URL, None::<&str>)
+            .map_err(|e| {
+                error(
+                    ErrorKind::FileAccess,
+                    format!("ページ {FFMPEG_DOWNLOAD_URL} を開けません: {e}"),
+                    Some("既定のブラウザが設定されているか確かめてください"),
+                )
+            })
+    })
+    .await
+}
+
 /// OSM のページ（地図の帰属の表示のリンク先・地図の誤りの報告・利用ポリシー）を既定のブラウザで開く
 /// （[`MapLink`] の決めたページだけ。任意の URL は開かない。WebView の中で開くと画面が外部のページへ移るため）。
 /// 利用者が選んだときにブラウザで開くだけなので、オンラインの地図が無効でも開く（有効にする前の確認で

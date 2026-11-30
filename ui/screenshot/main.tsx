@@ -597,6 +597,13 @@ installBridge({
         return status.settings;
       case "path_kinds":
         return ((args?.paths as string[]) ?? []).map(() => "dir") as T;
+      case "locate_tools": {
+        // 探し直すと見つかる（入れた後の様子）。開いているカタログの tools は見つからないまま。
+        const dir = (args?.dir as string | null) ?? "/usr/bin";
+        return { ffmpeg: `${dir}/ffmpeg`, ffprobe: `${dir}/ffprobe` } as T;
+      }
+      case "open_ffmpeg_download":
+        return undefined as T;
     }
     W.__unknown.push(command);
     return undefined as T;

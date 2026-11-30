@@ -1029,6 +1029,7 @@ export function mockMapCommands(b: MockBridge, settings: AppSettings): void {
   b.responses.set("map_cache_info", MOCK_MAP_CACHE);
   b.responses.set("clear_map_cache", { files: 0, bytes: 0 } satisfies MapCacheInfo);
   b.responses.set("open_map_link", undefined);
+  b.responses.set("open_ffmpeg_download", undefined);
 }
 
 // ---------------------------------------------------------------------------
