@@ -147,8 +147,6 @@ fn thumbnail_colors_use_bt709_matrix() {
         "lavfi",
         "-i",
         "color=c=0xC04020:s=1280x720:d=1:r=10",
-        "-vf",
-        "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
         "-c:v",
         "libx264",
         "-preset",
@@ -158,6 +156,8 @@ fn thumbnail_colors_use_bt709_matrix() {
         .iter()
         .copied()
         .chain([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
             "-colorspace",
             "bt709",
             "-color_primaries",
@@ -166,10 +166,17 @@ fn thumbnail_colors_use_bt709_matrix() {
             "bt709",
         ])
         .collect();
-    for (name, args) in [
-        ("tagged.mp4", tagged_args),
-        ("untagged.mp4", common.to_vec()),
-    ] {
+    // ffmpeg 9 以降は、scale の出力の行列を色の記録として書くので、記録のない動画を作るために消す（画素は
+    // BT.709 で符号化したまま）。
+    let untagged_args: Vec<&str> = common
+        .iter()
+        .copied()
+        .chain([
+            "-vf",
+            "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown",
+        ])
+        .collect();
+    for (name, args) in [("tagged.mp4", tagged_args), ("untagged.mp4", untagged_args)] {
         let Some(video) = make_video(&t, &dir.path().join(name), &args) else {
             return;
         };
@@ -203,7 +210,8 @@ fn untagged_sd_video_uses_bt601_matrix() {
         "-i",
         "color=c=0xC83C3C:s=640x480:d=1:r=10",
         "-vf",
-        "scale=out_color_matrix=bt601:out_range=tv,format=yuv420p",
+        // ffmpeg 9 以降は、scale の出力の行列を色の記録として書くので消す（画素は BT.601 で符号化したまま）。
+        "scale=out_color_matrix=bt601:out_range=tv,format=yuv420p,setparams=colorspace=unknown:color_primaries=unknown:color_trc=unknown",
         "-c:v",
         "libx264",
         "-preset",
