@@ -555,15 +555,18 @@ fn create_subfolders(dest: &Path, subfolder: &[String]) -> Result<PathBuf, ApiEr
     Ok(dir)
 }
 
-/// 書き出すフォルダ（書き出し先か、その中のフォルダ分けのフォルダ。EXP-09）を用意して、そのパスを返す。初めての
-/// フォルダは、作ってから（[`create_subfolders`]。書き出し先の外を指すリンクはたどらない）、そこにカタログが登録して
-/// いるファイルを原本の保護の対象に加え（6.4 節。書き出し先のフォルダと同じ扱い）、動画をコピーする設定なら古い
-/// 一時ファイルを片付ける。
+/// 書き出すフォルダ（書き出し先か、その中のフォルダ分けのフォルダ。EXP-09）を用意して、そのパスを返す。
+///
+/// フォルダ分けのフォルダは、**写真・動画ごとに毎回** 確かめ直す（[`create_subfolders`]。同じフォルダへ書く 2 枚目
+/// 以降も、書き出しの途中でフォルダがリンクに差し替えられていたら、たどらずに失敗にする。PR #39 の Codex の指摘）。
+/// 初めてのフォルダは、そこにカタログが登録しているファイルを原本の保護の対象に加え（6.4 節。書き出し先のフォルダと
+/// 同じ扱い）、動画をコピーする設定なら古い一時ファイルを片付ける（どちらもフォルダごとに 1 回）。
+///
+/// 確かめた後・書く前の短い間に差し替えられた場合までは防げない（パスで開くかぎり残る。書き出し先のフォルダ
+/// そのものも同じ）。
 fn prepare_dir(run: &mut ExportRun<'_>, subfolder: &[String]) -> Result<PathBuf, ApiError> {
-    let mut dir = run.dest.clone();
-    dir.extend(subfolder);
+    let dir = create_subfolders(&run.dest, subfolder)?;
     if !run.prepared.contains(&dir) {
-        create_subfolders(&run.dest, subfolder)?;
         run.protected.extend(catalog_files_in(run.ctx.inner, &dir)?);
         if copies_videos(run.settings) {
             remove_stale_temp_files(&dir);
@@ -1211,6 +1214,33 @@ mod tests {
             conflict_policy_for(&settings, &written, &in_folder("Kyoto", "IMG_0001.jpg")),
             ConflictPolicy::Overwrite
         );
+    }
+
+    /// フォルダ分けのフォルダ（EXP-09）は、呼ぶたびに確かめ直す: 1 回目に作ったフォルダが、後からリンクに差し替え
+    /// られていたら、たどらずにエラーにする（同じフォルダへ書く 2 枚目以降のため。`prepare_dir` は毎回呼ぶ）。
+    #[cfg(unix)]
+    #[test]
+    fn subfolders_are_checked_again_on_every_call() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dest = tmp.path().join("out");
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&dest).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let levels = ["2026".to_owned(), "2026-10-13".to_owned()];
+        let dir = create_subfolders(&dest, &levels).unwrap();
+        assert_eq!(dir, dest.join("2026").join("2026-10-13"));
+        assert!(dir.is_dir());
+        // もう一度（同じフォルダへ書く 2 枚目）: そのまま使える。
+        assert_eq!(create_subfolders(&dest, &levels).unwrap(), dir);
+        // 途中で、フォルダが書き出し先の外を指すリンクに差し替えられた。
+        std::fs::remove_dir(&dir).unwrap();
+        std::fs::remove_dir(dest.join("2026")).unwrap();
+        std::os::unix::fs::symlink(&outside, dest.join("2026")).unwrap();
+        let e = create_subfolders(&dest, &levels).unwrap_err();
+        assert!(matches!(e, ApiError::FileAccess { .. }), "{e:?}");
+        assert!(!outside.join("2026-10-13").exists(), "リンク先には作らない");
+        // フォルダ分けをしなければ、書き出し先のフォルダそのもの。
+        assert_eq!(create_subfolders(&dest, &[]).unwrap(), dest);
     }
 
     /// ファイル名の規則（EXP-02）: テンプレートで名前を作り、仮想コピーは名前を足す。規則がなければ今までどおり。
