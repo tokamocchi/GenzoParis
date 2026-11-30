@@ -112,6 +112,7 @@ import type {
   VariantDetails,
   VariantId,
   VariantKeywords,
+  VariantMarks,
   ViewOutputSize,
   VideoPlayback,
   VideoProxyCacheStatus,
@@ -186,6 +187,9 @@ export const indexOf = async (variant_id: VariantId): Promise<IndexOf> =>
 /** 写真のうち、表示中の検索結果に出ているもの（選択を表示している写真だけにする。LIB-12）。 */
 export const shownVariants = async (variant_ids: VariantId[]): Promise<ShownVariants> =>
   strip(await execute({ type: "shown_variants", variant_ids }, "shown_variants"));
+/** 写真の選別の印（評価・フラグ・カラーラベル。問い合わせた順。存在しない写真は含まない）。 */
+export const variantMarks = async (variant_ids: VariantId[]): Promise<VariantMarks[]> =>
+  (await execute({ type: "variant_marks", variant_ids }, "variant_marks")).marks;
 export const setRating = async (variant_ids: VariantId[], rating: Rating) =>
   (await execute({ type: "set_rating", variant_ids, rating }, "updated")).count;
 export const setFlag = async (variant_ids: VariantId[], flag: Flag) =>

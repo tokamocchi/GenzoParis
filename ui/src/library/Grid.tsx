@@ -47,6 +47,7 @@ import { comboLabel, useHotkeys } from "../keyboard";
 import { actions, appStore, type Selection, useApp } from "../state/app";
 import { dropPhotos } from "../state/organize";
 import { SCRUB_FRAMES, SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
+import { requestLoupeZoom } from "../viewer/zoomRequest";
 import { searchCache, thumbRevs, useSearchVersion } from "../state/search";
 import { addTargetsToStack, runPhotoMenu, setAllStacksCollapsed } from "../state/stacks";
 import {
@@ -366,6 +367,13 @@ export function Grid() {
       },
       // タイムラインの表示の切り替え（ORG-01）。
       t: () => toggleTimeline(),
+      // 表示中の写真を、ルーペの等倍表示で開く（Lightroom と同じ。ピントの確認）。
+      z: () => {
+        const id = appStore.get().selection.current;
+        if (id === null) return;
+        requestLoupeZoom(id);
+        actions.setMode("loupe");
+      },
     },
     ready && !dialogOpen,
   );

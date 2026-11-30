@@ -232,6 +232,19 @@ fn rating_flag_and_label_filters() {
     assert_eq!((r.get(), fl, l), (5, Flag::Picked, Some(ColorLabel::Red)));
     s.f.cat.set_color_label(&[s.a], None).unwrap();
     assert_eq!(s.f.cat.variant_marks(s.a).unwrap().2, None);
+    // まとめて読む: 問い合わせた順。存在しない id は飛ばす。
+    let marks =
+        s.f.cat
+            .marks_of_variants(&[s.c, VariantId::new(999_999), s.a])
+            .unwrap();
+    assert_eq!(
+        marks
+            .iter()
+            .map(|m| (m.variant_id, m.rating.get(), m.flag, m.color_label))
+            .collect::<Vec<_>>(),
+        vec![(s.c, 3, Flag::Rejected, None), (s.a, 5, Flag::Picked, None)]
+    );
+    assert!(s.f.cat.marks_of_variants(&[]).unwrap().is_empty());
     // 存在しない id は数えない。
     assert_eq!(
         s.f.cat

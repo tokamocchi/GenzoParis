@@ -386,6 +386,15 @@
   min-height: 0;
   overflow: hidden;
 }
+/* 作業中の写真の等倍表示（並べた枠の上に、領域いっぱいに出す）。 */
+.survey-zoom {
+  position: absolute;
+  inset: 0;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-0);
+}
 .survey-cell {
   position: absolute;
   display: flex;

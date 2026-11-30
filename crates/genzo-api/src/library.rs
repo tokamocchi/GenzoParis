@@ -15,7 +15,7 @@ use crate::import::{ProbeTarget, media_kind, probe_request};
 use crate::paths::join_rel;
 use crate::types::{
     CatalogSchema, CatalogStats, FileCheckReport, FileInfo, FileIssue, FolderInfo, GpsSource,
-    MetadataSummary, StackInfo, VariantBrief, VariantDetails, VariantSummary,
+    MetadataSummary, StackInfo, VariantBrief, VariantDetails, VariantMarks, VariantSummary,
 };
 
 /// 選別の操作の後: カタログの変更を知らせ、表示中の検索結果を作り直す（変えた variant は残す。3.7 節）。
@@ -29,6 +29,16 @@ fn after_marks(inner: &Inner, change: CatalogChange, ids: &[VariantId]) {
 }
 
 impl Core {
+    /// 写真の選別の印（評価・フラグ・カラーラベル）を、`variant_ids` と同じ順で返す（LIB-04。画面が変える前の
+    /// 値を覚えて、選別の取り消し（Ctrl / ⌘ + Z）と評価の上げ下げに使う）。存在しない写真は飛ばす。
+    pub fn variant_marks(&self, variant_ids: &[VariantId]) -> Result<Vec<VariantMarks>, ApiError> {
+        self.inner.check_open()?;
+        let marks = self
+            .inner
+            .with_catalog(|c| c.marks_of_variants(variant_ids))?;
+        Ok(marks.into_iter().map(VariantMarks::from).collect())
+    }
+
     /// 評価を一括で変える（LIB-04）。変えた variant の数を返す。
     pub fn set_rating(&self, variant_ids: &[VariantId], rating: Rating) -> Result<usize, ApiError> {
         self.inner.check_open()?;

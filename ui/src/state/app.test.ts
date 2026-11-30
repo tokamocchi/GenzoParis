@@ -11,7 +11,7 @@ import { dispatchCoreEventForTest } from "../api/events";
 import { MOCK_IMPORT_REPORT, MockBridge } from "../api/mock";
 import type { CatalogStatus, ColorLabel, DevelopSettings, ErrorInfo, JobInfo, VariantSummary } from "../api/types";
 import { PasteSettingsDialog } from "../dialogs/PasteSettingsDialog";
-import { actions, appStore, IMPORT_REFRESH_MS, nextColorLabel, selectsMany } from "./app";
+import { actions, appStore, forgetMarkHistory, IMPORT_REFRESH_MS, nextColorLabel, selectsMany } from "./app";
 import { searchCache, thumbRevs } from "./search";
 
 /** 検索結果の件数（variant_id は 100 + 位置）。 */
@@ -87,6 +87,16 @@ beforeEach(() => {
           type: "shown_variants",
           generation: searchCache.generation,
           variant_ids: (c.variant_ids as number[]).filter((id) => id >= 100 && id < 100 + COUNT),
+        };
+      case "variant_marks":
+        return {
+          type: "variant_marks",
+          marks: (c.variant_ids as number[]).map((id) => ({
+            variant_id: id,
+            rating: 0,
+            flag: 0,
+            color_label: labels[id - 100] ?? null,
+          })),
         };
       case "set_color_label":
       case "set_rating":
@@ -735,6 +745,107 @@ describe("選別の操作の順序（PR #2 の Codex の指摘）", () => {
     };
     await Promise.all([actions.setFlag(1), actions.setFlag(-1)]);
     expect(calls).toBe(2);
+  });
+});
+
+describe("選別のキー（付けて次へ・評価の上げ下げ・取り消し）", () => {
+  /** 写真ごとの評価（コアの代わり）。 */
+  let ratings: Record<number, number>;
+  beforeEach(async () => {
+    await loadResults();
+    forgetMarkHistory();
+    ratings = {};
+    overrides.variant_marks = (c) => ({
+      type: "variant_marks",
+      marks: (c.variant_ids as number[]).map((id) => ({
+        variant_id: id,
+        rating: ratings[id] ?? 0,
+        flag: 0,
+        color_label: null,
+      })),
+    });
+    overrides.set_rating = (c) => {
+      for (const id of c.variant_ids as number[]) ratings[id] = c.rating as number;
+      return { type: "updated", count: (c.variant_ids as number[]).length };
+    };
+  });
+
+  it("付けて次へ: 「自動で次へ」が切でも、ルーペでは次の写真へ進む（指定がなければ進まない）", async () => {
+    appStore.set({ mode: "loupe", autoAdvance: false });
+    await show(3);
+    await actions.setRating(2);
+    expect(appStore.get().selection.currentIndex).toBe(3);
+    await actions.setRating(4, { advance: true });
+    expect(ratings[idAt(3)]).toBe(4);
+    expect(appStore.get().selection.currentIndex).toBe(4);
+  });
+
+  it("付けて次へ: グリッドで複数を選んでいるときは進まない", async () => {
+    appStore.set({
+      mode: "grid",
+      autoAdvance: false,
+      selection: { ids: [101, 102], current: 102, currentIndex: 2, anchorIndex: 2, anchorId: 102 },
+    });
+    await actions.setFlag(1, { advance: true });
+    expect(appStore.get().selection).toMatchObject({ ids: [101, 102], current: 102 });
+  });
+
+  it("評価の上げ下げ: 写真ごとに 1 つ動かし、変わる写真だけを値ごとに書く", async () => {
+    ratings = { 101: 5, 102: 3, 103: 3 };
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101, 102, 103], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    await actions.stepRating(1);
+    expect(ratings).toEqual({ 101: 5, 102: 4, 103: 4 });
+    expect(sentCommands("set_rating")).toEqual([{ type: "set_rating", variant_ids: [102, 103], rating: 4 }]);
+  });
+
+  it("取り消し・やり直し: 写真ごとの前の値に戻し、もう一度後の値にする", async () => {
+    ratings = { 101: 1, 102: 4 };
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101, 102], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    await actions.setRating(5);
+    expect(ratings).toEqual({ 101: 5, 102: 5 });
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 1, 102: 4 });
+    await actions.redoMark();
+    expect(ratings).toEqual({ 101: 5, 102: 5 });
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 1, 102: 4 });
+    // もう取り消すものがない: 書き込まずに知らせる。
+    const before = sentCommands("set_rating").length;
+    await actions.undoMark();
+    expect(sentCommands("set_rating")).toHaveLength(before);
+    expect(appStore.get().toasts.at(-1)?.message).toContain("取り消せる");
+  });
+
+  it("値が変わらない操作は履歴に積まない（取り消しで、その前の変更が戻る）", async () => {
+    ratings = { 101: 0 };
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    await actions.setRating(3);
+    await actions.setRating(3);
+    await actions.undoMark();
+    expect(ratings).toEqual({ 101: 0 });
+  });
+
+  it("書き込みに失敗した変更は履歴に積まない", async () => {
+    appStore.set({
+      mode: "grid",
+      selection: { ids: [101], current: 101, currentIndex: 1, anchorIndex: 1, anchorId: 101 },
+    });
+    overrides.set_rating = () => {
+      throw new ApiError({ ...closedError, message: "書けません" });
+    };
+    await actions.setRating(3);
+    const before = sentCommands("set_rating").length;
+    await actions.undoMark();
+    expect(sentCommands("set_rating")).toHaveLength(before);
   });
 });
 

@@ -37,8 +37,8 @@ use crate::types::{
     PasteReport, PasteVersion, PickedMaskColor, PickedWhiteBalance, RangeResult, RegionInfo,
     RegionRequest, SearchFilter, SearchResult, SearchSort, SettingGroups, SettingsUpdate,
     ShownVariants, StackInfo, StartupReport, ThumbnailData, Timeline, UprightMode,
-    UprightSuggestion, VariantDetails, VariantKeywords, VideoPlayback, VideoProxyCacheStatus,
-    ViewOutputSize,
+    UprightSuggestion, VariantDetails, VariantKeywords, VariantMarks, VideoPlayback,
+    VideoProxyCacheStatus, ViewOutputSize,
 };
 use crate::types::{
     ClockOffsetReport, CullingOptions, GpxLocationPlan, GpxOptions, ImportSourceScan,
@@ -117,6 +117,12 @@ pub enum Command {
     /// 絞り込みの候補（カメラ・レンズ・動画のコーデックと件数。[`crate::Core::facets`]）。
     /// → [`Response::Facets`]
     Facets,
+    /// 写真の選別の印（評価・フラグ・カラーラベル。[`crate::Core::variant_marks`]）。
+    /// → [`Response::VariantMarks`]
+    VariantMarks {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
     /// 評価を変える。→ [`Response::Updated`]
     SetRating {
         /// variant。
@@ -1355,6 +1361,11 @@ pub enum Response {
     ShownVariants(ShownVariants),
     /// 絞り込みの候補。
     Facets(Facets),
+    /// 写真の選別の印（問い合わせた順。存在しない写真は含まない）。
+    VariantMarks {
+        /// 印。
+        marks: Vec<VariantMarks>,
+    },
     /// 変更した数。
     Updated {
         /// 数。
@@ -1713,6 +1724,9 @@ impl Core {
                 R::ShownVariants(self.shown_variants(&variant_ids)?)
             }
             C::Facets => R::Facets(self.facets()?),
+            C::VariantMarks { variant_ids } => R::VariantMarks {
+                marks: self.variant_marks(&variant_ids)?,
+            },
             C::SetRating {
                 variant_ids,
                 rating,

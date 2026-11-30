@@ -81,6 +81,11 @@ beforeEach(async () => {
         const i = order.indexOf(c.variant_id as number);
         return { type: "index_of", generation, index: i >= 0 ? i : null };
       }
+      case "variant_marks":
+        return {
+          type: "variant_marks",
+          marks: (c.variant_ids as number[]).map((id) => ({ variant_id: id, rating: 0, flag: 0, color_label: null })),
+        };
       case "shown_variants":
         return {
           type: "shown_variants",

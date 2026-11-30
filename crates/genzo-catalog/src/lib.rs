@@ -130,7 +130,7 @@ pub use keyword::{
     KEYWORD_NAME_SEPARATORS, Keyword, KeywordMatch, KeywordNode, KeywordUsage, MAX_KEYWORD_DEPTH,
     MAX_KEYWORD_NAME_CHARS, check_keyword_path,
 };
-pub use library::{AssetRecord, CatalogCounts};
+pub use library::{AssetRecord, CatalogCounts, VariantMarks};
 pub use location::{
     LocationEditKind, LocationEditOutcome, LocationEditRecord, LocationPlan, LocationUndoOutcome,
     MAX_LOCATION_EDITS,

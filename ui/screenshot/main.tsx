@@ -389,6 +389,26 @@ function core(c: Any): Any {
       return { type: "index_of", generation: 1, index: c.variant_id - 1 };
     case "shown_variants":
       return { type: "shown_variants", generation: 1, variant_ids: c.variant_ids };
+    // 選別の印（取り消し・評価の上げ下げ）。書いた値は見本の一覧に写す（画面の読み直しはしない）。
+    case "variant_marks":
+      return {
+        type: "variant_marks",
+        marks: c.variant_ids
+          .map((id: number) => items[id - 1])
+          .filter(Boolean)
+          .map((v: Any) => ({ variant_id: v.variant_id, rating: v.rating, flag: v.flag, color_label: v.color_label })),
+      };
+    case "set_rating":
+    case "set_flag":
+    case "set_color_label":
+      for (const id of c.variant_ids) {
+        const v = items[id - 1] as Any;
+        if (!v) continue;
+        if (c.type === "set_rating") v.rating = c.rating;
+        else if (c.type === "set_flag") v.flag = c.flag;
+        else v.color_label = c.label;
+      }
+      return { type: "updated", count: c.variant_ids.length };
     case "count":
       return { type: "count", count: N };
     // 2026-11-27 に足した機能の見本（数は架空）。

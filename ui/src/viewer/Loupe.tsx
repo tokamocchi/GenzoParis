@@ -73,6 +73,7 @@ import {
   zoomOffset,
 } from "./viewerMath";
 import { VideoPlayer } from "./VideoPlayer";
+import { clearLoupeZoomRequest, loupeZoomRequested } from "./zoomRequest";
 import "./viewer.css";
 
 /** 一時的な知らせ（等倍表示を使えない理由など）を出しておく時間（ミリ秒。仮置き）。 */
@@ -421,10 +422,18 @@ function PhotoView(props: {
     return () => window.removeEventListener("keydown", onKey, true);
   }, [zoom.kind]);
 
+  // グリッドの Z で開いた: 写真の中央を等倍にする（zoomRequest.ts）。
+  const startZoomRef = useRef(startZoom);
+  startZoomRef.current = startZoom;
+  useEffect(() => {
+    if (loupeZoomRequested(id)) startZoomRef.current(0.5, 0.5);
+  }, [id]);
+
   const hover = useRef<{ u: number; v: number } | null>(null);
   useHotkeys(
     {
       z: () => {
+        clearLoupeZoomRequest();
         if (zoom.kind === "fit") startZoom(hover.current?.u ?? 0.5, hover.current?.v ?? 0.5);
         else exitZoom();
       },

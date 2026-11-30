@@ -255,6 +255,18 @@ fn filters_generations_and_marks() {
     core.set_flag(&[v1], Flag::Picked).unwrap();
     core.set_color_label(&[v2], Some(ColorLabel::Red)).unwrap();
     core.set_caption(&[v3], Some("京都旅行の夕焼け")).unwrap();
+    // 選別の印をまとめて読む（問い合わせた順。選別の取り消しが、変える前の値を覚えるのに使う）。
+    let marks = core.variant_marks(&[v2, v1]).unwrap();
+    assert_eq!(
+        marks
+            .iter()
+            .map(|m| (m.variant_id, m.rating.get(), m.flag, m.color_label))
+            .collect::<Vec<_>>(),
+        vec![
+            (v2, 4, Flag::None, Some(ColorLabel::Red)),
+            (v1, 4, Flag::Picked, None)
+        ]
+    );
 
     let three_up = SearchFilter {
         rating_min: Rating::new(3),

@@ -83,7 +83,7 @@ type ZoomState =
   | { kind: "zoomed"; panes: (PaneZoom | null)[] };
 
 /** 等倍にできない理由（できるなら null）。 */
-function zoomBlocker(s: VariantSummary | null): string | null {
+export function zoomBlocker(s: VariantSummary | null): string | null {
   if (!s) return "写真がありません";
   if (s.kind === "video") return "動画は拡大できません";
   if (s.file_status === "missing") return "元ファイルが見つからないため、等倍表示にできません";
@@ -418,7 +418,7 @@ export function CompareView() {
 // 面
 // ---------------------------------------------------------------------------
 
-interface PaneProps {
+export interface PaneProps {
   side: CompareSide;
   pane: number;
   summary: VariantSummary | null;
@@ -466,7 +466,8 @@ function ComparePane(props: PaneProps) {
   );
 }
 
-function PanePhoto(props: PaneProps & { summary: VariantSummary }) {
+/** 面の写真（全体表示・等倍・パン。選別表示の拡大（SurveyView.tsx）も使う）。 */
+export function PanePhoto(props: PaneProps & { summary: VariantSummary }) {
   const { summary, zoom } = props;
   const id = summary.variant_id;
   useApp((s) => s.thumbRevsVersion);
