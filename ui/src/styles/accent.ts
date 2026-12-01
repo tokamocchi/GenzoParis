@@ -28,6 +28,29 @@ export function parseAccent(value: string | null | undefined): AccentId {
   return ACCENTS.find((a) => a.id === value)?.id ?? DEFAULT_ACCENT;
 }
 
+/**
+ * ラジオボタンの並びのキー操作で移る先（←↑ は前、→↓ は次で、端では反対の端へ回る。Home・End は両端）。
+ * 関係のないキーは null。
+ */
+export function accentByKey(current: AccentId, key: string): AccentId | null {
+  const i = ACCENTS.findIndex((a) => a.id === current);
+  const n = ACCENTS.length;
+  switch (key) {
+    case "ArrowLeft":
+    case "ArrowUp":
+      return ACCENTS[(i - 1 + n) % n].id;
+    case "ArrowRight":
+    case "ArrowDown":
+      return ACCENTS[(i + 1) % n].id;
+    case "Home":
+      return ACCENTS[0].id;
+    case "End":
+      return ACCENTS[n - 1].id;
+    default:
+      return null;
+  }
+}
+
 function read(): string | null {
   try {
     return localStorage.getItem(KEY);

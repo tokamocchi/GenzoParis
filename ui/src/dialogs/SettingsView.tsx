@@ -4,7 +4,7 @@
 
 import { INFO_DEFAULTS, INFO_ITEMS, type InfoSets, setInfoSets, toggleInfoItem, useInfo } from "../viewer/infoItems";
 import { comboLabel } from "../keyboard";
-import { ACCENTS, setAccent, useAccent } from "../styles/accent";
+import { accentByKey, ACCENTS, setAccent, useAccent } from "../styles/accent";
 
 export function SettingsView() {
   const sets = useInfo((s) => s.sets);
@@ -18,13 +18,29 @@ export function SettingsView() {
         <p className="muted">
           ボタン・チェック・選択中の表示などに使う色です。現像とルーペの画面では、写真の色の判断を妨げないよう少し暗くします。この PC に覚えます。
         </p>
-        <div className="dlg-row" role="radiogroup" aria-label="差し色">
+        {/* ラジオボタンの並びとして操作できるようにする: Tab で止まるのは選んでいる 1 つだけで、矢印・Home・End で
+            選ぶ色を移す（フォーカスも一緒に移す）。 */}
+        <div
+          className="dlg-row"
+          role="radiogroup"
+          aria-label="差し色"
+          onKeyDown={(e) => {
+            const next = accentByKey(accent, e.key);
+            if (next === null) return;
+            e.preventDefault();
+            e.stopPropagation();
+            setAccent(next);
+            e.currentTarget.querySelector<HTMLElement>(`[data-accent-id="${next}"]`)?.focus();
+          }}
+        >
           {ACCENTS.map((a) => (
             <button
               key={a.id}
               type="button"
               role="radio"
               aria-checked={accent === a.id}
+              tabIndex={accent === a.id ? 0 : -1}
+              data-accent-id={a.id}
               className={`btn${accent === a.id ? " active" : ""}`}
               onClick={() => setAccent(a.id)}
             >
