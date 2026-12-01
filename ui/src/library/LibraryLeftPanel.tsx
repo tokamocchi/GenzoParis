@@ -410,6 +410,7 @@ export function LibraryLeftPanel() {
           }}
           title="フォルダ・コレクションで絞り込まない（ほかの条件は残す）"
         >
+          <Icon name="photos" />
           <span>すべての写真</span>
           <span className="count" title="カタログの写真と動画の数（仮想コピーを含む）">
             {stats ? `${stats.variants.toLocaleString("ja-JP")} 件` : "—"}
@@ -428,6 +429,7 @@ export function LibraryLeftPanel() {
           }}
           title="最後の取り込みで登録した写真と動画だけを見る（ほかの条件は残す）"
         >
+          <Icon name="importTray" />
           <span>最新の取り込み</span>
           <span className="count" title="最後の取り込みで登録した写真と動画の数（仮想コピーを含む）">
             {lastImportCount !== null ? `${lastImportCount.toLocaleString("ja-JP")} 件` : "—"}
@@ -481,6 +483,9 @@ export function LibraryLeftPanel() {
                 >
                   {r.hasChildren && <Icon name={r.open ? "chevronDown" : "chevronRight"} size={12} />}
                 </button>
+                <span className="lib-organize-icon">
+                  <Icon name="folder" />
+                </span>
                 <span className="lib-tree-segs">{renderSegments(r.node)}</span>
                 {byId.get(r.node.key)?.online === false && <span className="lib-tree-mark muted">未接続</span>}
               </div>

@@ -53,6 +53,9 @@ describe("寸法・パス・種類の印", () => {
     expect(videoFrameShape(1920, 1080)).toEqual({ ratio: "1920 / 1080", fit: "fit-width" });
     expect(videoFrameShape(1920, 1080, 6)).toEqual({ ratio: "1080 / 1920", fit: "fit-height" });
     expect(videoFrameShape(1080, 1080)).toEqual({ ratio: "1080 / 1080", fit: "fit-width" });
+    // 枠が横長（3:2）なら、枠より縦に長い画（4:3）は高さに合わせる。
+    expect(videoFrameShape(1920, 1080, 1, 3 / 2)?.fit).toBe("fit-width");
+    expect(videoFrameShape(1440, 1080, 1, 3 / 2)?.fit).toBe("fit-height");
     expect(videoFrameShape(null, 1080)).toBeNull();
     expect(videoFrameShape(0, 1080)).toBeNull();
   });

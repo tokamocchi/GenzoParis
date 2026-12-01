@@ -48,8 +48,9 @@ describe("配置", () => {
     const l = gridLayout(900, 12, 160);
     expect(l.cols).toBe(5);
     expect(l.cellWidth).toBe(172);
-    expect(l.cellHeight).toBe(172 + CELL_FOOTER);
-    expect(l.rowHeight).toBe(172 + CELL_FOOTER + GRID_GAP);
+    // サムネイルの枠は 3:2（172 / 1.5 = 114.67 → 115）。
+    expect(l.cellHeight).toBe(115 + CELL_FOOTER);
+    expect(l.rowHeight).toBe(115 + CELL_FOOTER + GRID_GAP);
     expect(l.rows).toBe(3);
     expect(l.contentHeight).toBe(GRID_GAP + 3 * l.rowHeight);
     expect(l.scrollHeight).toBe(l.contentHeight);
@@ -80,10 +81,10 @@ describe("配置", () => {
 
   it("50 万件ではスクロールの領域の高さを上限までに抑える", () => {
     const l = gridLayout(900, 500_000, 320);
-    // 列 2・セルの幅 320（上限）・行の高さ 320 + 22 + 6 = 348: 25 万行 × 348 + 6 = 8,700 万 6 px。
+    // 列 2・セルの幅 320（上限）・行の高さ 213（320 / 1.5）+ 22 + 6 = 241: 25 万行 × 241 + 6 = 6,025 万 6 px。
     expect(l.cols).toBe(2);
-    expect(l.rowHeight).toBe(348);
-    expect(l.contentHeight).toBe(87_000_006);
+    expect(l.rowHeight).toBe(241);
+    expect(l.contentHeight).toBe(60_250_006);
     expect(l.scrollHeight).toBe(MAX_SCROLL_PX);
     expect(isScaled(l)).toBe(true);
   });
@@ -114,13 +115,13 @@ describe("スクロールの位置の対応", () => {
 });
 
 describe("見えるようにする位置", () => {
-  const l = gridLayout(900, 100, 160); // 5 列・行の高さ 200・セルの高さ 194
+  const l = gridLayout(900, 100, 160); // 5 列・行の高さ 143・セルの高さ 137
   const view = 500;
 
   it("見えていれば動かさず、上・下にはみ出していれば最小だけ動かす", () => {
     expect(revealOffset(0, l, view, 0)).toBeNull();
-    // 行 5 の上端は 6 + 5 × 200 = 1006。下端 1200 ＋余白 6 が表示の下端に来るように 1206 - 500。
-    expect(revealOffset(25, l, view, 0)).toBe(706);
+    // 行 5 の上端は 6 + 5 × 143 = 721。下端 858 ＋余白 6 が表示の下端に来るように 864 - 500。
+    expect(revealOffset(25, l, view, 0)).toBe(364);
     // 上にはみ出していれば、上端の余白から見せる。
     expect(revealOffset(0, l, view, 300)).toBe(0);
     expect(revealOffset(10, l, view, 900)).toBe(rowTop(l, 2) - GRID_GAP);
@@ -128,35 +129,35 @@ describe("見えるようにする位置", () => {
 
   it("真ん中に置く", () => {
     const v = revealOffset(50, l, view, 0, true);
-    // 行 10 の上端 2006 から (500 - 194) / 2 = 153 上。
-    expect(v).toBe(2006 - 153);
+    // 行 10 の上端 1436 から (500 - 137) / 2 = 181.5 上。
+    expect(v).toBe(1436 - 181.5);
   });
 
   it("全体が見えているかを判定する", () => {
     expect(isFullyVisible(l, 0, 0, view)).toBe(true);
-    expect(isFullyVisible(l, 10, 0, view)).toBe(false); // 行 2 は 406〜600
-    expect(isFullyVisible(l, 10, 100, view)).toBe(true);
+    expect(isFullyVisible(l, 15, 0, view)).toBe(false); // 行 3 は 435〜572
+    expect(isFullyVisible(l, 15, 100, view)).toBe(true);
   });
 
   it("表示の上端にかかっている行の先頭", () => {
     expect(firstVisibleIndex(l, 0, 100)).toBe(0);
-    // 行 0 の下端は 200。仮想 199 ではまだ行 0 が見える。
-    expect(firstVisibleIndex(l, 199, 100)).toBe(0);
-    expect(firstVisibleIndex(l, 200, 100)).toBe(5);
+    // 行 0 の下端は 143。仮想 142 ではまだ行 0 が見える。
+    expect(firstVisibleIndex(l, 142, 100)).toBe(0);
+    expect(firstVisibleIndex(l, 143, 100)).toBe(5);
     expect(firstVisibleIndex(l, 1e9, 100)).toBe(95);
     expect(firstVisibleIndex(gridLayout(900, 0, 160), 0, 0)).toBeNull();
   });
 
   it("配置が変わっても、目印のセルを表示の中の同じあたりに置く", () => {
-    const small = gridLayout(900, 1000, 160); // 5 列・行の高さ 200
-    const large = gridLayout(900, 1000, 320); // 2 列・行の高さ 348・セルの高さ 342
-    // セル 50（行 10。上端 2006）が表示の上から 106 の位置にある。
-    const v = 1900;
+    const small = gridLayout(900, 1000, 160); // 5 列・行の高さ 143
+    const large = gridLayout(900, 1000, 320); // 2 列・行の高さ 241・セルの高さ 235
+    // セル 50（行 10。上端 1436）が表示の上から 106 の位置にある。
+    const v = 1330;
     const next = anchoredOffset(small, large, v, 600, 50);
-    // 大きいセルでは行 25（上端 6 + 25 × 348 = 8706）。セルの高さ 342 が収まる範囲で、上から 106 に置く。
-    expect(next).toBe(8706 - 106);
+    // 大きいセルでは行 25（上端 6 + 25 × 241 = 6031）。セルの高さ 235 が収まる範囲で、上から 106 に置く。
+    expect(next).toBe(6031 - 106);
     // 表示に収まらない位置にあったときは、セルの全体（下の余白 6 まで）が見えるようにずらす。
-    expect(anchoredOffset(small, large, 2006 - 500, 600, 50)).toBe(8706 - (600 - 342 - 6));
+    expect(anchoredOffset(small, large, 1436 - 500, 600, 50)).toBe(6031 - (600 - 235 - 6));
   });
 });
 
@@ -206,7 +207,7 @@ describe("キーボードの移動", () => {
 
   it("1 画面の行の数は 1 以上", () => {
     const l = gridLayout(900, 100, 160);
-    expect(pageRows(l, 650)).toBe(3);
+    expect(pageRows(l, 650)).toBe(4);
     expect(pageRows(l, 10)).toBe(1);
   });
 });

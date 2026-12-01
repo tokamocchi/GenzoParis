@@ -11,6 +11,7 @@
 import { useEffect, useState } from "react";
 
 import * as appApi from "./api/app";
+import "./styles/accent";
 import { inTauri } from "./api/bridge";
 import { onCloseFailed, onQuitRequested, startCoreEvents } from "./api/events";
 import { displayTarget } from "./api/frames";
@@ -256,7 +257,7 @@ function Workspace() {
   const dialog = useApp((s) => s.dialog);
   useGlobalHotkeys(dialog === null);
   return (
-    <div className="app">
+    <div className="app" data-mode={mode}>
       <TopBar />
       <div className="main">
         <aside className="left">{mode === "develop" ? <DevelopLeftPanel /> : <LibraryLeftPanel />}</aside>

@@ -15,6 +15,12 @@
   font-weight: 600;
   color: var(--fg-1);
 }
+/* 設定の「表示」の差し色の見本。 */
+.accent-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
 .dlg-row {
   display: flex;
   align-items: center;
@@ -774,7 +780,7 @@ button.dlg-list-item:focus-visible {
   color: var(--fg-3);
 }
 .dlg-cull-item.sharp {
-  border-color: var(--accent);
+  border-color: var(--mark);
 }
 .dlg-cull-item.soft {
   border-color: var(--warn);

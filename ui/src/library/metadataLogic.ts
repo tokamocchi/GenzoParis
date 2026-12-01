@@ -33,10 +33,11 @@ export function videoFrameShape(
   width: number | null | undefined,
   height: number | null | undefined,
   orientation: Orientation = 1,
+  frameAspect = 1,
 ): { ratio: string; fit: "fit-width" | "fit-height" } | null {
   if (!width || !height || width <= 0 || height <= 0) return null;
   const [w, h] = orientation >= 5 ? [height, width] : [width, height];
-  return { ratio: `${w} / ${h}`, fit: w >= h ? "fit-width" : "fit-height" };
+  return { ratio: `${w} / ${h}`, fit: w >= h * frameAspect ? "fit-width" : "fit-height" };
 }
 
 /** パスのフォルダの部分（"/a/b/c.ARW" → "/a/b"。Windows の "\" も区切りとみなす）。 */
