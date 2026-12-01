@@ -375,12 +375,14 @@
 .imp-tile.on.imported .imp-tile-img > img.imp-scrub {
   opacity: 0.6;
 }
-.imp-scrub-bar {
+.imp-scrub-line {
   position: absolute;
-  left: 0;
+  top: 0;
   bottom: 0;
-  height: 2px;
+  width: 2px;
+  margin-left: -1px;
   background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
 .imp-tile.focus .imp-tile-img {

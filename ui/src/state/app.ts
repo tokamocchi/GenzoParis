@@ -1608,13 +1608,22 @@ export const actions = {
    * 1 つ（Lightroom の「ソース」と同じ）で、ほかの絞り込みの条件は残す。
    */
   showFolder(folderId: number, includeSubfolders: boolean) {
-    actions.setFilter({ folder_id: folderId, include_subfolders: includeSubfolders, collection_id: null });
+    actions.setFilter({
+      folder_id: folderId,
+      include_subfolders: includeSubfolders,
+      collection_id: null,
+      last_import: false,
+    });
   },
   showCollection(collectionId: CollectionId) {
-    actions.setFilter({ collection_id: collectionId, folder_id: null });
+    actions.setFilter({ collection_id: collectionId, folder_id: null, last_import: false });
   },
   showAll() {
-    actions.setFilter({ folder_id: null, collection_id: null });
+    actions.setFilter({ folder_id: null, collection_id: null, last_import: false });
+  },
+  /** 最新の取り込みで登録した写真・動画だけを見る（フォルダ・コレクションの選択は外す。ほかの条件は残す）。 */
+  showLastImport() {
+    actions.setFilter({ folder_id: null, collection_id: null, last_import: true });
   },
   setSort(sort: SearchSort) {
     appStore.set({ sort });

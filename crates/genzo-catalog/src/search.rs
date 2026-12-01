@@ -100,6 +100,71 @@ pub struct Filter {
     pub location_bounds: Option<GeoBounds>,
     /// 位置があるか（LIB-18。`Some(true)` は使う位置のあるもの、`Some(false)` はないもの）。
     pub has_location: Option<bool>,
+    /// 最新の取り込みで登録したものだけにする（[`Catalog::last_import_range`] の間に登録した asset。
+    /// 記録がなく、登録した asset もなければ、どれにも一致しない）。
+    pub last_import: bool,
+}
+
+/// 最新の取り込みの範囲（始めた日時と終えた日時）を保存する設定のキー。値は、DB の日時の形式（固定長）を
+/// `|` でつないだもの。
+const LAST_IMPORT_SETTING: &str = "last_import_range";
+
+/// 最新の取り込みの記録がないカタログで、最新の取り込みとみなす時間（**仮置き**: 最後に登録した asset の
+/// 登録日時から 1 時間前まで。記録は、次に取り込んだときから残る）。
+const LAST_IMPORT_FALLBACK: chrono::TimeDelta = chrono::TimeDelta::hours(1);
+
+fn last_import_range(conn: &Connection) -> Result<Option<(String, String)>> {
+    use rusqlite::OptionalExtension;
+    let saved: Option<String> = conn
+        .query_row(
+            "SELECT value FROM setting WHERE key = ?1",
+            [LAST_IMPORT_SETTING],
+            |row| row.get(0),
+        )
+        .optional()?;
+    if let Some((from, until)) = saved.as_deref().and_then(|v| v.split_once('|'))
+        && crate::util::parse_db_utc(from).is_ok()
+        && crate::util::parse_db_utc(until).is_ok()
+    {
+        return Ok(Some((from.to_owned(), until.to_owned())));
+    }
+    // 記録がない（この記録を残す前の版で取り込んだカタログ）: 最後に登録した asset から決める。
+    let newest: Option<String> =
+        conn.query_row("SELECT max(created_at) FROM asset", [], |row| row.get(0))?;
+    let Some(newest) = newest else {
+        return Ok(None);
+    };
+    let from = utc_to_db_string(crate::util::parse_db_utc(&newest)? - LAST_IMPORT_FALLBACK);
+    Ok(Some((from, newest)))
+}
+
+impl Catalog {
+    /// 最新の取り込みの範囲（始めた日時と終えた日時）を記録する（[`Filter::last_import`] が使う。1 件以上を
+    /// 新しく登録した取り込みの後に呼ぶ）。
+    pub fn record_last_import(
+        &mut self,
+        started: DateTime<Utc>,
+        finished: DateTime<Utc>,
+    ) -> Result<()> {
+        let value = format!(
+            "{}|{}",
+            utc_to_db_string(started),
+            utc_to_db_string(finished.max(started))
+        );
+        self.set_setting(LAST_IMPORT_SETTING, &value)
+    }
+
+    /// 最新の取り込みの範囲（[`Filter::last_import`] が使う、asset の登録日時の範囲。両端を含む）。記録が
+    /// なければ、最後に登録した asset の登録日時から決める。asset がなければ `None`。
+    pub fn last_import_range(&self) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>> {
+        match last_import_range(&self.conn)? {
+            Some((from, until)) => Ok(Some((
+                crate::util::parse_db_utc(&from)?,
+                crate::util::parse_db_utc(&until)?,
+            ))),
+            None => Ok(None),
+        }
+    }
 }
 
 /// 並べ替えの項目（LIB-08）。
@@ -195,6 +260,8 @@ pub struct VariantSummary {
     pub process_version: u32,
     /// スタック（LIB-12）に入っていれば、その印（位置・写真の数・折りたたみ）。
     pub stack: Option<StackBadge>,
+    /// 動画の長さ（秒。`video_meta.duration_s`。写真・長さの分からない動画は `None`）。
+    pub duration_s: Option<f64>,
 }
 
 /// 組み立てた検索の SQL とバインドする値（スマートコレクションの条件の変換（`smart_sql.rs`）も使う）。
@@ -452,6 +519,19 @@ pub(crate) fn build_search_sql(
     if filter.masters_only {
         conds.push("v.is_master = 1".to_owned());
     }
+    // 最新の取り込み: その取り込みの間（両端を含む）に登録した asset。
+    if filter.last_import {
+        match last_import_range(conn)? {
+            Some((from, until)) => {
+                let (from, until) = (q.bind(from), q.bind(until));
+                conds.push(format!(
+                    "a.created_at >= {from} AND a.created_at <= {until}"
+                ));
+                q.needs_asset = true;
+            }
+            None => conds.push("0".to_owned()),
+        }
+    }
     // 位置（LIB-18）。使う位置は、付けた位置（asset_location）があればそれ、なければカメラの位置（緯度・経度の
     // 両方があり、範囲内のものだけ。AssetRecord::effective_gps と同じ）。
     if let Some(has) = filter.has_location {
@@ -668,7 +748,8 @@ fn variant_summaries(conn: &Connection, ids: &[VariantId]) -> Result<Vec<Variant
                   WHERE o.stack_id = sm.stack_id
                     AND (o.position < sm.position
                          OR (o.position = sm.position AND o.variant_id < sm.variant_id))) + 1,
-                a.tz_basis
+                a.tz_basis,
+                (SELECT vm.duration_s FROM video_meta vm WHERE vm.asset_id = a.id)
          FROM json_each(?1) j
          JOIN variant v ON v.id = j.value
          JOIN asset a ON a.id = v.asset_id
@@ -747,6 +828,9 @@ fn variant_summaries(conn: &Connection, ids: &[VariantId]) -> Result<Vec<Variant
             develop_hash: row.get(7)?,
             process_version: i64_to_u32(row.get(8)?, "process_version")?,
             stack,
+            duration_s: row
+                .get::<_, Option<f64>>(32)?
+                .filter(|d| d.is_finite() && *d >= 0.0),
         });
     }
     Ok(out)

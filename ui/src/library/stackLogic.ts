@@ -141,6 +141,7 @@ export type PhotoMenuAction =
   | "move_to_folder"
   | "rename_files"
   | "relink"
+  | "reveal"
   | "composite_lighten"
   | "composite_darken"
   | "composite_average"
@@ -160,6 +161,116 @@ export interface PhotoMenuEntry {
 
 /** 区切り線。 */
 export const PHOTO_MENU_SEPARATOR = "separator" as const;
+
+/** 写真の右クリックのメニューの、項目をまとめたサブメニュー（[`photoMenuTree`]）。 */
+export interface PhotoMenuGroup {
+  group: string;
+  entries: (PhotoMenuEntry | typeof PHOTO_MENU_SEPARATOR)[];
+  /** 中の項目のどれかが使えるか（どれも使えなければ、サブメニューを開けない）。 */
+  enabled: boolean;
+}
+
+export type PhotoMenuNode = PhotoMenuEntry | PhotoMenuGroup | typeof PHOTO_MENU_SEPARATOR;
+
+/** サブメニューにまとめる項目（上から順。`null` は区切り線）。ここにない項目は、メニューの一番上の段に出す。 */
+const PHOTO_MENU_GROUPS: { group: string; actions: (PhotoMenuAction | null)[] }[] = [
+  { group: "仮想コピー", actions: ["create_copy", "rename_copy", "make_master"] },
+  {
+    group: "スタック",
+    actions: [
+      "group",
+      "add_to_stack",
+      "toggle_stack",
+      "set_top",
+      "remove_from_stack",
+      "unstack",
+      null,
+      "expand_all",
+      "collapse_all",
+      "auto_stack",
+    ],
+  },
+  {
+    group: "コレクションの中の並べ替え",
+    actions: ["collection_first", "collection_up", "collection_down", "collection_last"],
+  },
+  { group: "撮影情報", actions: ["edit_capture_time", "edit_location", "gpx_location"] },
+  { group: "現像", actions: ["apply_preset", "auto_tone", "upgrade_process"] },
+  { group: "合成", actions: ["composite_lighten", "composite_darken", "composite_average"] },
+  { group: "ファイル", actions: ["move_to_folder", "rename_files", "relink"] },
+];
+
+/** メニューの一番上の段の並び（サブメニューは名前、項目は種類、`null` は区切り線）。 */
+const PHOTO_MENU_TOP: ({ group: string } | PhotoMenuAction | null)[] = [
+  { group: "仮想コピー" },
+  { group: "スタック" },
+  { group: "コレクションの中の並べ替え" },
+  null,
+  { group: "撮影情報" },
+  { group: "現像" },
+  { group: "合成" },
+  "culling_assist",
+  null,
+  "reveal",
+  { group: "ファイル" },
+  null,
+  "export",
+  "export_previous",
+  null,
+  "delete",
+];
+
+/**
+ * 写真の右クリックのメニュー（[`photoMenuEntries`] の項目を、種類ごとのサブメニューにまとめたもの。項目が多いので、
+ * 一番上の段には、サブメニューと、よく使う項目（選別支援・ファイル管理で表示・書き出し・削除）だけを出す）。
+ * 出さない項目（コレクションの順でないときの並べ替え）だけのサブメニューは出さない。
+ */
+export function photoMenuTree(...args: Parameters<typeof photoMenuEntries>): PhotoMenuNode[] {
+  const byAction = new Map<PhotoMenuAction, PhotoMenuEntry>();
+  for (const e of photoMenuEntries(...args)) {
+    if (e !== PHOTO_MENU_SEPARATOR) byAction.set(e.action, e);
+  }
+  const groups = new Map<string, PhotoMenuGroup>();
+  for (const g of PHOTO_MENU_GROUPS) {
+    const entries: PhotoMenuGroup["entries"] = [];
+    for (const a of g.actions) {
+      if (a === null) entries.push(PHOTO_MENU_SEPARATOR);
+      else {
+        const e = byAction.get(a);
+        if (e) entries.push(e);
+      }
+    }
+    const items = entries.filter((e): e is PhotoMenuEntry => e !== PHOTO_MENU_SEPARATOR);
+    if (items.length > 0) groups.set(g.group, { group: g.group, entries, enabled: items.some((e) => e.enabled) });
+  }
+  const out: PhotoMenuNode[] = [];
+  for (const t of PHOTO_MENU_TOP) {
+    if (t === null) {
+      // 区切り線は、続けて出さない・先頭に出さない。
+      if (out.length > 0 && out[out.length - 1] !== PHOTO_MENU_SEPARATOR) out.push(PHOTO_MENU_SEPARATOR);
+    } else if (typeof t === "string") {
+      const e = byAction.get(t);
+      if (e) out.push(e);
+    } else {
+      const g = groups.get(t.group);
+      if (g) out.push(g);
+    }
+  }
+  while (out[out.length - 1] === PHOTO_MENU_SEPARATOR) out.pop();
+  return out;
+}
+
+/**
+ * 元ファイルを OS のファイル管理で表示する項目の文言（Windows はエクスプローラー、macOS は Finder。ほかは
+ * ファイルマネージャー）。`platform` は navigator.platform か userAgent（テスト用に渡せる）。
+ */
+export function revealLabel(
+  platform: string = typeof navigator === "undefined" ? "" : navigator.platform || navigator.userAgent,
+): string {
+  if (/Mac|iPhone|iPad/i.test(platform)) return "Finder で表示";
+  if (/Win/i.test(platform)) return "エクスプローラーで表示";
+  return "ファイルマネージャーで表示";
+}
 
 /**
  * 写真の右クリックのメニューの項目。`targets` は操作の対象の数、`current` は右クリックした（表示中の）写真の
@@ -222,6 +333,13 @@ export function photoMenuEntries(
     { action: "move_to_folder", label: "フォルダへ移動…", enabled: any },
     { action: "rename_files", label: "ファイルの名前を変える…", keys: "F2", enabled: any },
     { action: "relink", label: "見つからない写真を探す…", enabled: current?.file_status === "missing" },
+    // 右クリックした写真の元ファイルを、OS のファイル管理（エクスプローラー・Finder）で、保存先のフォルダを開いて
+    // 選んだ状態で表示する（何も変えない。見つからないファイルは表示できない）。
+    {
+      action: "reveal",
+      label: revealLabel(),
+      enabled: current !== undefined && current.file_status !== "missing",
+    },
     PHOTO_MENU_SEPARATOR,
     // 比較明・比較暗合成（DEV-34）: 2 枚以上を選んでいるとき（動画はコアが除く）。
     { action: "composite_lighten", label: "比較明合成…", enabled: targets >= 2 },

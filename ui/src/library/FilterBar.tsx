@@ -6,9 +6,8 @@
 //   UTC の境界にする（開始日はその日の 0 時を含む、終了日は翌日の 0 時を含まない。filterLogic.ts の冒頭）。
 // - カメラ・レンズ・動画のコーデックの候補は core.facets()。カタログが変わったら読み直す。読めなければ
 //   候補なしで動く（コーデックの欄は候補があるときだけ出す）。
-// - 並びは 1 行に収める: 左によく使う条件（テキスト・評価・フラグ・ラベル・カメラ・レンズ）と「詳しい条件」、
-//   右端に並べ替え。種類（写真・動画）と撮影日は「詳しい条件」の中に置く（既定のウィンドウの幅で折り返さない
-//   ように）。条件があるときだけ「条件を解除」を出す。「詳しい条件」は閉じると中の欄が外れるので、撮影日・
+// - 並び: 左によく使う条件（テキスト・評価・フラグ・種類（写真・動画）・ラベル・カメラ・レンズ）と「詳しい条件」、
+//   右端に並べ替え。撮影日は「詳しい条件」の中に置く（帯が長くなりすぎないように）。条件があるときだけ「条件を解除」を出す。「詳しい条件」は閉じると中の欄が外れるので、撮影日・
 //   数値の欄は、反映を待っている入力を外されるときに反映する（閉じても入力を捨てない）。
 // - 長辺の画素数・動画の長さ・フレームレートの範囲（VID-03）は「詳しい条件」の中に置く（入力は全角の数字も
 //   読む。フォーカスを外したとき・Enter・入力から 600 ms 後に反映する）。マスターだけ（仮想コピーを除く。LIB-13）と
@@ -129,6 +128,19 @@ export function FilterBar() {
             </option>
           )}
           {FLAG_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+
+        {/* 種類（写真だけ・動画だけ）。 */}
+        <select
+          value={filter.kind ?? ""}
+          aria-label="種類"
+          onChange={(e) => actions.setFilter({ kind: e.target.value === "" ? null : (e.target.value as AssetKind) })}
+        >
+          {KIND_OPTIONS.map((o) => (
             <option key={o.value} value={o.value}>
               {o.label}
             </option>
@@ -446,7 +458,7 @@ function MoreConditions({ filter, offset }: { filter: SearchFilter; offset: numb
         className={`btn small${count > 0 ? " active" : ""}`}
         aria-expanded={open}
         aria-controls={panelId}
-        title="種類・撮影日・長辺の画素数・動画の長さ・フレームレート・仮想コピー・見つからない写真・位置情報で絞り込む、スタックをすべて展開して表示する"
+        title="撮影日・長辺の画素数・動画の長さ・フレームレート・仮想コピー・見つからない写真・位置情報で絞り込む、スタックをすべて展開して表示する"
         onClick={() => setOpen((o) => !o)}
       >
         <Icon name="filter" />
@@ -454,20 +466,6 @@ function MoreConditions({ filter, offset }: { filter: SearchFilter; offset: numb
       </button>
       {open && (
         <div id={panelId} className="lib-filter-pop popover" role="group" aria-label="詳しい条件">
-          <label className="lib-filter-range">
-            <span className="label">種類</span>
-            <select
-              value={filter.kind ?? ""}
-              aria-label="種類"
-              onChange={(e) => actions.setFilter({ kind: e.target.value === "" ? null : (e.target.value as AssetKind) })}
-            >
-              {KIND_OPTIONS.map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
-          </label>
           <DateRange filter={filter} offset={offset} />
           <div className="lib-filter-sep" role="separator" />
           {NUMERIC_RANGES.map((r) => (

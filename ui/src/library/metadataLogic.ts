@@ -25,6 +25,20 @@ export function formatDimensions(
   return `${w.toLocaleString("ja-JP")} × ${h.toLocaleString("ja-JP")}`;
 }
 
+/**
+ * グリッドの動画のサムネイルを入れる箱の形（向きを反映した幅 ÷ 高さと、正方形の枠のどちらの辺いっぱいに
+ * 収めるか。横長・正方形は幅、縦長は高さ）。寸法が分からなければ null（枠いっぱいの箱にする）。
+ */
+export function videoFrameShape(
+  width: number | null | undefined,
+  height: number | null | undefined,
+  orientation: Orientation = 1,
+): { ratio: string; fit: "fit-width" | "fit-height" } | null {
+  if (!width || !height || width <= 0 || height <= 0) return null;
+  const [w, h] = orientation >= 5 ? [height, width] : [width, height];
+  return { ratio: `${w} / ${h}`, fit: w >= h ? "fit-width" : "fit-height" };
+}
+
 /** パスのフォルダの部分（"/a/b/c.ARW" → "/a/b"。Windows の "\" も区切りとみなす）。 */
 export function dirName(path: string | null | undefined): string | null {
   if (!path) return null;

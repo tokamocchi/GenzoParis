@@ -72,9 +72,33 @@ function collectKeys(nodes: FolderNode[], out: Set<string>): Set<string> {
   return out;
 }
 
+/**
+ * 最新の取り込みで登録した写真と動画の数（取り込み・削除の後（foldersVersion）に数え直す。取り込み中は
+ * state/app.ts が合図を IMPORT_REFRESH_MS に 1 回にまとめる）。まだ分からなければ null。
+ */
+function useLastImportCount(): number | null {
+  const foldersVersion = useApp((s) => s.foldersVersion);
+  const [count, setCount] = useState<number | null>(null);
+  useEffect(() => {
+    let alive = true;
+    core
+      .count({ last_import: true })
+      .then((n) => {
+        if (alive) setCount(n);
+      })
+      .catch((e: unknown) => console.warn("最新の取り込みの件数を読めません", e));
+    return () => {
+      alive = false;
+    };
+  }, [foldersVersion]);
+  return count;
+}
+
 export function LibraryLeftPanel() {
   const folderId = useApp((s) => s.filter.folder_id ?? null);
   const collectionId = useApp((s) => s.filter.collection_id ?? null);
+  const lastImport = useApp((s) => s.filter.last_import ?? false);
+  const lastImportCount = useLastImportCount();
   const includeSubfolders = useApp((s) => s.filter.include_subfolders ?? false);
   const foldersVersion = useApp((s) => s.foldersVersion);
   const detailsVersion = useApp((s) => s.detailsVersion);
@@ -374,7 +398,7 @@ export function LibraryLeftPanel() {
         }
       >
         <div
-          className={`lib-nav-row${folderId === null && collectionId === null ? " on" : ""}`}
+          className={`lib-nav-row${folderId === null && collectionId === null && !lastImport ? " on" : ""}`}
           role="button"
           tabIndex={0}
           onClick={() => actions.showAll()}
@@ -389,6 +413,24 @@ export function LibraryLeftPanel() {
           <span>すべての写真</span>
           <span className="count" title="カタログの写真と動画の数（仮想コピーを含む）">
             {stats ? `${stats.variants.toLocaleString("ja-JP")} 件` : "—"}
+          </span>
+        </div>
+        <div
+          className={`lib-nav-row${lastImport ? " on" : ""}`}
+          role="button"
+          tabIndex={0}
+          onClick={() => actions.showLastImport()}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" || e.key === " ") {
+              e.preventDefault();
+              actions.showLastImport();
+            }
+          }}
+          title="最後の取り込みで登録した写真と動画だけを見る（ほかの条件は残す）"
+        >
+          <span>最新の取り込み</span>
+          <span className="count" title="最後の取り込みで登録した写真と動画の数（仮想コピーを含む）">
+            {lastImportCount !== null ? `${lastImportCount.toLocaleString("ja-JP")} 件` : "—"}
           </span>
         </div>
       </Section>

@@ -1563,6 +1563,11 @@ export interface SearchFilter {
   location_bounds?: GeoBounds | null;
   /** 位置があるか（LIB-18。true は使う位置のあるもの、false はないもの）。 */
   has_location?: boolean | null;
+  /**
+   * 最新の取り込みで登録したものだけにする（左のパネルの「最新の取り込み」。1 件以上を新しく登録した最後の
+   * 取り込みで登録した写真・動画）。
+   */
+  last_import?: boolean;
 }
 
 /** collection_order は、手動のコレクションを表示しているときの、コレクションの中の並び（入れた順・並べ替えた順）。 */
@@ -1645,6 +1650,8 @@ export interface VariantSummary {
   thumb_rev: string | null;
   /** スタック（LIB-12）に入っていれば、その印。古いコアでは無い。 */
   stack?: StackBadge | null;
+  /** 動画の長さ（秒。グリッドの動画の印に出す。写真・長さの分からない動画は null。古いコアでは無い）。 */
+  duration_s?: number | null;
 }
 
 export interface RangeResult {

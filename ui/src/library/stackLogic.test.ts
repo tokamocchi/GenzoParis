@@ -9,11 +9,14 @@ import {
   MAX_COPY_NAME_CHARS,
   PHOTO_MENU_SEPARATOR,
   type PhotoMenuEntry,
+  type PhotoMenuGroup,
   defaultDeleteKind,
   describeAutoStack,
   hiddenStackMembers,
   parseGapSeconds,
   photoMenuEntries,
+  photoMenuTree,
+  revealLabel,
   stackBadgeLabel,
   stackBadgeTitle,
   validateCopyName,
@@ -111,6 +114,79 @@ describe("選択とスタック", () => {
       include_subfolders: false,
       expand_stacks: true,
     });
+  });
+});
+
+describe("元ファイルを OS のファイル管理で表示する項目", () => {
+  it("文言は OS に合わせる", () => {
+    expect(revealLabel("Win32")).toBe("エクスプローラーで表示");
+    expect(revealLabel("MacIntel")).toBe("Finder で表示");
+    expect(revealLabel("Linux x86_64")).toBe("ファイルマネージャーで表示");
+  });
+
+  it("右クリックした写真があり、元ファイルが見つかっているときだけ使える", () => {
+    const find = (entries: ReturnType<typeof photoMenuEntries>) =>
+      entries.find((e): e is PhotoMenuEntry => e !== PHOTO_MENU_SEPARATOR && e.action === "reveal");
+    expect(find(photoMenuEntries(1, mockSummary()))?.enabled).toBe(true);
+    expect(find(photoMenuEntries(1, { ...mockSummary(), file_status: "missing" }))?.enabled).toBe(false);
+    expect(find(photoMenuEntries(0, undefined))?.enabled).toBe(false);
+  });
+});
+
+describe("写真の右クリックのメニューのまとめ方", () => {
+  const actionsOf = (nodes: ReturnType<typeof photoMenuTree>) =>
+    nodes.flatMap((n) =>
+      n === PHOTO_MENU_SEPARATOR
+        ? []
+        : "group" in n
+          ? n.entries.filter((e): e is PhotoMenuEntry => e !== PHOTO_MENU_SEPARATOR).map((e) => e.action)
+          : [n.action],
+    );
+
+  it("どの項目も、一番上の段かサブメニューのどれか 1 か所に出る", () => {
+    for (const collectionOrder of [false, true]) {
+      const flat = photoMenuEntries(2, mockSummary(), collectionOrder)
+        .filter((e): e is PhotoMenuEntry => e !== PHOTO_MENU_SEPARATOR)
+        .map((e) => e.action);
+      const tree = actionsOf(photoMenuTree(2, mockSummary(), collectionOrder));
+      expect([...tree].sort()).toEqual([...flat].sort());
+      expect(new Set(tree).size).toBe(tree.length);
+    }
+  });
+
+  it("一番上の段は短く、区切り線は端に出ず・続かない", () => {
+    const tree = photoMenuTree(1, mockSummary());
+    const top = tree.map((n) => (n === PHOTO_MENU_SEPARATOR ? "-" : "group" in n ? `${n.group}>` : n.action));
+    expect(top).toEqual([
+      "仮想コピー>",
+      "スタック>",
+      "-",
+      "撮影情報>",
+      "現像>",
+      "合成>",
+      "culling_assist",
+      "-",
+      "reveal",
+      "ファイル>",
+      "-",
+      "export",
+      "export_previous",
+      "-",
+      "delete",
+    ]);
+    // コレクションの順で表示しているときだけ、並べ替えのサブメニューを出す。
+    const ordered = photoMenuTree(1, mockSummary(), true);
+    expect(ordered.some((n) => n !== PHOTO_MENU_SEPARATOR && "group" in n && n.group === "コレクションの中の並べ替え")).toBe(true);
+  });
+
+  it("中の項目がどれも使えないサブメニューは開けない", () => {
+    const group = (nodes: ReturnType<typeof photoMenuTree>, name: string) =>
+      nodes.find((n): n is PhotoMenuGroup => n !== PHOTO_MENU_SEPARATOR && "group" in n && n.group === name);
+    // 1 枚だけ・スタックでない写真: 合成（2 枚以上）は使えない。スタックは「すべて展開」などが使える。
+    const one = photoMenuTree(1, mockSummary());
+    expect(group(one, "合成")?.enabled).toBe(false);
+    expect(group(one, "スタック")?.enabled).toBe(true);
+    expect(group(photoMenuTree(2, mockSummary()), "合成")?.enabled).toBe(true);
   });
 });
 

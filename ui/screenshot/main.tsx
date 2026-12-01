@@ -28,6 +28,7 @@ import {
   mockProfileEntries,
   mockSnapshots,
   mockSummary,
+  mockVideoScrubStatus,
 } from "../src/api/mock";
 import { previewUrl } from "../src/api/uri";
 
@@ -48,6 +49,7 @@ if (sections) {
 // --- 架空のカタログ ---------------------------------------------------------
 
 const N = 30;
+const VIDEOS = new URLSearchParams(location.search).get("videos") !== null;
 const TITLES = ["夕景", "山と湖", "夜景", "森", "砂丘", "オーロラ", "花畑", "霧", "桜", "海岸"];
 const CAMERAS = ["SONY ILCE-7M4", "SONY ILCE-7CM2", "SONY ILCE-7RM5"];
 const LENSES = ["FE 24-70mm F2.8 GM II", "FE 70-200mm F2.8 GM OSS II", "FE 20mm F1.8 G"];
@@ -75,6 +77,14 @@ const items = Array.from({ length: N }, (_, i) => {
     height: 4672,
     capture: { raw, offset: "+09:00", tz_source: "exif", tz_assumed: "+09:00", correction_s: 0, utc: utc.toISOString() } as Any,
     thumb_rev: "r1",
+    // `?videos` を付けると、2 件目を横長の動画、5 件目を縦長の動画にする（グリッドの動画の印・スクラブ表示の確認用。
+    // README の画像には使わない）。
+    ...(VIDEOS && i === 1
+      ? { kind: "video" as const, file_name: "C0012.MP4", width: 3840, height: 2160, duration_s: 754 }
+      : {}),
+    ...(VIDEOS && i === 4
+      ? { kind: "video" as const, file_name: "IMG_0931.MOV", width: 1920, height: 1080, orientation: 6 as const, duration_s: 48 }
+      : {}),
   });
 });
 
@@ -381,6 +391,8 @@ function core(c: Any): Any {
   const imported = importCore(c);
   if (imported !== undefined) return imported;
   switch (c.type) {
+    case "video_scrub_status":
+      return { type: "video_scrub_status", ...mockVideoScrubStatus(c.variant_id) };
     case "search":
       return { type: "search", generation: 1, count: N };
     case "range":
