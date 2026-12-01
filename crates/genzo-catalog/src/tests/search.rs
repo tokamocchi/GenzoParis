@@ -783,3 +783,82 @@ fn facets_match_filter_values_and_count_assets() {
     }
     assert!(!codecs.is_empty());
 }
+
+/// 最新の取り込み（`Filter::last_import`）は、記録した asset だけに一致する。記録の後（取り込みの間を含む）に
+/// 取り込み以外の経路（合成の結果・動画からの切り出しなど）で登録したものは含めない。記録した asset が削除
+/// されても壊れない。記録がなければ、最後に登録した asset の登録日時から 1 時間前までのものにする。読めない
+/// 記録（巨大な範囲など）は、記録がないものとして扱う。
+#[test]
+fn last_import_matches_only_the_recorded_assets() {
+    let mut f = Fixture::new();
+    let names = |f: &Fixture| {
+        let filter = Filter {
+            last_import: true,
+            ..Default::default()
+        };
+        let ids = f.cat.search(&filter, &Sort::default()).unwrap();
+        let mut names: Vec<String> = f
+            .cat
+            .variant_summaries(&ids)
+            .unwrap()
+            .into_iter()
+            .map(|s| s.file_name)
+            .collect();
+        names.sort();
+        names
+    };
+    // 記録がない: 最後に登録した asset から 1 時間前までに登録したもの。
+    let old = f.photo("OLD.ARW", 1, None);
+    assert_eq!(names(&f), ["OLD.ARW"]);
+    f.photo("A.ARW", 2, None);
+    let b = f.photo("B.ARW", 3, None);
+    let c = f.photo("C.ARW", 4, None);
+    // 取り込みの間に、取り込み以外の経路で登録したもの（記録しない）。
+    f.photo("COMPOSITE.ARW", 5, None);
+    // 空の記録は何も変えない。
+    f.cat.record_last_import(&[]).unwrap();
+    assert_eq!(names(&f).len(), 5);
+    // 順番・重複は問わない。ペアのファイルを足した古い asset も入れられる。
+    f.cat
+        .record_last_import(&[c.asset_id, b.asset_id, old.asset_id, b.asset_id])
+        .unwrap();
+    assert_eq!(
+        f.cat.setting("last_import_assets").unwrap().as_deref(),
+        Some(
+            format!(
+                "[[{},{}],[{},{}]]",
+                old.asset_id.get(),
+                old.asset_id.get(),
+                b.asset_id.get(),
+                c.asset_id.get()
+            )
+            .as_str()
+        )
+    );
+    assert_eq!(names(&f), ["B.ARW", "C.ARW", "OLD.ARW"]);
+    // 記録の後に、取り込み以外の経路で登録したもの。
+    f.photo("FRAME.ARW", 6, None);
+    assert_eq!(names(&f), ["B.ARW", "C.ARW", "OLD.ARW"]);
+    // 記録した asset を削除しても、残りに一致する。
+    f.cat.remove_assets(&[b.asset_id]).unwrap();
+    assert_eq!(names(&f), ["C.ARW", "OLD.ARW"]);
+    // 前の版の記録（日時の範囲）は読まない。
+    f.cat
+        .set_setting(
+            "last_import_range",
+            "2000-01-01T00:00:00.000Z|2000-01-01T00:00:01.000Z",
+        )
+        .unwrap();
+    assert_eq!(names(&f), ["C.ARW", "OLD.ARW"]);
+    // 読めない記録（振ったことのない ID までの巨大な範囲・逆順・形の違うもの）は、記録がないものとして扱う
+    // （展開しない）。
+    for broken in [
+        "[[1,9223372036854775807]]",
+        "[[3,3],[1,1]]",
+        "[[2,1]]",
+        "not json",
+    ] {
+        f.cat.set_setting("last_import_assets", broken).unwrap();
+        assert_eq!(names(&f).len(), 5, "{broken}");
+    }
+}

@@ -100,20 +100,63 @@ pub struct Filter {
     pub location_bounds: Option<GeoBounds>,
     /// 位置があるか（LIB-18。`Some(true)` は使う位置のあるもの、`Some(false)` はないもの）。
     pub has_location: Option<bool>,
-    /// 最新の取り込みで登録したものだけにする（[`Catalog::last_import_range`] の間に登録した asset。
-    /// 記録がなく、登録した asset もなければ、どれにも一致しない）。
+    /// 最新の取り込みで登録したものだけにする（[`Catalog::record_last_import`] で記録した asset。記録が
+    /// なければ、最後に登録した asset の登録日時から 1 時間前までに登録した asset。どちらもなければ、どれにも
+    /// 一致しない）。
     pub last_import: bool,
 }
 
-/// 最新の取り込みの範囲（始めた日時と終えた日時）を保存する設定のキー。値は、DB の日時の形式（固定長）を
-/// `|` でつないだもの。
-const LAST_IMPORT_SETTING: &str = "last_import_range";
+/// 最新の取り込みで新しく登録した・ファイルを足した asset の ID を保存する設定のキー。値は、連続した ID を
+/// まとめた範囲（両端を含む）の JSON の配列（`[[1,500],[503,503]]`。昇順で重ならない）。取り込みの ID は
+/// ほぼ連続するので、数万件の取り込みでも値は小さい。
+const LAST_IMPORT_SETTING: &str = "last_import_assets";
 
 /// 最新の取り込みの記録がないカタログで、最新の取り込みとみなす時間（**仮置き**: 最後に登録した asset の
 /// 登録日時から 1 時間前まで。記録は、次に取り込んだときから残る）。
 const LAST_IMPORT_FALLBACK: chrono::TimeDelta = chrono::TimeDelta::hours(1);
 
-fn last_import_range(conn: &Connection) -> Result<Option<(String, String)>> {
+/// 最新の取り込みの条件に使うもの。
+enum LastImport {
+    /// 記録した asset の ID（JSON の配列。`json_each` で引く）。
+    Assets(String),
+    /// 記録がない: 登録日時の範囲（両端を含む）。
+    Since(String, String),
+    /// 記録も asset もない。
+    Nothing,
+}
+
+/// 昇順の ID を、連続したものをまとめた範囲（両端を含む）にする。
+fn id_ranges(ids: &[i64]) -> Vec<[i64; 2]> {
+    let mut ranges: Vec<[i64; 2]> = Vec::new();
+    for &id in ids {
+        match ranges.last_mut() {
+            Some(last) if last[1].checked_add(1) == Some(id) => last[1] = id,
+            Some(last) if last[1] == id => {}
+            _ => ranges.push([id, id]),
+        }
+    }
+    ranges
+}
+
+/// 保存した範囲を ID の JSON の配列に展開する。範囲が昇順で重ならず、カタログで振ったことのある ID
+/// （1 から最大の asset の ID まで。AUTOINCREMENT なので振り直さない）に収まるものだけを読む。展開する数は
+/// 最大の ID を超えないので、壊れた値（巨大な範囲など）で大量のメモリを使わない。読めなければ `None`
+/// （記録がないものとして扱う）。
+fn expand_id_ranges(saved: &str, max_id: i64) -> Option<String> {
+    let ranges: Vec<[i64; 2]> = serde_json::from_str(saved).ok()?;
+    let mut ids: Vec<i64> = Vec::new();
+    let mut prev = 0_i64;
+    for [from, until] in ranges {
+        if from <= prev || until < from || until > max_id {
+            return None;
+        }
+        ids.extend(from..=until);
+        prev = until;
+    }
+    Some(crate::util::ids_to_json(&ids))
+}
+
+fn last_import(conn: &Connection) -> Result<LastImport> {
     use rusqlite::OptionalExtension;
     let saved: Option<String> = conn
         .query_row(
@@ -122,48 +165,42 @@ fn last_import_range(conn: &Connection) -> Result<Option<(String, String)>> {
             |row| row.get(0),
         )
         .optional()?;
-    if let Some((from, until)) = saved.as_deref().and_then(|v| v.split_once('|'))
-        && crate::util::parse_db_utc(from).is_ok()
-        && crate::util::parse_db_utc(until).is_ok()
-    {
-        return Ok(Some((from.to_owned(), until.to_owned())));
+    if let Some(saved) = saved {
+        // 削除された asset も含めて振った最大の ID（sqlite_sequence。なければ今ある asset の最大）。
+        let max_id: i64 = conn.query_row(
+            "SELECT max(coalesce((SELECT seq FROM sqlite_sequence WHERE name = 'asset'), 0),
+                        coalesce((SELECT max(id) FROM asset), 0))",
+            [],
+            |row| row.get(0),
+        )?;
+        // 読めない値は、記録がないものとして扱う（次の取り込みで記録し直す）。
+        if let Some(ids) = expand_id_ranges(&saved, max_id) {
+            return Ok(LastImport::Assets(ids));
+        }
     }
     // 記録がない（この記録を残す前の版で取り込んだカタログ）: 最後に登録した asset から決める。
     let newest: Option<String> =
         conn.query_row("SELECT max(created_at) FROM asset", [], |row| row.get(0))?;
     let Some(newest) = newest else {
-        return Ok(None);
+        return Ok(LastImport::Nothing);
     };
     let from = utc_to_db_string(crate::util::parse_db_utc(&newest)? - LAST_IMPORT_FALLBACK);
-    Ok(Some((from, newest)))
+    Ok(LastImport::Since(from, newest))
 }
 
 impl Catalog {
-    /// 最新の取り込みの範囲（始めた日時と終えた日時）を記録する（[`Filter::last_import`] が使う。1 件以上を
-    /// 新しく登録した取り込みの後に呼ぶ）。
-    pub fn record_last_import(
-        &mut self,
-        started: DateTime<Utc>,
-        finished: DateTime<Utc>,
-    ) -> Result<()> {
-        let value = format!(
-            "{}|{}",
-            utc_to_db_string(started),
-            utc_to_db_string(finished.max(started))
-        );
-        self.set_setting(LAST_IMPORT_SETTING, &value)
-    }
-
-    /// 最新の取り込みの範囲（[`Filter::last_import`] が使う、asset の登録日時の範囲。両端を含む）。記録が
-    /// なければ、最後に登録した asset の登録日時から決める。asset がなければ `None`。
-    pub fn last_import_range(&self) -> Result<Option<(DateTime<Utc>, DateTime<Utc>)>> {
-        match last_import_range(&self.conn)? {
-            Some((from, until)) => Ok(Some((
-                crate::util::parse_db_utc(&from)?,
-                crate::util::parse_db_utc(&until)?,
-            ))),
-            None => Ok(None),
+    /// 最新の取り込みで新しく登録した・ファイルを足した asset を記録する（[`Filter::last_import`] が使う。
+    /// 前の記録は置き換える）。`assets` が空なら何もしない（何も足さなかった取り込みでは記録を変えない）。
+    /// 順番・重複は問わない。
+    pub fn record_last_import(&mut self, assets: &[AssetId]) -> Result<()> {
+        if assets.is_empty() {
+            return Ok(());
         }
+        let mut ids: Vec<i64> = assets.iter().map(|a| a.get()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        let value = serde_json::to_string(&id_ranges(&ids))?;
+        self.set_setting(LAST_IMPORT_SETTING, &value)
     }
 }
 
@@ -519,17 +556,21 @@ pub(crate) fn build_search_sql(
     if filter.masters_only {
         conds.push("v.is_master = 1".to_owned());
     }
-    // 最新の取り込み: その取り込みの間（両端を含む）に登録した asset。
+    // 最新の取り込み: 記録した asset（記録がなければ、最後に登録した asset の登録日時からの範囲）。
     if filter.last_import {
-        match last_import_range(conn)? {
-            Some((from, until)) => {
+        match last_import(conn)? {
+            LastImport::Assets(ids) => {
+                let p = q.bind(ids);
+                conds.push(format!("v.asset_id IN (SELECT value FROM json_each({p}))"));
+            }
+            LastImport::Since(from, until) => {
                 let (from, until) = (q.bind(from), q.bind(until));
                 conds.push(format!(
                     "a.created_at >= {from} AND a.created_at <= {until}"
                 ));
                 q.needs_asset = true;
             }
-            None => conds.push("0".to_owned()),
+            LastImport::Nothing => conds.push("0".to_owned()),
         }
     }
     // 位置（LIB-18）。使う位置は、付けた位置（asset_location）があればそれ、なければカメラの位置（緯度・経度の

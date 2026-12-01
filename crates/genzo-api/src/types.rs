@@ -599,6 +599,10 @@ pub struct ImportReport {
     /// 取り込み時に当てた現像プリセット（IMP-07。[`ImportOptions::develop_preset`] を指定しなければ `None`）。
     #[serde(default)]
     pub develop_preset: Option<ImportPresetReport>,
+    /// 新しく登録した・ファイルを足した asset（最新の取り込みの記録に使う。内部用で、結果の JSON には
+    /// 出さない。記録した後は空にする）。
+    #[serde(skip)]
+    pub(crate) added_assets: Vec<AssetId>,
 }
 
 /// 取り込み時に当てた現像プリセットの結果（IMP-07）。

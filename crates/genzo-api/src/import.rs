@@ -730,22 +730,21 @@ impl ImportApply {
     }
 }
 
-/// 取り込みの本体。
-/// 1 件以上を新しく登録した取り込みの範囲（始めた日時から今まで）を、最新の取り込みとして記録する
-/// （[`crate::SearchFilter::last_import`]）。記録できなくても取り込みは失敗にしない（次の取り込みで記録し直す）。
-pub(crate) fn record_last_import(
-    inner: &crate::core::Inner,
-    started: chrono::DateTime<chrono::Utc>,
-    report: &ImportReport,
-) {
-    if report.added == 0 {
+/// 取り込みで新しく登録した・ファイルを足した asset（RAW と JPEG のペアとして既存の asset に足したものを
+/// 含む）を、最新の取り込みとして記録する（[`crate::SearchFilter::last_import`]）。1 件もなければ記録を変えない。
+/// 取り消した取り込みでも、それまでに足した分を記録する。記録できなくても取り込みは失敗にしない（次の取り込みで
+/// 記録し直す）。
+pub(crate) fn record_last_import(inner: &crate::core::Inner, report: &mut ImportReport) {
+    let assets = std::mem::take(&mut report.added_assets);
+    if assets.is_empty() {
         return;
     }
-    if let Err(e) = inner.with_catalog(|c| c.record_last_import(started, chrono::Utc::now())) {
-        tracing::warn!(error = %e, "最新の取り込みの範囲を記録できない");
+    if let Err(e) = inner.with_catalog(|c| c.record_last_import(&assets)) {
+        tracing::warn!(error = %e, "最新の取り込みを記録できない");
     }
 }
 
+/// 取り込みの本体。
 fn run_import(
     ctx: &JobCtx<'_>,
     root: &Path,
@@ -1173,7 +1172,11 @@ pub(crate) fn tally_outcomes(
     let mut changed: Vec<VariantId> = Vec::new();
     for ((req, out), path) in requests.iter().zip(outcomes).zip(paths) {
         match out.status {
-            RegisterStatus::Added => report.added += 1,
+            RegisterStatus::Added => {
+                report.added += 1;
+                // RAW と JPEG のペアとして既存の asset に足したものは、その asset。
+                report.added_assets.push(out.asset_id);
+            }
             RegisterStatus::Updated => report.updated += 1,
             RegisterStatus::Unchanged => report.unchanged += 1,
         }
@@ -1372,9 +1375,8 @@ impl Core {
                 "取り込み",
                 move |ctx| {
                     let _one = ctx.inner.import_run.lock();
-                    let started = chrono::Utc::now();
-                    let report = run_import(ctx, &root, recursive, resolved, &apply)?;
-                    record_last_import(ctx.inner, started, &report);
+                    let mut report = run_import(ctx, &root, recursive, resolved, &apply)?;
+                    record_last_import(ctx.inner, &mut report);
                     Ok(JobResult::Import(report))
                 },
             ));
@@ -1386,11 +1388,10 @@ impl Core {
             "コピー取り込み",
             move |ctx| {
                 let _one = ctx.inner.import_run.lock();
-                let started = chrono::Utc::now();
-                let report = crate::copy_import::run_copy_import(
+                let mut report = crate::copy_import::run_copy_import(
                     ctx, &root, recursive, resolved, &apply, &plan,
                 )?;
-                record_last_import(ctx.inner, started, &report);
+                record_last_import(ctx.inner, &mut report);
                 Ok(JobResult::Import(report))
             },
         ))
