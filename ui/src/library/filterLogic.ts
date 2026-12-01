@@ -53,7 +53,7 @@ export function activeConditionCount(f: SearchFilter): number {
 }
 
 /**
- * 条件をすべて解除する（フォルダ・コレクションの選択と、スタックをすべて展開する表示の指定（expand_stacks。
+ * 条件をすべて解除する（フォルダ・コレクション・最新の取り込みの選択と、スタックをすべて展開する表示の指定（expand_stacks。
  * 絞り込みの条件ではない）は残す）。
  */
 export function clearConditions(f: SearchFilter): SearchFilter {
@@ -63,6 +63,8 @@ export function clearConditions(f: SearchFilter): SearchFilter {
     out.include_subfolders = f.include_subfolders ?? false;
   }
   if (isSet(f.collection_id)) out.collection_id = f.collection_id;
+  // 「最新の取り込み」は、どこを見るか（左のパネル）の選択で、絞り込みの条件ではない。
+  if (f.last_import) out.last_import = true;
   if (f.expand_stacks) out.expand_stacks = true;
   return out;
 }
@@ -178,8 +180,8 @@ export function choiceToList(value: string): string[] | null {
 /** 種類の選択肢。 */
 export const KIND_OPTIONS: { value: AssetKind | ""; label: string }[] = [
   { value: "", label: "種類: すべて" },
-  { value: "photo", label: "写真" },
-  { value: "video", label: "動画" },
+  { value: "photo", label: "写真のみ" },
+  { value: "video", label: "動画のみ" },
 ];
 
 // ---------------------------------------------------------------------------
@@ -298,12 +300,11 @@ export function numericRangeCount(f: SearchFilter): number {
 }
 
 /**
- * 「詳しい条件」の中で指定しているものの数（種類・撮影日・数値の範囲・マスターだけ・スタックをすべて展開・ファイルの状態
+ * 「詳しい条件」の中で指定しているものの数（撮影日・数値の範囲・マスターだけ・スタックをすべて展開・ファイルの状態
  * （見つからない写真だけ。FILE-04）・位置情報の有無（LIB-18）。ボタンの数の表示）。
  */
 export function moreConditionCount(f: SearchFilter): number {
   return (
-    (isSet(f.kind) ? 1 : 0) +
     (isSet(f.captured_from) || isSet(f.captured_until) ? 1 : 0) +
     numericRangeCount(f) +
     (f.masters_only ? 1 : 0) +

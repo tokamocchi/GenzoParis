@@ -35,6 +35,21 @@ export const MAX_SCROLL_PX = 8_000_000;
 /** セルの大きさ（サムネイルの枠の幅の目安。px）の範囲と既定値（仮置き。サムネイルは長辺 320）。 */
 export const CELL_SIZE = { min: 96, max: 320, default: 160, step: 8 } as const;
 
+/** セルの帯にファイル名を出す、セルの大きさの目安の下限（px。仮置き。長い名前は「…」で省く）。 */
+export const NAME_CELL = 112;
+
+/** セルの印を言葉で書く（「仮想コピー」「RAW+JPEG」など）、セルの大きさの目安の下限（px。仮置き）。 */
+export const WIDE_CELL = 140;
+
+/**
+ * セルに出す文字の量（ファイル名を出すか・印を言葉で書くか）。**セルの大きさの目安**（スライダーの値）で
+ * 決める。実際のセルの幅（[`gridLayout`] の cellWidth）は、ウィンドウを広げて列が増えるたびに目安まで戻るので、
+ * 幅で決めると、広げていく途中でファイル名が出たり消えたりする（目安が境目より小さいとき）。
+ */
+export function cellText(targetSize: number): { name: boolean; wide: boolean } {
+  return { name: targetSize >= NAME_CELL, wide: targetSize >= WIDE_CELL };
+}
+
 /**
  * 幅に合わせて広げるときの、セルの幅の上限（px）。サムネイル（L0）の長辺（genzo-media の cache.rs の
  * `CacheSpec::L0_THUMBNAIL`）と同じ。

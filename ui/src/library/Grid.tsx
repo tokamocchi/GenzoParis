@@ -42,7 +42,7 @@ import type { SearchFilter, VariantId, VariantSummary } from "../api/types";
 import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
 import { MENU_SEPARATOR, type MenuAt, type MenuEntry, MenuButton, PopupMenu } from "../components/Menu";
-import { formatCaptureTime } from "../format";
+import { formatCaptureTime, formatDuration } from "../format";
 import { comboLabel, useHotkeys } from "../keyboard";
 import { actions, appStore, type Selection, useApp } from "../state/app";
 import { dropPhotos } from "../state/organize";
@@ -62,6 +62,7 @@ import {
   anchoredOffset,
   CELL_FOOTER,
   CELL_SIZE,
+  cellText,
   clampRangeTarget,
   firstVisibleIndex,
   GRID_GAP,
@@ -82,13 +83,13 @@ import {
   withTimeline,
 } from "./gridMath";
 import "./library.css";
-import { extensionMark, fileStatusTitle, pairLabel, virtualCopyLabel } from "./metadataLogic";
+import { extensionMark, fileStatusTitle, pairLabel, videoFrameShape, virtualCopyLabel } from "./metadataLogic";
 import { consumeDragClick, dragIds, watchPhotoDrag } from "./photoDrag";
 import { loadNumber, save } from "./prefs";
 import { ScrollMapper } from "./scrollMapper";
 import { useVideoScrub } from "./useVideoScrub";
 import { StackBadgeButton } from "./StackBadge";
-import { PHOTO_MENU_SEPARATOR, photoMenuEntries } from "./stackLogic";
+import { PHOTO_MENU_SEPARATOR, type PhotoMenuEntry, photoMenuTree } from "./stackLogic";
 import {
   dayHeaderText,
   eventHeaderText,
@@ -96,9 +97,6 @@ import {
   monthsByYear,
   TIMELINE_GAP_OPTIONS,
 } from "./timelineLogic";
-
-/** セルの帯にファイル名を出す、印を言葉で書くセルの幅（px。仮置き）。 */
-const WIDE_CELL = 140;
 
 /** クリックの後、選択の変化でスクロールしない時間（ms。選択は検索結果の読み込みを待つので少し長め。仮置き）。 */
 const CLICK_REVEAL_MS = 2000;
@@ -463,7 +461,7 @@ export function Grid() {
     const item = cur === null ? undefined : searchCache.getLoadedById(cur);
     const { filter, sort } = appStore.get();
     const collectionOrder = (filter.collection_id ?? null) !== null && sort.key === "collection_order";
-    return photoMenuEntries(actions.targets().length, item, collectionOrder).map((m) =>
+    const toItem = (m: PhotoMenuEntry | typeof PHOTO_MENU_SEPARATOR) =>
       m === PHOTO_MENU_SEPARATOR
         ? MENU_SEPARATOR
         : {
@@ -472,7 +470,12 @@ export function Grid() {
             disabled: !m.enabled,
             danger: m.danger,
             onSelect: () => void runPhotoMenu(m.action),
-          },
+          };
+    // 項目が多いので、種類ごとのサブメニューにまとめて出す（stackLogic の photoMenuTree）。
+    return photoMenuTree(actions.targets().length, item, collectionOrder).map((m) =>
+      m !== PHOTO_MENU_SEPARATOR && "group" in m
+        ? { label: m.group, items: m.entries.map(toItem), disabled: !m.enabled }
+        : toItem(m),
     );
   };
 
@@ -486,7 +489,8 @@ export function Grid() {
   const items = virtualizer.getVirtualItems();
   const shift = mapper.shift();
   renderShift.current = shift;
-  const wide = layout.cellWidth >= WIDE_CELL;
+  // ファイル名を出すか・印を言葉で書くかは、セルの大きさの目安で決める（実際の幅では決めない。gridMath の cellText）。
+  const text = cellText(cellSize);
 
   // 描いている範囲（位置）を検索結果のキャッシュに知らせる（タイムラインの見出しの行は飛ばす）。
   let viewStart = 0;
@@ -585,7 +589,8 @@ export function Grid() {
                     current={item ? item.variant_id === selection.current : i === selection.currentIndex}
                     width={layout.cellWidth}
                     height={layout.cellHeight}
-                    wide={wide}
+                    wide={text.wide}
+                    showName={text.name}
                   />,
                 );
               }
@@ -707,6 +712,8 @@ interface CellProps {
   width: number;
   height: number;
   wide: boolean;
+  /** 下の帯にファイル名を出すか。 */
+  showName: boolean;
 }
 
 const GridCell = memo(function GridCell(p: CellProps) {
@@ -735,7 +742,7 @@ const GridCell = memo(function GridCell(p: CellProps) {
             {item.rating > 0 && <Stars rating={item.rating} />}
             <FlagMark flag={item.flag} />
             <LabelDot label={item.color_label} />
-            {p.wide && <span className="name">{item.file_name}</span>}
+            {p.showName && <span className="name">{item.file_name}</span>}
           </>
         )}
       </div>
@@ -783,8 +790,18 @@ function Thumb({ item, rev, paused }: { item: VariantSummary; rev: string | null
   }
   const image = <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(src)} />;
   if (!isVideo) return image;
+  // 動画の印（静止画と見分ける）: 画の左右にフィルムの縁を付け、左下に再生時間を出す。画の形に合わせた箱に
+  // 入れる（サムネイルの枠は正方形で、画はその中に収めて出すので、縁と縦の棒を画の端に合わせるため）。
+  const shape = videoFrameShape(item.width, item.height, item.orientation);
+  const scrubbing = scrub.position !== null;
+  const duration = item.duration_s ?? null;
   return (
-    <span className="lib-cell-scrub" onMouseMove={scrub.onMouseMove} onMouseLeave={scrub.onMouseLeave}>
+    <span
+      className={`lib-cell-scrub video${shape ? ` ${shape.fit}` : ""}`}
+      style={shape ? { aspectRatio: shape.ratio } : undefined}
+      onMouseMove={scrub.onMouseMove}
+      onMouseLeave={scrub.onMouseLeave}
+    >
       {image}
       {scrub.src !== null && (
         <img
@@ -802,27 +819,41 @@ function Thumb({ item, rev, paused }: { item: VariantSummary; rev: string | null
           }}
         />
       )}
-      {scrub.position !== null && <span className="scrub-bar" style={{ width: `${scrub.position * 100}%` }} />}
+      <span className="film-edge left" aria-hidden="true" />
+      <span className="film-edge right" aria-hidden="true" />
+      {!scrubbing && (
+        <span className="lib-video-len" title="動画">
+          <Icon name="play" size={9} />
+          {duration !== null ? formatDuration(duration) : "動画"}
+        </span>
+      )}
+      {scrub.position !== null && (
+        // スクラブ表示の位置: カーソルの位置に縦の棒を出し、長さが分かればその位置の時刻を添える。
+        <span className="scrub-line" style={{ left: `${scrub.position * 100}%` }}>
+          {duration !== null && (
+            <span className={`scrub-time${scrub.position > 0.5 ? " before" : ""}`}>
+              {formatDuration(duration * scrub.position)}
+            </span>
+          )}
+        </span>
+      )}
     </span>
   );
 }
 
-/** 動画・仮想コピー・RAW と JPEG のペア・スタック・元ファイルがないことの印。 */
+/**
+ * 仮想コピー・RAW と JPEG のペア・スタック・元ファイルがないことの印。動画の印は、サムネイルの上（フィルムの縁と
+ * 再生時間。Thumb）と、サムネイルがないときの印（「動画」の文字）に出すので、ここには出さない。
+ */
 function Badges({ item, wide }: { item: VariantSummary; wide: boolean }) {
   const vc = virtualCopyLabel(item);
   const pair = pairLabel(item);
   const status = fileStatusTitle(item.file_status);
   const stack = item.stack ?? null;
-  if (item.kind !== "video" && !vc && !pair && !status && !stack) return null;
+  if (!vc && !pair && !status && !stack) return null;
   return (
     <div className="lib-cell-badges">
       {stack && <StackBadgeButton id={item.variant_id} badge={stack} wide={wide} />}
-      {item.kind === "video" && (
-        <span className="lib-badge" title="動画">
-          <Icon name="play" size={9} />
-          {wide && " 動画"}
-        </span>
-      )}
       {vc && (
         <span className="lib-badge" title={vc}>
           {wide ? "仮想コピー" : "仮想"}

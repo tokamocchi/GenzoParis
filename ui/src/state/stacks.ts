@@ -11,6 +11,7 @@
 // - ショートカット（App.tsx）: Ctrl / ⌘ + G（まとめる）、Ctrl / ⌘ + Shift + G（解除）、S（折りたたみの切り替え）、
 //   Shift + S（一番上にする）、Ctrl / ⌘ + '（仮想コピーを作る。日本語配列は Ctrl / ⌘ + Shift + 7）。
 
+import * as appApi from "../api/app";
 import * as core from "../api/core";
 import type { StackInfo, VariantId } from "../api/types";
 import { exportWithPrevious } from "../dialogs/exportRun";
@@ -332,6 +333,12 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       return;
     case "relink":
       openRelink(actions.targets());
+      return;
+    case "reveal":
+      // 右クリックした（今の）写真の元ファイルを、OS のファイル管理で表示する（何も変えない）。
+      if (current !== null) {
+        await appApi.revealVariantFile(current).catch((e) => actions.reportError(e, "フォルダで表示できません"));
+      }
       return;
     case "composite_lighten":
     case "composite_darken":

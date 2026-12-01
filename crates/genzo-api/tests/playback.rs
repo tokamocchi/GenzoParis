@@ -359,6 +359,13 @@ fn scrub_frames_and_still_extraction() {
         return;
     }
     let video = by_name(&items, "clip.mp4").variant_id;
+    // グリッドの一覧の項目に、動画の長さが入る（動画の印に出す）。写真には入らない。
+    assert!(
+        by_name(&items, "clip.mp4")
+            .duration_s
+            .is_some_and(|d| d > 0.0)
+    );
+    assert_eq!(by_name(&items, "photo.jpg").duration_s, None);
     assert!(matches!(
         core.video_scrub_frame(video, genzo_api::SCRUB_SLOTS),
         Err(ApiError::InvalidArgument(_))

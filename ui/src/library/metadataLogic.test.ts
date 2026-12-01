@@ -9,6 +9,7 @@ import {
   fileStatusText,
   fileStatusTitle,
   formatDimensions,
+  videoFrameShape,
   formatGps,
   formatIso,
   gpsDecimal,
@@ -48,6 +49,12 @@ describe("寸法・パス・種類の印", () => {
     expect(formatDimensions(6000, 4000)).toBe("6,000 × 4,000");
     expect(formatDimensions(6000, 4000, 6)).toBe("4,000 × 6,000");
     expect(formatDimensions(null, 4000)).toBe("—");
+    // グリッドの動画の箱の形: 横長・正方形は幅、縦長（回した動画も）は高さいっぱい。寸法がなければ決めない。
+    expect(videoFrameShape(1920, 1080)).toEqual({ ratio: "1920 / 1080", fit: "fit-width" });
+    expect(videoFrameShape(1920, 1080, 6)).toEqual({ ratio: "1080 / 1920", fit: "fit-height" });
+    expect(videoFrameShape(1080, 1080)).toEqual({ ratio: "1080 / 1080", fit: "fit-width" });
+    expect(videoFrameShape(null, 1080)).toBeNull();
+    expect(videoFrameShape(0, 1080)).toBeNull();
   });
 
   it("パスのフォルダの部分", () => {

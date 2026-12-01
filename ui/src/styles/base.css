@@ -913,6 +913,21 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   color: var(--fg-3);
   font-size: 11px;
 }
+/* サブメニューのある項目（右の矢印。開いている間は、カーソルがサブメニューにあっても明るくしておく）。 */
+.menu-sub-arrow {
+  margin-left: auto;
+  padding-left: 16px;
+  color: var(--fg-2);
+}
+.menu-item:disabled .menu-sub-arrow {
+  color: var(--fg-3);
+}
+.menu-item.open:not(:disabled) {
+  background: var(--bg-4);
+}
+.menu.submenu {
+  z-index: 1101;
+}
 .menu-sep {
   height: 1px;
   margin: 5px 0;

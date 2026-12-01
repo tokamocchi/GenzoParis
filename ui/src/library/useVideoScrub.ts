@@ -44,7 +44,7 @@ function preload(st: VideoScrubStatus) {
 export interface VideoScrub {
   /** 出すフレームの URI（出さないなら null）。 */
   src: string | null;
-  /** カーソルの位置（0〜1。進み具合のバーに使う。出さないなら null）。 */
+  /** カーソルの位置（0〜1。サムネイルの左端からの割合。縦の棒を出す位置に使う。出さないなら null）。 */
   position: number | null;
   onMouseMove: (e: MouseEvent<HTMLElement>) => void;
   onMouseLeave: () => void;
@@ -117,7 +117,7 @@ export function useVideoScrub(variantId: VariantId, enabled: boolean): VideoScru
   const shown = nearestReady(status.ready, slot);
   return {
     src: shown === null ? null : scrubUrl(variantId, shown, status.key),
-    position: (slot + 1) / status.slots,
+    position: ratio,
     onMouseMove,
     onMouseLeave,
   };

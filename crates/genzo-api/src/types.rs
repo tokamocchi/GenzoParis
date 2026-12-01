@@ -599,6 +599,10 @@ pub struct ImportReport {
     /// 取り込み時に当てた現像プリセット（IMP-07。[`ImportOptions::develop_preset`] を指定しなければ `None`）。
     #[serde(default)]
     pub develop_preset: Option<ImportPresetReport>,
+    /// 新しく登録した・ファイルを足した asset（最新の取り込みの記録に使う。内部用で、結果の JSON には
+    /// 出さない。記録した後は空にする）。
+    #[serde(skip)]
+    pub(crate) added_assets: Vec<AssetId>,
 }
 
 /// 取り込み時に当てた現像プリセットの結果（IMP-07）。
@@ -777,6 +781,10 @@ pub struct SearchFilter {
     pub location_bounds: Option<GeoBounds>,
     /// 位置があるか（LIB-18。`true` は使う位置のあるもの、`false` はないもの）。
     pub has_location: Option<bool>,
+    /// 最新の取り込みで登録したものだけにする（左のパネルの「最新の取り込み」。1 件以上を新しく登録した
+    /// 最後の取り込みの、始めから終わりまでの間に登録した写真・動画。その記録のないカタログでは、最後に登録
+    /// したものから 1 時間前までに登録したもの）。
+    pub last_import: bool,
 }
 
 impl SearchFilter {
@@ -822,6 +830,7 @@ impl SearchFilter {
             smart_rule: self.smart_rule.clone(),
             location_bounds: self.location_bounds,
             has_location: self.has_location,
+            last_import: self.last_import,
         }
     }
 
@@ -964,6 +973,9 @@ pub struct VariantSummary {
     /// スタック（LIB-12）に入っていれば、その印（位置・写真の数・折りたたみ）。
     #[serde(default)]
     pub stack: Option<StackBadge>,
+    /// 動画の長さ（秒。グリッドの動画の印に出す。写真・長さの分からない動画は `None`）。
+    #[serde(default)]
+    pub duration_s: Option<f64>,
 }
 
 /// グリッドのセルに出すスタックの印（LIB-12。[`VariantSummary::stack`]）。
@@ -1071,6 +1083,7 @@ impl VariantSummary {
             develop_hash: s.develop_hash,
             thumb_rev,
             stack: s.stack.map(StackBadge::from),
+            duration_s: s.duration_s,
         }
     }
 }

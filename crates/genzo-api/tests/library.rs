@@ -573,3 +573,83 @@ fn unclean_shutdown_is_reported_at_startup() {
         Err(ApiError::Closed)
     ));
 }
+
+/// 最新の取り込み（`SearchFilter::last_import`）: 1 件以上を新しく登録した最後の取り込みで登録したものだけに
+/// 一致する。何も新しく登録しなかった取り込みでは変わらない。
+#[test]
+fn last_import_filter_follows_the_latest_import_that_added_files() {
+    let env = Env::new();
+    let (first, second) = (env.photos.join("first"), env.photos.join("second"));
+    write_jpeg(&first.join("a.jpg"), (32, 24), 1, None);
+    write_jpeg(&first.join("b.jpg"), (32, 24), 2, None);
+    let core = env.open();
+    let names = |core: &genzo_api::Core| {
+        let filter = SearchFilter {
+            last_import: true,
+            ..Default::default()
+        };
+        let r = core.search(&filter, SearchSort::default()).unwrap();
+        let mut names: Vec<String> = common::items_of(core, r.generation, r.count)
+            .into_iter()
+            .map(|i| i.file_name)
+            .collect();
+        names.sort();
+        names
+    };
+    // まだ何も登録していない: どれにも一致しない。
+    assert!(names(&core).is_empty());
+    assert_eq!(import(&core, &first).added, 2);
+    assert_eq!(names(&core), ["a.jpg", "b.jpg"]);
+    // 登録日時はミリ秒までなので、次の取り込みと重ならないように少し待つ。
+    std::thread::sleep(Duration::from_millis(20));
+    write_jpeg(&second.join("c.jpg"), (32, 24), 3, None);
+    assert_eq!(import(&core, &second).added, 1);
+    assert_eq!(names(&core), ["c.jpg"]);
+    // 何も新しく登録しない取り込み（同じフォルダをもう一度）: 最新の取り込みは変わらない。
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(import(&core, &first).added, 0);
+    assert_eq!(names(&core), ["c.jpg"]);
+    // ほかの条件と組み合わせられる。開き直しても残る。
+    core.close().unwrap();
+    let core = env.open();
+    assert_eq!(names(&core), ["c.jpg"]);
+    core.close().unwrap();
+}
+
+/// 最新の取り込み: 登録済みの RAW に JPEG を足す（ペアにする）だけの取り込みでも、その写真が最新の取り込みに
+/// なる（写真の登録日時は古いままでも）。
+#[test]
+fn last_import_filter_includes_assets_that_got_a_paired_file() {
+    let env = Env::new();
+    let (pair, other) = (env.photos.join("pair"), env.photos.join("other"));
+    std::fs::create_dir_all(&pair).unwrap();
+    // LibRaw がなくても登録できる（メタデータを読めなければ status = error）。
+    std::fs::write(pair.join("A.dng"), b"not really a dng").unwrap();
+    write_jpeg(&pair.join("x.jpg"), (32, 24), 1, None);
+    write_jpeg(&other.join("y.jpg"), (32, 24), 2, None);
+    let core = env.open();
+    let names = |core: &genzo_api::Core| {
+        let filter = SearchFilter {
+            last_import: true,
+            ..Default::default()
+        };
+        let r = core.search(&filter, SearchSort::default()).unwrap();
+        let mut names: Vec<String> = common::items_of(core, r.generation, r.count)
+            .into_iter()
+            .map(|i| i.file_name)
+            .collect();
+        names.sort();
+        names
+    };
+    assert_eq!(import(&core, &pair).added, 2);
+    assert_eq!(import(&core, &other).added, 1);
+    assert_eq!(names(&core), ["y.jpg"]);
+    // 登録済みの A.dng に、同じ名前の JPEG を足す。
+    write_jpeg(&pair.join("A.jpg"), (32, 24), 3, None);
+    let r = import(&core, &pair);
+    assert_eq!((r.added, r.paired), (1, 1), "{r:?}");
+    assert_eq!(names(&core), ["A.dng"]);
+    let items = all_items(&core);
+    assert!(by_name(&items, "A.dng").has_sidecar_jpeg);
+    core.close().unwrap();
+}

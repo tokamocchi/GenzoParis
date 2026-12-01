@@ -53,12 +53,18 @@
 .lib-cell:hover {
   background: rgba(255, 255, 255, 0.05);
 }
+/* 選んだ写真（複数選択を含む）は、面を明るくして薄い輪郭を付ける（選んでいないセルとはっきり見分ける）。
+   操作の対象（selection.current）は、さらに白い太い輪郭にする。 */
 .lib-cell.selected {
-  background: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.17);
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.42);
+}
+.lib-cell.selected:hover {
+  background: rgba(255, 255, 255, 0.2);
 }
 .lib-cell.current {
-  background: rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 0 0 1.5px #ffffff;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 2px #ffffff;
 }
 .lib-cell.loading {
   background: rgba(255, 255, 255, 0.015);
@@ -91,13 +97,83 @@
   background: var(--bg-0);
   visibility: hidden;
 }
-.lib-cell-scrub .scrub-bar {
+/* 動画のサムネイルは、画の形に合わせた箱に入れる（Grid.tsx の Thumb。枠は正方形に近いので、横長は幅、縦長は
+   高さいっぱい。フィルムの縁と縦の棒を画の端に合わせる）。 */
+.lib-cell-scrub.video {
+  overflow: hidden;
+  background: var(--bg-0);
+}
+.lib-cell-scrub.video.fit-width {
+  height: auto;
+  max-height: 100%;
+}
+.lib-cell-scrub.video.fit-height {
+  width: auto;
+  max-width: 100%;
+}
+/* 動画の印（静止画と見分ける）: 画の左右のフィルムの縁（穴の並んだ黒い帯）。 */
+.lib-cell-scrub .film-edge {
   position: absolute;
-  left: 0;
+  top: 0;
   bottom: 0;
-  height: 2px;
-  background: var(--accent);
+  width: clamp(5px, 4.5%, 9px);
+  background:
+    repeating-linear-gradient(to bottom, #000 0 4px, #55555a 4px 10px, #000 10px 14px) center / 56% 100% no-repeat,
+    #000;
   pointer-events: none;
+}
+.lib-cell-scrub .film-edge.left {
+  left: 0;
+}
+.lib-cell-scrub .film-edge.right {
+  right: 0;
+}
+/* 動画の再生時間（画の左下。フィルムの縁の内側）。スクラブ表示の間は出さない。 */
+.lib-cell-scrub .lib-video-len {
+  position: absolute;
+  left: calc(clamp(5px, 4.5%, 9px) + 4px);
+  bottom: 4px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 10px;
+  line-height: 16px;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #f2f2f2;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  pointer-events: none;
+}
+/* スクラブ表示の位置: カーソルの位置の縦の棒（明るい画でも見えるように、暗い縁取りを付ける）と、その時刻。 */
+.lib-cell-scrub .scrub-line {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 2px;
+  margin-left: -1px;
+  background: var(--accent);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.lib-cell-scrub .scrub-time {
+  position: absolute;
+  top: 4px;
+  left: 5px;
+  font-size: 10px;
+  line-height: 15px;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--accent);
+  color: var(--accent-fg);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* 右半分では、時刻を棒の左に出す（画からはみ出さない）。 */
+.lib-cell-scrub .scrub-time.before {
+  left: auto;
+  right: 5px;
 }
 .lib-cell-placeholder {
   display: flex;

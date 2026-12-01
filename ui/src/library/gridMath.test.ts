@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   anchoredOffset,
   CELL_FOOTER,
+  cellText,
   clampRangeTarget,
   clampVirtual,
   firstVisibleIndex,
@@ -22,6 +23,24 @@ import {
   toVirtual,
   wheelPixels,
 } from "./gridMath";
+
+describe("セルに出す文字の量", () => {
+  it("セルの大きさの目安で決める（境目は 112 と 140）", () => {
+    expect(cellText(104)).toEqual({ name: false, wide: false });
+    expect(cellText(112)).toEqual({ name: true, wide: false });
+    expect(cellText(136)).toEqual({ name: true, wide: false });
+    expect(cellText(144)).toEqual({ name: true, wide: true });
+  });
+
+  it("ウィンドウを広げていっても、ファイル名が出たり消えたりしない", () => {
+    // 目安が 136 のとき、実際の幅は列が増えるたびに 136 まで戻る（140 をまたぐ）。文字の量は目安だけで決まる。
+    const widths = new Set<number>();
+    for (let w = 600; w <= 2600; w++) widths.add(gridLayout(w, 100, 136).cellWidth);
+    expect(Math.min(...widths)).toBeLessThan(140);
+    expect(Math.max(...widths)).toBeGreaterThanOrEqual(140);
+    expect(cellText(136).name).toBe(true);
+  });
+});
 
 describe("配置", () => {
   it("幅とセルの大きさから列の数とセルの幅を決める", () => {

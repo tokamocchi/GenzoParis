@@ -111,7 +111,7 @@ import {
   withBursts,
   countsAsImport,
 } from "./importReviewLogic";
-import { SCRUB_FRAMES, SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
+import { SCRUB_HOVER_DELAY_MS, scrubIndex } from "../viewer/videoFrameLogic";
 import { ImportSettings } from "./ImportSettings";
 import { VideoToolsNotice } from "./VideoToolsNotice";
 import { chooseFolder } from "./native";
@@ -379,6 +379,8 @@ function useScrub(enabled: boolean) {
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const retryTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hovered = useRef(0);
+  const hoveredRatio = useRef(0);
+  const [ratio, setRatio] = useState(0);
   /** 今出しているフレーム（読めなかった知らせが、前のフレームのものかを見分ける）。 */
   const shown = useRef<number | null>(null);
   const clearRetry = () => {
@@ -404,11 +406,16 @@ function useScrub(enabled: boolean) {
     const box = e.currentTarget.getBoundingClientRect();
     const index = scrubIndex(e.clientX - box.left, box.width);
     hovered.current = index;
-    if (frame !== null) show(index);
-    else if (timer.current === null) {
+    // カーソルの位置（0〜1。縦の棒を出す位置）。
+    hoveredRatio.current = box.width > 0 ? Math.min(1, Math.max(0, (e.clientX - box.left) / box.width)) : 0;
+    if (frame !== null) {
+      show(index);
+      setRatio(hoveredRatio.current);
+    } else if (timer.current === null) {
       timer.current = setTimeout(() => {
         timer.current = null;
         show(hovered.current);
+        setRatio(hoveredRatio.current);
       }, SCRUB_HOVER_DELAY_MS);
     }
   };
@@ -425,7 +432,7 @@ function useScrub(enabled: boolean) {
       if (shown.current === failed) setRetry((r) => r + 1);
     }, SCRUB_RETRY_MS);
   };
-  return { frame: enabled ? frame : null, retry, onMouseMove, onMouseLeave, onFrameError };
+  return { frame: enabled ? frame : null, ratio, retry, onMouseMove, onMouseLeave, onFrameError };
 }
 
 /** サムネイルの 1 つ。 */
@@ -486,7 +493,8 @@ const Tile = memo(function Tile(props: {
           />
         )}
         {scrub.frame !== null && (
-          <span className="imp-scrub-bar" style={{ width: `${((scrub.frame + 1) / SCRUB_FRAMES) * 100}%` }} />
+          // スクラブ表示の位置: カーソルの位置に縦の棒を出す（ライブラリのグリッドと同じ）。
+          <span className="imp-scrub-line" style={{ left: `${scrub.ratio * 100}%` }} />
         )}
         <input
           type="checkbox"
