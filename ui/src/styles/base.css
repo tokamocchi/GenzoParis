@@ -4,8 +4,12 @@
  *
  * 見た目の決まり（「暗室」）:
  * - 部品は枠線で囲まず、ごく薄い面で示す（ボタン・入力欄・選択の行）。区切りは線より余白で付ける。
- * - 強調は色ではなく白（主ボタン・チェック・選択の輪郭）。色は、評価・フラグ・カラーラベル・警告・エラーの
- *   小さな印にだけ使う。
+ * - 強調は差し色（--accent。設定の「表示」で白・緑・青・黄・赤・紫から選ぶ。既定は緑。styles/accent.ts。現像と
+ *   ルーペの画面では、写真の色の判断を妨げないよう少し暗い色（--accent-dim）にする。主ボタン・チェック・スライダーの動かした分・進捗・キーボードのフォーカス。選択中・
+ *   オンの部品（画面の切り替え・一覧の行・切り替えボタン）は、差し色のごく薄い面（--accent-soft）と差し色寄りの文字（--accent-text））。小さな
+ *   部品にだけ使い、面には使わない。写真の上やすぐ隣の印（選択の輪郭・スタックの印・スクラブの棒）は、色の判断に
+ *   影響しないよう白のまま（--mark・--select）。ほかの色は、評価・フラグ・カラーラベル・警告・エラーの小さな印だけ。
+ * - 左右のパネルは、角の丸い面にして背景から少し浮かせる（上下のバーは背景と同じ色）。
  * - 記号は線のアイコン（components/Icon.tsx）。数値は等幅フォントではなく、同じ書体の等幅の数字（tabular-nums）。 */
 
 :root {
@@ -22,9 +26,19 @@
   --fg-1: #a9a9a9;
   --fg-2: #777777;
   --fg-3: #4f4f4f;
-  --accent: #ededed; /* 強調（白） */
-  --accent-fg: #111111;
-  --select: #dcdcdc; /* フォーカス・選択の枠 */
+  /* 差し色（既定は緑。ほかの色は、下の :root[data-accent="…"] で差し替える）。 */
+  --accent-main: #459e91;
+  --accent-dim: #3a8278; /* 現像・ルーペの画面での色 */
+  --accent-soft: rgba(69, 158, 145, 0.15); /* 選択中・オンの部品の面 */
+  --accent-text: #9ad3c9; /* その上の文字 */
+  --accent-fg: #07110f; /* 差し色の面の上の文字 */
+  --star: #cfa358; /* 評価の星 */
+  --accent: var(--accent-main); /* 強調（小さな部品だけ） */
+  --mark: #ededed; /* 写真の上・すぐ隣の印（無彩色） */
+  --mark-fg: #111111;
+  --select: #dcdcdc; /* 写真の選択の枠（無彩色） */
+  --focus: var(--accent); /* キーボードのフォーカスの枠 */
+  --panel: #181818; /* 左右のパネルの面 */
   --ok: #57b872;
   --warn: #d9a63a;
   --danger: #e5645f;
@@ -37,7 +51,7 @@
   --radius: 6px;
   --radius-lg: 10px;
   --track: rgba(255, 255, 255, 0.15); /* スライダーの線 */
-  --track-fill: #c2c2c2; /* スライダーの、既定の位置からの線 */
+  --track-fill: var(--accent); /* スライダーの、既定の位置からの線 */
   --surface: var(--bg-0); /* 今いる面の色（スライダーのつまみの縁取りに使う） */
   /* 地図の上の印は、地図の色に埋もれないように色を付ける（写真のまわりではないので、無彩色の決まりの外）。 */
   --map-pin: #d8a24a;
@@ -54,6 +68,51 @@
   --filmstrip-h: 96px;
   --ctl-h: 26px; /* ボタン・入力欄の高さ */
   --ctl-h-small: 22px;
+}
+:root[data-accent="blue"] {
+  --accent-main: #4583b5;
+  --accent-dim: #396d96;
+  --accent-soft: rgba(69, 131, 181, 0.15);
+  --accent-text: #9cc3e6;
+  --accent-fg: #060d13;
+}
+:root[data-accent="yellow"] {
+  --accent-main: #c8a53a;
+  --accent-dim: #a68930;
+  --accent-soft: rgba(200, 165, 58, 0.15);
+  --accent-text: #e6cf8e;
+  --accent-fg: #141004;
+}
+:root[data-accent="red"] {
+  --accent-main: #c4574f;
+  --accent-dim: #a34842;
+  --accent-soft: rgba(196, 87, 79, 0.15);
+  --accent-text: #e8a39d;
+  --accent-fg: #140706;
+}
+:root[data-accent="purple"] {
+  --accent-main: #8669bd;
+  --accent-dim: #6f579d;
+  --accent-soft: rgba(134, 105, 189, 0.15);
+  --accent-text: #c3b3e6;
+  --accent-fg: #0d0915;
+}
+/* 白: 差し色を入れる前の見た目（強調は白、星も白）。 */
+:root[data-accent="neutral"] {
+  --accent-main: #ededed;
+  --accent-dim: #c2c2c2;
+  --accent-soft: rgba(255, 255, 255, 0.13);
+  --accent-text: #ededed;
+  --accent-fg: #111111;
+  --star: #ededed;
+}
+/* 現像・ルーペの画面では、差し色を少し暗くする（App.tsx が data-mode を付ける。--accent を参照する変数は、
+   宣言した要素で値が決まるので、ここで付け直す）。 */
+.app[data-mode="develop"],
+.app[data-mode="loupe"] {
+  --accent: var(--accent-dim);
+  --track-fill: var(--accent-dim);
+  --focus: var(--accent-dim);
 }
 
 * {
@@ -240,7 +299,7 @@ textarea:focus-visible,
 select:focus-visible,
 button:focus-visible,
 [role="button"]:focus-visible {
-  outline: 1.5px solid var(--select);
+  outline: 1.5px solid var(--focus);
   outline-offset: 1px;
 }
 input[type="range"]:focus-visible {
@@ -249,7 +308,7 @@ input[type="range"]:focus-visible {
 input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow:
     0 0 0 3px var(--surface),
-    0 0 0 4.5px var(--select);
+    0 0 0 4.5px var(--focus);
 }
 
 ::-webkit-scrollbar {
@@ -332,7 +391,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   font-weight: 600;
 }
 .btn.primary:hover:not(:disabled) {
-  background: #ffffff;
+  background: var(--accent);
+  filter: brightness(1.08);
 }
 .btn.danger {
   background: var(--danger-bg);
@@ -365,8 +425,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   min-width: var(--ctl-h-small);
 }
 .btn.active {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .btn .icon {
   vertical-align: 0;
@@ -399,8 +459,8 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   color: var(--fg-0);
 }
 .seg > .btn.active {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 /* ------------------------------------------------------------------ パネルの節（components/Section.tsx） */
@@ -414,14 +474,14 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   gap: 6px;
   min-height: 30px;
   padding: 0 8px 0 14px;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.06em;
-  color: var(--fg-2);
+  letter-spacing: 0.02em;
+  color: var(--fg-0);
   cursor: pointer;
 }
 .section-head:hover {
-  color: var(--fg-1);
+  color: #ffffff;
 }
 .section-head .title {
   flex: 1;
@@ -596,6 +656,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .slider.changed input.slider-value {
   color: var(--fg-0);
 }
+/* 動かしたものは、数値を太くして拾いやすくする。 */
+.slider.changed input.slider-value {
+  color: var(--accent-text);
+  font-weight: 600;
+}
 
 /* ------------------------------------------------------------------ 通知 */
 
@@ -706,7 +771,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   height: 1em;
 }
 .stars .on {
-  color: var(--fg-0);
+  color: var(--star);
 }
 .label-dot {
   display: inline-block;
@@ -736,7 +801,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   align-items: center;
 }
 .flag-picked {
-  color: var(--fg-0);
+  color: var(--accent);
 }
 .flag-rejected {
   color: var(--danger);
@@ -759,12 +824,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   align-items: center;
   gap: 8px;
   padding: 0 10px 0 14px;
-  background: var(--bg-1);
-  border-bottom: 1px solid var(--line);
+  background: var(--bg-0);
 }
 .topbar .brand {
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-size: 14px;
+  font-weight: 400;
+  letter-spacing: 0.02em;
+}
+.topbar .brand b {
+  font-weight: 800;
+  color: var(--accent);
 }
 .topbar .catalog-name {
   margin-right: 10px;
@@ -785,12 +854,16 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   margin: 0 2px;
   background: var(--line-strong);
 }
+/* 画面の切り替えは、ひとまとまりの切り替えボタンにする。 */
 .mode-tabs {
   display: flex;
   gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--bg-2);
 }
 .mode-tabs button {
-  min-height: var(--ctl-h);
+  min-height: calc(var(--ctl-h) - 2px);
   border: none;
   background: transparent;
   padding: 0 12px;
@@ -799,33 +872,38 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   color: var(--fg-1);
 }
 .mode-tabs button:hover {
-  background: var(--bg-2);
+  background: var(--bg-3);
   color: var(--fg-0);
 }
 .mode-tabs button.on {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
+/* 左右のパネルは、すき間を空けて置いた角の丸い面にする（上端にごく薄い明るい線を入れて、浮いて見せる）。 */
 .main {
   display: grid;
   grid-template-columns: var(--left-w) 1fr var(--panel-w);
+  gap: 6px;
+  padding: 0 6px 6px;
   min-height: 0;
 }
 .main.no-left {
-  grid-template-columns: 0 1fr var(--panel-w);
+  grid-template-columns: 1fr var(--panel-w);
+}
+.main.no-left > .left {
+  display: none;
 }
 .left,
 .right {
-  --surface: var(--bg-1);
-  background: var(--bg-1);
+  --bg-1: var(--panel);
+  --surface: var(--panel);
+  background: var(--panel);
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.06),
+    0 0 0 1px rgba(255, 255, 255, 0.03);
   overflow: auto;
   min-height: 0;
-}
-.left {
-  border-right: 1px solid var(--line);
-}
-.right {
-  border-left: 1px solid var(--line);
 }
 .center {
   position: relative;
@@ -840,8 +918,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   align-items: center;
   gap: 14px;
   padding: 0 14px;
-  background: var(--bg-1);
-  border-top: 1px solid var(--line);
+  background: var(--bg-0);
   font-size: 11.5px;
   color: var(--fg-2);
   white-space: nowrap;

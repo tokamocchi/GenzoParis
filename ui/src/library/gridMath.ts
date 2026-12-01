@@ -1,13 +1,14 @@
 // グリッドの配置・スクロールの位置の対応・キーボードの移動先の計算（LIB-01。DOM を使わない純粋な計算）。
 //
-// - 行の高さは一定（セルは正方形のサムネイルの枠＋下の帯）。列の数は幅に合わせ、セルを幅いっぱいに広げる。
+// - 行の高さは一定（セルは横長（3:2。THUMB_ASPECT）のサムネイルの枠＋下の帯。横位置の写真が枠いっぱいに出る。
+//   縦位置の写真は枠の高さに合わせて出すので、同じ行の写真の高さがそろう）。列の数は幅に合わせ、セルを幅いっぱいに広げる。
 //   ただし、セルの幅はサムネイル（L0）の長辺（320 px）までにする（DPR 1 でサムネイルを拡大して粗く見せない。
 //   余った幅は左右に分ける）。DPR 2 などの高い画素密度では、セルの幅が 160 px を超えると L0 を拡大して
 //   表示する（L0 の大きさの限界。標準プレビュー（L1。長辺 2560）は、なければ作る処理を予約するため、
 //   グリッドの全部のセルには使わない）。
 // - 50 万件のカタログでは、内容の高さがブラウザの要素の高さの上限（Chromium・WebKit の LayoutUnit で
-//   約 3,355 万 px）を超えうる（例: 幅 900 px・セルの大きさ 320 なら列が 2・行の高さが 348 px で、
-//   25 万行 × 348 px = 8,700 万 px）。そこで、スクロールの
+//   約 3,355 万 px）を超えうる（例: 幅 900 px・セルの大きさ 320 なら列が 2・行の高さが 241 px で、
+//   25 万行 × 241 px = 6,025 万 px）。そこで、スクロールの
 //   領域の高さを MAX_SCROLL_PX までに抑え、スクロールの位置（物理）と内容の位置（仮想）を比例させて
 //   対応させる。上限に収まるときは物理と仮想は同じ（ふつうのスクロール）。
 // - 描く行の範囲は @tanstack/react-virtual が内容の位置（仮想）から求める。react-virtual はスクロールの位置を
@@ -22,6 +23,9 @@ import type { TimelineGroup } from "../api/types";
 
 /** セルの間と外側の余白（px。仮置き）。 */
 export const GRID_GAP = 6;
+
+/** サムネイルの枠の形（幅 ÷ 高さ。横位置の 3:2 の写真が枠いっぱいに出る）。 */
+export const THUMB_ASPECT = 3 / 2;
 
 /** セルの下の帯（評価・フラグなど）の高さ（px。仮置き）。 */
 export const CELL_FOOTER = 22;
@@ -120,7 +124,7 @@ export function gridLayout(width: number, count: number, targetSize: number): Gr
   const cellWidth = Math.max(16, Math.min(MAX_CELL_WIDTH, Math.floor((w - GRID_GAP) / cols) - GRID_GAP));
   const used = GRID_GAP + cols * (cellWidth + GRID_GAP);
   const insetLeft = GRID_GAP + Math.max(0, Math.floor((w - used) / 2));
-  const cellHeight = cellWidth + CELL_FOOTER;
+  const cellHeight = Math.round(cellWidth / THUMB_ASPECT) + CELL_FOOTER;
   const rowHeight = cellHeight + GRID_GAP;
   const rows = count > 0 ? Math.ceil(count / cols) : 0;
   const contentHeight = rows > 0 ? GRID_GAP + rows * rowHeight : 0;

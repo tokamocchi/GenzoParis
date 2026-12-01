@@ -57,7 +57,9 @@ export function TopBar() {
   };
   return (
     <header className="topbar">
-      <span className="brand">GenzoParis</span>
+      <span className="brand">
+        Genzo<b>Paris</b>
+      </span>
       {catalog && (
         <span className="catalog-name" title={catalog.catalog_path}>
           {baseName(catalog.catalog_path)}

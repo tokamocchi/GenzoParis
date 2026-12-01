@@ -38,6 +38,13 @@ const PATHS = {
   arrowUp: <path d="M8 13V3.5M4 7.2l4-4 4 4" />,
   arrowDown: <path d="M8 3v9.5M4 8.8l4 4 4-4" />,
   folder: <path d="M2 12.5v-9h4.2l1.4 1.9H14v7.1z" />,
+  photos: (
+    <>
+      <rect x="2" y="4.5" width="9.5" height="8.5" rx="1.5" />
+      <path d="M4.5 4.5V4A1.5 1.5 0 016 2.5h6.5A1.5 1.5 0 0114 4v5.5a1.5 1.5 0 01-1.5 1.5h-1" />
+    </>
+  ),
+  importTray: <path d="M8 2.5v7M5 6.8l3 3 3-3M2.5 10.5v3h11v-3" />,
   folderPlus: <path d="M2 12.5v-9h4.2l1.4 1.9H14v7.1zM8 7.6v3.4M6.3 9.3h3.4" />,
   layers: <path d="M8 2.2l6 3-6 3-6-3zM2 8.2l6 3 6-3M2 11l6 3 6-3" />,
   album: (

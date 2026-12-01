@@ -403,7 +403,8 @@
   border-radius: var(--radius);
 }
 .dp-mask-list li.selected {
-  background: var(--bg-4);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .dp-mask-list select {
   min-width: 0;
@@ -579,8 +580,8 @@
   color: var(--fg-0);
 }
 .dp-tabs button.on {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .dp-curve {
   display: block;
@@ -683,8 +684,8 @@
   background: var(--bg-2);
 }
 .dl-history li.current {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .dl-history li.undone {

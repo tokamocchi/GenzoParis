@@ -80,6 +80,7 @@ import {
   rowCells,
   rowSize,
   rowTop,
+  THUMB_ASPECT,
   withTimeline,
 } from "./gridMath";
 import "./library.css";
@@ -722,8 +723,8 @@ const GridCell = memo(function GridCell(p: CellProps) {
   // 展開したスタックの写真は、下端の帯でまとまりを示す（一番上の写真は帯の左端を空ける）。
   const stackCls = stack && !stack.collapsed ? ` stack-member${stack.position === 1 ? " stack-first" : ""}` : "";
   const cls = `lib-cell${p.selected ? " selected" : ""}${p.current ? " current" : ""}${item ? "" : " loading"}${stackCls}`;
-  // セルの枠（上下 1 px ずつ）を除いた高さを、サムネイルの枠と下の帯に分ける。
-  const thumbHeight = Math.max(0, p.height - CELL_FOOTER - 2);
+  // セルの高さを、サムネイルの枠と下の帯に分ける。
+  const thumbHeight = Math.max(0, p.height - CELL_FOOTER);
   return (
     <div
       className={cls}
@@ -791,8 +792,8 @@ function Thumb({ item, rev, paused }: { item: VariantSummary; rev: string | null
   const image = <img src={src} alt="" loading="lazy" decoding="async" draggable={false} onError={() => setFailed(src)} />;
   if (!isVideo) return image;
   // 動画の印（静止画と見分ける）: 画の左右にフィルムの縁を付け、左下に再生時間を出す。画の形に合わせた箱に
-  // 入れる（サムネイルの枠は正方形で、画はその中に収めて出すので、縁と縦の棒を画の端に合わせるため）。
-  const shape = videoFrameShape(item.width, item.height, item.orientation);
+  // 入れる（サムネイルの枠は 3:2 で、画はその中に収めて出すので、縁と縦の棒を画の端に合わせるため）。
+  const shape = videoFrameShape(item.width, item.height, item.orientation, THUMB_ASPECT);
   const scrubbing = scrub.position !== null;
   const duration = item.duration_s ?? null;
   return (

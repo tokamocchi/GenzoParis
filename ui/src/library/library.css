@@ -1,5 +1,5 @@
 /* ライブラリの画面（グリッド・絞り込み・フォルダ・メタデータ）。
- * 写真の色の判断に影響しないよう、サムネイルのまわり（セル・選択の表示）は色みのない灰色だけにする。
+ * 写真の色の判断に影響しないよう、サムネイルのまわり（枠・選択の表示）は色みのない灰色だけにする。
  * 色は、評価・フラグ・カラーラベル・ファイルの状態の小さな印にだけ使う（base.css の変数）。 */
 
 /* ------------------------------------------------------------------ グリッド */
@@ -38,36 +38,15 @@
   right: 0;
   display: flex;
 }
-/* セルの面はごく薄くする（枠線は付けない）。選んだ写真は少し明るい面、操作の対象（selection.current）は白い輪郭で示す。 */
+/* セルには箱を付けず、サムネイルの枠（3:2。gridMath の THUMB_ASPECT）いっぱいに写真を出す。枠の面はごく薄くする
+   （縦位置の写真の左右に見える）。選んだ写真は枠を少し明るくして薄い輪郭、操作の対象（selection.current）は
+   白い太い輪郭で示す（輪郭は写真の上に重ねる。::after）。 */
 .lib-cell {
   position: relative;
   flex: none;
   display: flex;
   flex-direction: column;
-  background: rgba(255, 255, 255, 0.025);
-  border: 1px solid transparent;
-  border-radius: 8px;
-  overflow: hidden;
   cursor: default;
-}
-.lib-cell:hover {
-  background: rgba(255, 255, 255, 0.05);
-}
-/* 選んだ写真（複数選択を含む）は、面を明るくして薄い輪郭を付ける（選んでいないセルとはっきり見分ける）。
-   操作の対象（selection.current）は、さらに白い太い輪郭にする。 */
-.lib-cell.selected {
-  background: rgba(255, 255, 255, 0.17);
-  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.42);
-}
-.lib-cell.selected:hover {
-  background: rgba(255, 255, 255, 0.2);
-}
-.lib-cell.current {
-  background: rgba(255, 255, 255, 0.2);
-  box-shadow: inset 0 0 0 2px #ffffff;
-}
-.lib-cell.loading {
-  background: rgba(255, 255, 255, 0.015);
 }
 .lib-cell-thumb {
   position: relative;
@@ -75,8 +54,35 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 6px;
   min-height: 0;
+  border-radius: 4px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.03);
+}
+.lib-cell-thumb::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+}
+.lib-cell:hover .lib-cell-thumb {
+  background: rgba(255, 255, 255, 0.07);
+}
+.lib-cell.selected .lib-cell-thumb {
+  background: rgba(255, 255, 255, 0.17);
+}
+.lib-cell.selected .lib-cell-thumb::after {
+  box-shadow: inset 0 0 0 1.5px rgba(255, 255, 255, 0.5);
+}
+.lib-cell.current .lib-cell-thumb {
+  background: rgba(255, 255, 255, 0.2);
+}
+.lib-cell.current .lib-cell-thumb::after {
+  box-shadow: inset 0 0 0 2px #ffffff;
+}
+.lib-cell.loading .lib-cell-thumb {
+  background: rgba(255, 255, 255, 0.015);
 }
 .lib-cell-thumb img {
   display: block;
@@ -97,7 +103,7 @@
   background: var(--bg-0);
   visibility: hidden;
 }
-/* 動画のサムネイルは、画の形に合わせた箱に入れる（Grid.tsx の Thumb。枠は正方形に近いので、横長は幅、縦長は
+/* 動画のサムネイルは、画の形に合わせた箱に入れる（Grid.tsx の Thumb。枠は 3:2 なので、枠より横長の画は幅、そうでない画は
    高さいっぱい。フィルムの縁と縦の棒を画の端に合わせる）。 */
 .lib-cell-scrub.video {
   overflow: hidden;
@@ -153,7 +159,7 @@
   bottom: 0;
   width: 2px;
   margin-left: -1px;
-  background: var(--accent);
+  background: var(--mark);
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45);
   pointer-events: none;
 }
@@ -165,8 +171,8 @@
   line-height: 15px;
   padding: 0 5px;
   border-radius: 4px;
-  background: var(--accent);
-  color: var(--accent-fg);
+  background: var(--mark);
+  color: var(--mark-fg);
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
@@ -234,7 +240,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  padding: 0 6px;
+  padding: 0 3px;
   font-size: 11px;
   color: var(--fg-2);
   overflow: hidden;
@@ -573,12 +579,18 @@
   cursor: pointer;
   color: var(--fg-1);
 }
+.lib-nav-row .icon {
+  color: var(--fg-2);
+}
+.lib-nav-row.on .icon {
+  color: inherit;
+}
 .lib-nav-row:hover {
   background: var(--bg-2);
 }
 .lib-nav-row.on {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 .lib-nav-row .count {
   margin-left: auto;
@@ -645,8 +657,8 @@
   color: var(--fg-0);
 }
 .lib-tree-seg.on {
-  background: var(--bg-4);
-  color: var(--fg-0);
+  background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .lib-tree-sep {
@@ -695,7 +707,7 @@
   padding: 14px 14px 6px;
 }
 .lib-meta-head .title {
-  font-size: 14px;
+  font-size: 16px;
   font-weight: 600;
   color: var(--fg-0);
   overflow-wrap: anywhere;
@@ -1009,7 +1021,8 @@
 }
 .lib-keyword-hits li:hover,
 .lib-keyword-hits li.active {
-  background: var(--bg-4);
+  background: var(--accent-soft);
+  color: var(--accent-text);
 }
 
 /* 絞り込みの札（FilterBar の OrganizeChips） */
@@ -1065,9 +1078,9 @@
   pointer-events: auto;
 }
 .stack-badge.collapsed {
-  background: var(--accent);
+  background: var(--mark);
   box-shadow: none;
-  color: var(--accent-fg);
+  color: var(--mark-fg);
   font-weight: 700;
 }
 .stack-badge:hover,
@@ -1085,7 +1098,7 @@
   right: 0;
   bottom: 0;
   height: 3px;
-  background: var(--accent);
+  background: var(--mark);
   opacity: 0.55;
   pointer-events: none;
 }
