@@ -177,6 +177,21 @@ pub enum Command {
         /// variant。
         variant_ids: Vec<VariantId>,
     },
+    /// XMP サイドカーを元のファイルの隣に書く（FILE-06。[`crate::Core::write_xmp_sidecars`]）。
+    /// → [`Response::SidecarsWritten`]
+    WriteXmpSidecars {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+        /// 既にあるサイドカーを置き換える（元のものは `.xmp.bak` に残す。省略時は飛ばす）。
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// XMP サイドカーを読んでカタログに入れる（FILE-06。[`crate::Core::read_xmp_sidecars`]）。
+    /// → [`Response::SidecarsRead`]
+    ReadXmpSidecars {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
     /// 条件に合う写真の数（表示中の検索結果は変えない。スマートコレクションの条件の編集中の件数など）。
     /// → [`Response::Count`]
     Count {
@@ -1400,6 +1415,10 @@ pub enum Response {
     },
     /// ファイルの状態の確認の結果。
     FileCheck(FileCheckReport),
+    /// XMP サイドカーの書き出しの結果（[`Command::WriteXmpSidecars`]）。
+    SidecarsWritten(crate::SidecarWriteReport),
+    /// XMP サイドカーの読み込みの結果（[`Command::ReadXmpSidecars`]）。
+    SidecarsRead(crate::SidecarReadReport),
     /// 写真の数。
     Count {
         /// 数。
@@ -1780,6 +1799,13 @@ impl Core {
                 folders: self.folders()?,
             },
             C::CheckFiles { variant_ids } => R::FileCheck(self.check_files(&variant_ids)?),
+            C::WriteXmpSidecars {
+                variant_ids,
+                overwrite,
+            } => R::SidecarsWritten(self.write_xmp_sidecars(&variant_ids, overwrite)?),
+            C::ReadXmpSidecars { variant_ids } => {
+                R::SidecarsRead(self.read_xmp_sidecars(&variant_ids)?)
+            }
             C::Count { filter } => R::Count {
                 count: self.count(&filter)?,
             },

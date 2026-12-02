@@ -119,17 +119,45 @@ fn bag(out: &mut String, indent: &str, name: &str, values: &[String]) {
 ///
 /// `keywords` は書き出すキーワードの名前（空の名前・前後の空白だけの名前は書かない）。
 pub fn xmp_packet(meta: &IptcMetadata, keywords: &[String]) -> Option<String> {
+    xmp_packet_with(meta, keywords, &XmpExtra::default())
+}
+
+/// [`xmp_packet`] に足すもの（XMP サイドカー。FILE-06。[`crate::xmp_sidecar`]）。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct XmpExtra<'a> {
+    /// 評価（`xmp:Rating`。1〜5。`None` なら書かない）。
+    pub rating: Option<u8>,
+    /// カラーラベルの名前（`xmp:Label`）。
+    pub label: Option<&'a str>,
+    /// 値が 1 つもなくても、空の記述のパケットを返す。
+    pub always: bool,
+}
+
+/// [`xmp_packet`] と同じパケットに、評価・カラーラベルを足したもの（足すものがなければ [`xmp_packet`] と同じ
+/// バイト列）。
+pub fn xmp_packet_with(
+    meta: &IptcMetadata,
+    keywords: &[String],
+    extra: &XmpExtra<'_>,
+) -> Option<String> {
+    let has_extra = extra.rating.is_some() || extra.label.is_some();
     let keywords: Vec<String> = keywords
         .iter()
         .map(|k| k.trim())
         .filter(|k| !k.is_empty())
         .map(str::to_owned)
         .collect();
-    if meta.is_empty() && keywords.is_empty() {
+    if meta.is_empty() && keywords.is_empty() && !has_extra && !extra.always {
         return None;
     }
     let ind = "   ";
     let mut body = String::new();
+    if let Some(r) = extra.rating {
+        simple(&mut body, ind, "xmp:Rating", &r.to_string());
+    }
+    if let Some(l) = extra.label {
+        simple(&mut body, ind, "xmp:Label", l);
+    }
     if let Some(v) = meta.get(MetadataField::Title) {
         lang_alt(&mut body, ind, "dc:title", v);
     }
@@ -171,16 +199,21 @@ pub fn xmp_packet(meta: &IptcMetadata, keywords: &[String]) -> Option<String> {
         }
         body.push_str(&format!("{ind}</Iptc4xmpCore:CreatorContactInfo>\n"));
     }
-    if body.is_empty() {
+    if body.is_empty() && !extra.always {
         // 著作権の状態が解釈できない値だけ、など。
         return None;
     }
+    let xmp_ns = if has_extra {
+        "xmlns:xmp=\"http://ns.adobe.com/xap/1.0/\"\n    "
+    } else {
+        ""
+    };
     Some(format!(
         "<?xpacket begin=\"\u{FEFF}\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n\
          <x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n \
          <rdf:RDF xmlns:rdf=\"http://www.w3.org/1999/02/22-rdf-syntax-ns#\">\n  \
          <rdf:Description rdf:about=\"\"\n    \
-         xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    \
+         {xmp_ns}xmlns:dc=\"http://purl.org/dc/elements/1.1/\"\n    \
          xmlns:photoshop=\"http://ns.adobe.com/photoshop/1.0/\"\n    \
          xmlns:Iptc4xmpCore=\"http://iptc.org/std/Iptc4xmpCore/1.0/xmlns/\"\n    \
          xmlns:xmpRights=\"http://ns.adobe.com/xap/1.0/rights/\">\n\

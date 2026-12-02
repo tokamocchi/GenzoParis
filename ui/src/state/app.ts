@@ -73,6 +73,8 @@ export type DialogState =
   | { kind: "paste_settings"; targets: VariantId[] }
   // 処理バージョンをまとめて最新に更新する（DATA-09。写真の右クリックのメニュー）。
   | { kind: "upgrade_process"; targets: VariantId[] }
+  // XMP サイドカーの書き出し・読み込み（FILE-06。写真の右クリックのメニュー）。
+  | { kind: "xmp_sidecar"; mode: "write" | "read"; targets: VariantId[] }
   // 選んだ写真にまとめて自動補正を当てる（DEV-32。写真の右クリックのメニュー）。
   | { kind: "auto_tone"; targets: VariantId[] }
   | { kind: "settings"; tab?: "general" | "view" | "catalog" | "backup" | "about" }

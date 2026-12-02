@@ -37,6 +37,7 @@ import {
   KeywordDialog,
 } from "./OrganizeDialogs";
 import { PasteSettingsDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
+import { XmpSidecarDialog } from "./XmpSidecarDialog";
 import {
   ApplyPresetDialog,
   DevelopPresetDialog,
@@ -132,6 +133,9 @@ export function Dialogs() {
       break;
     case "upgrade_process":
       body = <UpgradeProcessDialog targets={dialog.targets} />;
+      break;
+    case "xmp_sidecar":
+      body = <XmpSidecarDialog mode={dialog.mode} targets={dialog.targets} />;
       break;
     case "auto_tone":
       body = <AutoToneDialog targets={dialog.targets} />;

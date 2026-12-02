@@ -914,6 +914,33 @@ export interface PasteReport {
   skipped_videos?: number;
 }
 
+/** XMP サイドカー（FILE-06）の処理で失敗した写真（genzo-api の SidecarFailure）。 */
+export interface SidecarFailure {
+  variant_id: VariantId;
+  name: string;
+  message: string;
+}
+
+/** XMP サイドカーの書き出しの結果（genzo-api の SidecarWriteReport）。 */
+export interface SidecarWriteReport {
+  written: number;
+  /** written のうち、既にあったものを置き換えた数（元のものは .xmp.bak）。 */
+  replaced: number;
+  skipped_existing: number;
+  skipped_offline: number;
+  failed: SidecarFailure[];
+}
+
+/** XMP サイドカーの読み込みの結果（genzo-api の SidecarReadReport）。 */
+export interface SidecarReadReport {
+  applied: number;
+  missing: number;
+  empty: number;
+  skipped_offline: number;
+  unknown_labels: number;
+  failed: SidecarFailure[];
+}
+
 // ---------------------------------------------------------------------------
 // 書き出し（genzo-model の ExportSettings）
 // ---------------------------------------------------------------------------
@@ -2432,6 +2459,8 @@ export type Command =
   | { type: "folders" }
   | { type: "facets" }
   | { type: "check_files"; variant_ids: VariantId[] }
+  | { type: "write_xmp_sidecars"; variant_ids: VariantId[]; overwrite?: boolean }
+  | { type: "read_xmp_sidecars"; variant_ids: VariantId[] }
   | { type: "count"; filter: SearchFilter }
   | { type: "shooting_stats"; filter: SearchFilter }
   | { type: "keyword_tree" }
@@ -2648,6 +2677,8 @@ export type Response =
   | { type: "variant_marks"; marks: VariantMarks[] }
   | { type: "updated"; count: number }
   | ({ type: "pasted" } & PasteReport)
+  | ({ type: "sidecars_written" } & SidecarWriteReport)
+  | ({ type: "sidecars_read" } & SidecarReadReport)
   | ({ type: "details" } & VariantDetails)
   | ({ type: "metadata" } & MetadataSummary)
   | { type: "folders"; folders: FolderInfo[] }

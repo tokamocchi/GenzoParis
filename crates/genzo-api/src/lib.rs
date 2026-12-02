@@ -165,6 +165,7 @@ mod render;
 mod scrub_cache;
 mod search;
 mod settings;
+mod sidecar;
 mod snapshots;
 mod stacks;
 mod timeline;
@@ -237,6 +238,7 @@ pub use settings::{
 pub use snapshots::apply_snapshot_label;
 pub use stacks::MAX_AUTO_STACK_GAP_SECONDS;
 pub use timeline::{MAX_TIMELINE_GAP_SECONDS, MAX_TIMELINE_GROUPS};
+pub use sidecar::{SidecarFailure, SidecarReadReport, SidecarWriteReport};
 pub use types::*;
 pub use video_frames::{MAX_SCRUB_CACHE_FRAMES, SCRUB_FRAMES, SCRUB_SPEC, STILL_JPEG_QUALITY};
 pub use view::{MAX_VIEW_PANES, MAX_VIEW_SOURCES};

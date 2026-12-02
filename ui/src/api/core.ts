@@ -81,6 +81,8 @@ import type {
   MetadataSummary,
   NamePreview,
   PasteReport,
+  SidecarReadReport,
+  SidecarWriteReport,
   PasteVersion,
   PickedMaskColor,
   Transform,
@@ -588,6 +590,12 @@ export const pasteSettings = async (
       "pasted",
     ),
   );
+/** XMP サイドカーを元のファイルの隣に書く（FILE-06。overwrite なら、既にあるものを .xmp.bak に残して置き換える）。 */
+export const writeXmpSidecars = async (variant_ids: VariantId[], overwrite: boolean): Promise<SidecarWriteReport> =>
+  strip(await execute({ type: "write_xmp_sidecars", variant_ids, overwrite }, "sidecars_written"));
+/** XMP サイドカーを読んで、書かれている項目をカタログに入れる（FILE-06）。 */
+export const readXmpSidecars = async (variant_ids: VariantId[]): Promise<SidecarReadReport> =>
+  strip(await execute({ type: "read_xmp_sidecars", variant_ids }, "sidecars_read"));
 /** 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。すでに最新の写真・動画は飛ばす）。更新した数。 */
 export const upgradeProcessVersions = async (variant_ids: VariantId[]) =>
   (await execute({ type: "upgrade_process_versions", variant_ids }, "updated")).count;

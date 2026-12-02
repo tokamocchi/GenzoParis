@@ -141,6 +141,8 @@ export type PhotoMenuAction =
   | "move_to_folder"
   | "rename_files"
   | "relink"
+  | "write_xmp"
+  | "read_xmp"
   | "reveal"
   | "composite_lighten"
   | "composite_darken"
@@ -197,7 +199,7 @@ const PHOTO_MENU_GROUPS: { group: string; actions: (PhotoMenuAction | null)[] }[
   { group: "撮影情報", actions: ["edit_capture_time", "edit_location", "gpx_location"] },
   { group: "現像", actions: ["apply_preset", "auto_tone", "upgrade_process"] },
   { group: "合成", actions: ["composite_lighten", "composite_darken", "composite_average"] },
-  { group: "ファイル", actions: ["move_to_folder", "rename_files", "relink"] },
+  { group: "ファイル", actions: ["move_to_folder", "rename_files", "relink", null, "write_xmp", "read_xmp"] },
 ];
 
 /** メニューの一番上の段の並び（サブメニューは名前、項目は種類、`null` は区切り線）。 */
@@ -333,6 +335,9 @@ export function photoMenuEntries(
     { action: "move_to_folder", label: "フォルダへ移動…", enabled: any },
     { action: "rename_files", label: "ファイルの名前を変える…", keys: "F2", enabled: any },
     { action: "relink", label: "見つからない写真を探す…", enabled: current?.file_status === "missing" },
+    // XMP サイドカー（FILE-06）: 元のファイルの隣の .xmp に、評価・キーワードなどを書き出す・読み込む。
+    { action: "write_xmp", label: "XMP サイドカーを書き出す…", enabled: any },
+    { action: "read_xmp", label: "XMP サイドカーを読み込む…", enabled: any },
     // 右クリックした写真の元ファイルを、OS のファイル管理（エクスプローラー・Finder）で、保存先のフォルダを開いて
     // 選んだ状態で表示する（何も変えない。見つからないファイルは表示できない）。
     {

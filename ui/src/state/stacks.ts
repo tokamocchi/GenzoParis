@@ -309,6 +309,14 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       if (targets.length > 0) actions.openDialog({ kind: "upgrade_process", targets });
       return;
     }
+    case "write_xmp":
+    case "read_xmp": {
+      const targets = actions.targets();
+      if (targets.length > 0) {
+        actions.openDialog({ kind: "xmp_sidecar", mode: action === "write_xmp" ? "write" : "read", targets });
+      }
+      return;
+    }
     case "culling_assist": {
       const targets = actions.targets();
       if (targets.length >= 2) actions.openDialog({ kind: "culling", variantIds: targets });
