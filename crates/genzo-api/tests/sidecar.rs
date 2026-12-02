@@ -94,6 +94,35 @@ fn reading_reports_missing_broken_and_rejected() {
 }
 
 #[test]
+fn a_sidecar_with_an_invalid_value_changes_nothing() {
+    let env = Env::new();
+    let (core, a, _) = two(&env);
+    // 評価・ラベルは正しいが、キーワードが長すぎる（カタログの上限を超える）。
+    let long = "あ".repeat(1000);
+    std::fs::write(
+        env.photos.join("A.xmp"),
+        format!(
+            r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmp:Rating="5" xmp:Label="Red">
+<dc:subject><rdf:Bag><rdf:li>京都</rdf:li><rdf:li>{long}</rdf:li></rdf:Bag></dc:subject>
+</rdf:Description>
+</rdf:RDF></x:xmpmeta>"#
+        ),
+    )
+    .unwrap();
+    let r = core.read_xmp_sidecars(&[a]).unwrap();
+    assert_eq!(r.applied, 0);
+    assert_eq!(r.failed.len(), 1);
+    // 評価・ラベル・キーワードのどれも入っていない。
+    let marks = core.variant_marks(&[a]).unwrap();
+    assert_eq!(marks[0].rating, Rating::new(0).unwrap());
+    assert_eq!(marks[0].color_label, None);
+    let k = core.variant_keywords(&[a]).unwrap();
+    assert!(!serde_json::to_string(&k).unwrap().contains("京都"));
+    assert!(core.keyword_tree().unwrap().is_empty());
+}
+
+#[test]
 fn commands_have_the_documented_shape() {
     let env = Env::new();
     let (core, a, _) = two(&env);

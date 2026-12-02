@@ -102,12 +102,15 @@ fn a_stale_or_broken_smart_preview_is_not_used() {
     import(&core, &env.photos);
     let a = by_name(&all_items(&core), "A.jpg").variant_id;
     assert_eq!(core.build_smart_previews(&[a]).unwrap().built, 1);
-    let file = env
-        .dir
-        .path()
-        .join("data")
-        .join("smart-previews")
-        .join(format!("{a}.gzsp"));
+    // カタログ（キャッシュの世代）ごとのフォルダの下に置く。
+    let root = env.dir.path().join("data").join("smart-previews");
+    let folders: Vec<_> = std::fs::read_dir(&root)
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .collect();
+    assert_eq!(folders.len(), 1);
+    assert!(folders[0].is_dir());
+    let file = folders[0].join(format!("{a}.gzsp"));
     assert!(file.is_file());
     // 壊れたファイルは使わない（元のファイルがなければ開けない）。
     std::fs::write(&file, b"GZSP1\nbroken").unwrap();

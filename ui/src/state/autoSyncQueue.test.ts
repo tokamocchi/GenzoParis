@@ -68,6 +68,29 @@ describe("自動同期: 送り待ち", () => {
     expect(h.paste.mock.calls[1].slice(0, 2)).toEqual([b, [1, 9]]);
   });
 
+  it("オフにしたら、列で待っている分は、オンに戻しても送らない", async () => {
+    const base = mockDevelopSettings();
+    open(1, base);
+    setAutoSync(true);
+    // 1 回めの送信を止めておく。
+    let finish: () => void = () => undefined;
+    h.paste.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ count: 1, needs_upgrade: 0 }))),
+    );
+    commit({ ...base, exposure_ev: base.exposure_ev + 1 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+    // 2 回めは列で待つ。
+    commit({ ...base, exposure_ev: base.exposure_ev + 2 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+    setAutoSync(false);
+    setAutoSync(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+  });
+
   it("同じ写真で続けて変えたら、まとめて 1 回送る", async () => {
     const base = mockDevelopSettings();
     open(1, base);

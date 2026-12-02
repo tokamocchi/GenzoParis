@@ -7,8 +7,11 @@
 //!   （[`MetadataField::searchable`]）を変えたら、テキスト検索の索引（`asset_text`。3.6 節）も作り直す。
 //! - 元のファイルには書かない（01 の LIB-15「カタログ内で編集する」）。
 
-use genzo_model::{AssetId, IptcMetadata, MetadataField, normalize_metadata_value};
-use rusqlite::{Connection, OptionalExtension, params_from_iter};
+use genzo_model::{
+    AssetId, ColorLabel, Flag, IptcMetadata, MetadataField, Rating, VariantId,
+    normalize_metadata_value,
+};
+use rusqlite::{Connection, OptionalExtension, params, params_from_iter};
 
 use crate::catalog::Catalog;
 use crate::error::{CatalogError, Result};
@@ -20,6 +23,22 @@ pub(crate) fn iptc_columns() -> impl Iterator<Item = MetadataField> {
     MetadataField::ALL
         .into_iter()
         .filter(|&f| f != MetadataField::Caption)
+}
+
+/// 外から読んだ値（XMP サイドカーなど）のうち、写真 1 枚に入れるもの（[`Catalog::apply_imported_values`]）。
+/// `None`・空の項目は変えない。
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportedValues {
+    /// 評価。
+    pub rating: Option<Rating>,
+    /// フラグ。
+    pub flag: Option<Flag>,
+    /// カラーラベル。
+    pub color_label: Option<ColorLabel>,
+    /// 付けるキーワード（階層のパス。なければ作る。外しはしない）。
+    pub keyword_paths: Vec<Vec<String>>,
+    /// 説明のメタデータ（項目と値）。
+    pub metadata: Vec<(MetadataField, String)>,
 }
 
 /// 複数の asset の、1 つの項目の値のまとめ（[`Catalog::metadata_summary`]）。
@@ -78,6 +97,67 @@ impl Catalog {
             }
         }
         Ok(out)
+    }
+
+    /// 外から読んだ値（[`ImportedValues`]）を、写真 1 枚に入れる（評価・フラグ・カラーラベル・キーワードの
+    /// 追加・説明のメタデータを **1 つのトランザクション** で）。どれかの値が不正（キーワードの名前や
+    /// メタデータの値が長すぎるなど）なら [`CatalogError::InvalidInput`] で、**何も変えない**（作りかけの
+    /// キーワードも残さない）。variant がなければ [`CatalogError::InvalidInput`]。
+    pub fn apply_imported_values(
+        &mut self,
+        variant_id: VariantId,
+        values: &ImportedValues,
+    ) -> Result<()> {
+        let changes: Vec<(MetadataField, Option<&str>)> = values
+            .metadata
+            .iter()
+            .map(|(f, v)| (*f, Some(v.as_str())))
+            .collect();
+        let normalized = normalize_changes(&changes)?;
+        let tx = self.conn.transaction()?;
+        let asset: Option<i64> = tx
+            .query_row(
+                "SELECT asset_id FROM variant WHERE id = ?1",
+                [variant_id.get()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(asset) = asset else {
+            return Err(CatalogError::InvalidInput(format!(
+                "variant {variant_id} がありません"
+            )));
+        };
+        if let Some(r) = values.rating {
+            tx.execute(
+                "UPDATE variant SET rating = ?2 WHERE id = ?1",
+                params![variant_id.get(), i64::from(r)],
+            )?;
+        }
+        if let Some(f) = values.flag {
+            tx.execute(
+                "UPDATE variant SET flag = ?2 WHERE id = ?1",
+                params![variant_id.get(), i64::from(f)],
+            )?;
+        }
+        if let Some(l) = values.color_label {
+            tx.execute(
+                "UPDATE variant SET color_label = ?2 WHERE id = ?1",
+                params![variant_id.get(), l.as_str()],
+            )?;
+        }
+        if !values.keyword_paths.is_empty() {
+            crate::keyword::add_keywords_with_paths_tx(
+                &tx,
+                &[variant_id],
+                &[],
+                &values.keyword_paths,
+            )?;
+        }
+        if !normalized.is_empty() {
+            set_asset_metadata_tx(&tx, &[AssetId::new(asset)], &normalized)?;
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     /// 複数の asset の説明のメタデータを変える（1 つのトランザクション。LIB-15 の一括編集）。

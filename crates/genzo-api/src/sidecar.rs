@@ -6,7 +6,8 @@
 //!   残してから置き換える: 他のソフトが書いた現像設定などを失わないため。`.bak` が既にあればそれは残す）。
 //! - **読み込み**（[`Core::read_xmp_sidecars`]）: 選んだ写真のサイドカーを読み、書かれている項目だけを
 //!   カタログに入れる（評価・カラーラベル・キーワードの追加・説明のメタデータ。書かれていない項目は変えない。
-//!   キーワードは外さない）。評価 −1 は不採用のフラグにする。
+//!   キーワードは外さない）。評価 −1 は不採用のフラグにする。写真 1 枚の分は 1 つのトランザクションで入れる
+//!   （値のどれかが不正なら、その写真は何も変えずに失敗として数える）。
 //! - 同じ元のファイルを持つ写真（仮想コピー）は、書き出しでは 1 回だけ書く（最初に選んだものの値）。
 //! - 元のファイルの場所が分からない（オフラインのボリュームなど）写真は飛ばして数える。
 
@@ -15,15 +16,17 @@ use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use genzo_catalog::ImportedValues;
 use genzo_media::{
     MAX_SIDECAR_BYTES, ProtectedFiles, SidecarData, WriteOutcome, parse_sidecar, sidecar_packet,
     sidecar_path, write_atomically,
 };
-use genzo_model::{ConflictPolicy, Flag, MetadataField, Rating, VariantId};
+use genzo_model::{ConflictPolicy, Flag, Rating, VariantId};
 use serde::{Deserialize, Serialize};
 
 use crate::Core;
 use crate::error::ApiError;
+use crate::events::{CatalogChange, Event};
 use crate::previews::variant_file;
 
 /// サイドカーの処理で失敗した写真。
@@ -194,17 +197,9 @@ impl Core {
         Ok(report)
     }
 
-    /// サイドカーから読んだ値を写真に入れる（書かれている項目だけ）。
+    /// サイドカーから読んだ値を写真に入れる（書かれている項目だけ。1 つのトランザクション: 値のどれかが不正
+    /// なら何も変えない）。
     fn apply_sidecar(&self, id: VariantId, data: &SidecarData) -> Result<(), ApiError> {
-        if let Some(r) = data.rating.and_then(Rating::new) {
-            self.set_rating(&[id], r)?;
-        }
-        if data.rejected {
-            self.set_flag(&[id], Flag::Rejected)?;
-        }
-        if let Some(l) = data.label {
-            self.set_color_label(&[id], Some(l))?;
-        }
         // 階層キーワードの葉と同じ名前の、階層のないキーワードは重ねて作らない。
         let mut paths = data.keyword_paths.clone();
         for k in &data.keywords {
@@ -212,17 +207,40 @@ impl Core {
                 paths.push(vec![k.clone()]);
             }
         }
-        if !paths.is_empty() {
-            self.add_keywords(&[id], &[], &paths)?;
+        let values = ImportedValues {
+            rating: data.rating.and_then(Rating::new),
+            flag: data.rejected.then_some(Flag::Rejected),
+            color_label: data.label,
+            keyword_paths: paths,
+            metadata: data.fields.iter().map(|(f, v)| (*f, v.clone())).collect(),
+        };
+        let marks =
+            values.rating.is_some() || values.flag.is_some() || values.color_label.is_some();
+        let ids = [id];
+        if marks {
+            // 選別の印を変える写真は、表示中の結果に残す（書く前に。set_rating などと同じ）。
+            crate::search::keep_marked(&self.inner, &ids);
         }
-        if !data.fields.is_empty() {
-            let changes: Vec<(MetadataField, Option<String>)> = data
-                .fields
-                .iter()
-                .map(|(f, v)| (*f, Some(v.clone())))
-                .collect();
-            self.set_metadata(&[id], &changes)?;
+        self.inner
+            .with_catalog(|c| c.apply_imported_values(id, &values))?;
+        let mut changes = Vec::new();
+        if marks {
+            changes.push(CatalogChange::Marks);
         }
+        if !values.keyword_paths.is_empty() {
+            changes.push(CatalogChange::Keywords);
+        }
+        if !values.metadata.is_empty() {
+            changes.push(CatalogChange::Metadata);
+        }
+        for change in changes {
+            self.inner.events.emit(Event::CatalogChanged {
+                change,
+                variant_ids: ids.to_vec(),
+                all: false,
+            });
+        }
+        crate::search::refresh(&self.inner, if marks { &ids } else { &[] });
         Ok(())
     }
 

@@ -41,8 +41,15 @@ interface Batch {
   settings: DevelopSettings;
   groups: Required<SettingGroups>;
   targets: VariantId[];
+  /** 送り待ちに入れたときの「オンの回」（[`session`]）。 */
+  session: number;
 }
 let waiting: Batch | null = null;
+/**
+ * オンの回の番号（オフにするたびに増える）。列に入って順番を待っている分は、オフにした後は送らない: 送る前に
+ * オンに戻されても、前の回の分は送らない。
+ */
+let session = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let chain: Promise<void> = Promise.resolve();
 
@@ -75,7 +82,7 @@ function queueWaiting(): void {
 }
 
 async function send(w: Batch): Promise<void> {
-  if (!autoSyncStore.get().enabled || w.targets.length === 0) return;
+  if (!autoSyncStore.get().enabled || w.session !== session || w.targets.length === 0) return;
   autoSyncStore.set({ busy: true });
   try {
     const report = await core.pasteSettings(w.settings, w.targets, w.groups, "keep", true);
@@ -114,6 +121,7 @@ function onCommitted(): void {
     settings: d.settings,
     groups: unionGroups(waiting?.groups ?? null, groups) ?? groups,
     targets,
+    session,
   };
   if (timer !== null) clearTimeout(timer);
   timer = setTimeout(queueWaiting, SYNC_DELAY_MS);
@@ -126,6 +134,8 @@ export function setAutoSync(enabled: boolean): void {
     if (timer !== null) clearTimeout(timer);
     timer = null;
     waiting = null;
+    // 列に入った分（前の送信が終わるのを待っている分）も送らない。
+    session += 1;
   }
   resetBase();
   autoSyncStore.set({ enabled, lastCount: null });

@@ -3,8 +3,14 @@
 //! # 何を保存するか
 //!
 //! 写真（variant）ごとに、段階 A1（センサー処理の後。作業色空間のリニアの値）の画像を長辺
-//! [`SMART_PREVIEW_LONG_EDGE`] px で保存する（`data_dir/smart-previews/<variant>.gzsp`）。座標系に要る情報
+//! [`SMART_PREVIEW_LONG_EDGE`] px で保存する（`data_dir/smart-previews/<世代>/<variant>.gzsp`）。座標系に要る情報
 //! （元の寸法・既定の切り抜き・向き・埋め込みのレンズ補正の情報）と、画面に見せる入力の情報も一緒に持つ。
+//!
+//! `<世代>` はカタログのキャッシュの世代（`cache_generation`）から決まる名前（[`dir_name`]）。variant・ファイルの
+//! ID はカタログの中だけの番号なので、別のカタログが同じデータのフォルダを使っても、バックアップから復元して
+//! ID が再利用されても、別の写真のスマートプレビューを読んだり消したりしないように分ける（サムネイル・標準
+//! プレビューのキャッシュと同じ考え方）。ヘッダーにも世代を書き、読むときに確かめる。復元の後は世代が変わる
+//! ので、前のスマートプレビューは使われない（作り直す。前の世代のフォルダは自動では消さない）。
 //!
 //! # 使い方
 //!
@@ -76,6 +82,8 @@ const REDUCED_REVISION_BIT: u32 = 1 << 31;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Header {
     version: u32,
+    /// カタログのキャッシュの世代（別のカタログ・復元の前のものを使わないため）。
+    generation: String,
     variant_id: VariantId,
     file_id: genzo_model::FileId,
     file_revision: u32,
@@ -132,9 +140,21 @@ pub struct SmartPreviewBuildReport {
     pub failed: Vec<SmartPreviewFailure>,
 }
 
-/// スマートプレビューのフォルダ。
+/// キャッシュの世代から決まる、フォルダの名前（16 進数 32 文字。世代の文字列をそのままパスに使わない）。
+fn dir_name(generation: &str) -> String {
+    let mut h = blake3::Hasher::new();
+    h.update(b"genzo.smart_preview.dir.v1\0");
+    h.update(generation.as_bytes());
+    h.finalize().to_hex()[..32].to_owned()
+}
+
+/// スマートプレビューのフォルダ（開いているカタログの分。モジュールの doc）。
 fn dir_of(inner: &Inner) -> PathBuf {
-    inner.config.data_dir.join("smart-previews")
+    inner
+        .config
+        .data_dir
+        .join("smart-previews")
+        .join(dir_name(&inner.cache_generation))
 }
 
 /// 写真のスマートプレビューのファイル。
@@ -225,8 +245,9 @@ pub(crate) fn load(inner: &Inner, file: &VariantFile) -> Option<LoadedSource> {
             return None;
         }
     };
-    // 別の写真・内容が変わる前のファイルのものは使わない。
-    if header.variant_id != file.variant_id
+    // 別のカタログ・別の写真・内容が変わる前のファイルのものは使わない。
+    if header.generation != inner.cache_generation
+        || header.variant_id != file.variant_id
         || header.file_id != file.file_id
         || header.file_revision != file.revision
     {
@@ -290,6 +311,7 @@ fn build_one(inner: &Arc<Inner>, file: &VariantFile) -> Result<u64, ApiError> {
     };
     let header = Header {
         version: FORMAT_VERSION,
+        generation: inner.cache_generation.clone(),
         variant_id: file.variant_id,
         file_id: loaded.file.file_id,
         file_revision: loaded.file.revision,
@@ -323,7 +345,8 @@ fn build_one(inner: &Arc<Inner>, file: &VariantFile) -> Result<u64, ApiError> {
     Ok(bytes.len() as u64)
 }
 
-/// カタログにない写真のスマートプレビューを消す（消した数。失敗は読み飛ばす）。
+/// カタログにない写真のスマートプレビューを消す（消した数。失敗は読み飛ばす）。開いているカタログの分の
+/// フォルダだけを見る（別のカタログのものには触らない）。
 fn sweep_orphans(inner: &Inner) -> u64 {
     let Ok(entries) = fs::read_dir(dir_of(inner)) else {
         return 0;
@@ -460,5 +483,16 @@ mod tests {
         bytes.extend_from_slice(&2u32.to_le_bytes());
         bytes.extend_from_slice(b"{}");
         assert!(decode(&bytes).is_err());
+    }
+
+    #[test]
+    fn each_cache_generation_has_its_own_folder() {
+        let a = dir_name("aaaa");
+        assert_eq!(a, dir_name("aaaa"));
+        assert_ne!(a, dir_name("aaab"));
+        // パスの区切りなどが入った値でも、フォルダの名前は 16 進数だけ。
+        let odd = dir_name("../x\\y");
+        assert_eq!(odd.len(), 32);
+        assert!(odd.bytes().all(|b| b.is_ascii_hexdigit()));
     }
 }
