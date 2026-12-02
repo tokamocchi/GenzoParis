@@ -90,6 +90,8 @@ pub mod ranges {
     pub const RETOUCH_SIZE: ValueRange = ValueRange::new(0.0005, 0.25);
     /// スポット修正のコピー元のずれ（O 座標。DEV-21）。
     pub const RETOUCH_OFFSET: ValueRange = ValueRange::new(-2.0, 2.0);
+    /// ポイントカラーの見本の色の彩度（OKLab の C を L で割った値。露光量によらない。DEV-36）。
+    pub const POINT_CHROMA: ValueRange = ValueRange::new(0.0, 2.0);
 }
 
 /// トーンカーブ 1 本あたりの点の数の上限。
@@ -98,6 +100,8 @@ pub const MAX_CURVE_POINTS: usize = 64;
 pub const MIN_CROP_SIZE: f32 = 0.001;
 /// 縦横比の各項の上限。
 pub const MAX_ASPECT_TERM: u32 = 65_535;
+/// ポイントカラー（DEV-36）の数の上限。
+pub const MAX_POINT_COLORS: usize = 8;
 
 /// ホワイトバランス（DEV-03。04 の 2.1 節のステージ 3）。
 ///
@@ -298,16 +302,118 @@ pub struct ColorParams {
     pub grading: ColorGrading,
     /// 白黒（DEV-25。v1）。
     pub black_white: BlackWhite,
+    /// カメラキャリブレーション（DEV-37。シャドウの色かぶり補正と、赤・緑・青の原色の色相・彩度）。すべて 0 なら
+    /// JSON に書かない（この項目を足す前の設定と、現像設定のハッシュが同じになる）。
+    #[serde(skip_serializing_if = "Calibration::is_neutral")]
+    pub calibration: Calibration,
 }
 
 impl ColorParams {
-    /// 結果に影響しない設定か（彩度・自然な彩度が 0 で、カラーミキサー・カラーグレーディングが何もせず、白黒でない）。
+    /// 結果に影響しない設定か（彩度・自然な彩度が 0 で、カラーミキサー・カラーグレーディング・カメラ
+    /// キャリブレーションが何もせず、白黒でない）。
     pub fn is_neutral(&self) -> bool {
         self.saturation == 0.0
             && self.vibrance == 0.0
             && self.mixer.is_neutral()
             && self.grading.is_neutral()
             && !self.black_white.enabled
+            && self.calibration.is_neutral()
+    }
+}
+
+/// カメラキャリブレーション（DEV-37。処理バージョン 2 から適用する。Lightroom Classic の「キャリブレーション」の
+/// パネルに相当）。各 −100〜+100、既定 0（何もしない）。
+///
+/// 原色の色相・彩度は、作業色空間（リニア BT.2020）の赤・緑・青の原色を OKLCh の色相で回し・彩度を変えた色に
+/// 置き換える 3×3 の行列（白は白のまま）で、その原色を多く含む色ほど大きく動く（カラーミキサーと違い、色相の帯で
+/// 区切らない）。シャドウの色かぶり補正は、暗い部分に緑（負）・マゼンタ（正）を足す。式は genzo-pipeline の
+/// `finish::color`。白黒のときも当てる（白黒ミキサーの前の色が変わる）。
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Calibration {
+    /// シャドウの色かぶり補正（負で緑、正でマゼンタ）。
+    pub shadow_tint: f32,
+    /// 赤の原色の色相（正でオレンジ寄り、負でマゼンタ寄り）。
+    pub red_hue: f32,
+    /// 赤の原色の彩度。
+    pub red_saturation: f32,
+    /// 緑の原色の色相（正でシアン寄り、負でイエロー寄り）。
+    pub green_hue: f32,
+    /// 緑の原色の彩度。
+    pub green_saturation: f32,
+    /// 青の原色の色相（正でパープル寄り、負でシアン寄り）。
+    pub blue_hue: f32,
+    /// 青の原色の彩度。
+    pub blue_saturation: f32,
+}
+
+impl Calibration {
+    /// 何もしないか（すべて 0）。
+    pub fn is_neutral(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// 原色の色相・彩度（赤・緑・青の順の `(色相, 彩度)`）。
+    pub fn primaries(&self) -> [(f32, f32); 3] {
+        [
+            (self.red_hue, self.red_saturation),
+            (self.green_hue, self.green_saturation),
+            (self.blue_hue, self.blue_saturation),
+        ]
+    }
+
+    /// 原色の色相・彩度のどれかが 0 でないか（行列が要るか）。
+    pub fn has_primaries(&self) -> bool {
+        self.primaries().iter().any(|(h, s)| *h != 0.0 || *s != 0.0)
+    }
+}
+
+/// ポイントカラー（DEV-36。処理バージョン 2 から適用する。Lightroom Classic の「ポイントカラー」に相当）の 1 つ:
+/// 写真から採った見本の色に近い色だけの、色相・彩度・輝度を動かす。
+///
+/// 見本の色は、OKLCh の色相と、**彩度を明るさで割った値**（`C / L`。露光量を変えても同じ値になる）で持つ（明るさでは
+/// 絞らない）。カラーミキサー（8 つの決まった帯）より狭い範囲を選べる。白黒のときは使わない。式は genzo-pipeline の
+/// `finish::color`。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PointColor {
+    /// 見本の色の色相（OKLCh の色相。度。0〜360。0 と 360 は同じ色相）。
+    pub hue: f32,
+    /// 見本の色の彩度（OKLab の C を L で割った値。0〜2。範囲は [`ranges::POINT_CHROMA`]）。
+    pub chroma: f32,
+    /// 色相の移動（−100〜+100。カラーミキサーの色相と同じ向き・大きさ）。
+    pub hue_shift: f32,
+    /// 彩度の移動（−100〜+100。−100 で無彩色、+100 で 2 倍）。
+    pub saturation_shift: f32,
+    /// 輝度の移動（−100〜+100。カラーミキサーの輝度と同じ大きさ）。
+    pub luminance_shift: f32,
+    /// 色相の範囲（0〜100。既定 50）。大きいほど、見本から色相の離れた色にも効く。
+    pub hue_range: f32,
+    /// 彩度の範囲（0〜100。既定 50）。大きいほど、見本から彩度の離れた色にも効く。100 で彩度では絞らない。
+    pub chroma_range: f32,
+}
+
+impl PointColor {
+    /// 範囲の既定値（色相・彩度）。
+    pub const DEFAULT_RANGE: f32 = 50.0;
+
+    /// 何も動かさないか（色相・彩度・輝度の移動がすべて 0）。
+    pub fn is_neutral(&self) -> bool {
+        self.hue_shift == 0.0 && self.saturation_shift == 0.0 && self.luminance_shift == 0.0
+    }
+}
+
+impl Default for PointColor {
+    fn default() -> Self {
+        Self {
+            hue: 0.0,
+            chroma: 0.0,
+            hue_shift: 0.0,
+            saturation_shift: 0.0,
+            luminance_shift: 0.0,
+            hue_range: Self::DEFAULT_RANGE,
+            chroma_range: Self::DEFAULT_RANGE,
+        }
     }
 }
 
@@ -736,6 +842,64 @@ pub struct LensCorrection {
     pub ca_red_cyan: f32,
     /// 手動の倍率色収差の補正の青 / 黄（-100〜+100）。正で青のチャンネルの像を大きくする。
     pub ca_blue_yellow: f32,
+    /// フリンジ軽減（DEV-35。明暗の差の大きい輪郭の紫・緑の縁取りの彩度を下げる）。既定値のままなら JSON に
+    /// 書かない（この項目を足す前の設定と、現像設定のハッシュが同じになる）。
+    #[serde(skip_serializing_if = "Defringe::is_default")]
+    pub defringe: Defringe,
+}
+
+/// フリンジ軽減（DEV-35。処理バージョン 2 から適用する。Lightroom Classic の「フリンジ軽減」に相当）。既定は量 0
+/// （何もしない）。
+///
+/// 倍率色収差の補正（チャンネルごとの像の大きさのずれを直す。ステージ 7）では消えない、明るい部分のまわりの紫・緑の
+/// 縁取り（軸上色収差・センサーのにじみ）を、**明暗の差の大きい輪郭の近く**の、**指定した色相の範囲**の画素の彩度を
+/// 下げて目立たなくする。段階 C のステージ 13（色）の最初に当てる（周辺の画素の明るさを使う）。式は genzo-pipeline の
+/// `finish::color`。色相は sRGB の色相環（HSV の色相。度。カラーグレーディングの色相環と同じ）で表す。
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Defringe {
+    /// 紫の縁取りの軽減の量（0〜100）。
+    pub purple_amount: f32,
+    /// 紫とみなす色相の範囲の始まり（度。0〜360。既定 250）。
+    pub purple_hue_min: f32,
+    /// 紫とみなす色相の範囲の終わり（度。0〜360。既定 320）。始まり以上。
+    pub purple_hue_max: f32,
+    /// 緑の縁取りの軽減の量（0〜100）。
+    pub green_amount: f32,
+    /// 緑とみなす色相の範囲の始まり（度。0〜360。既定 90）。
+    pub green_hue_min: f32,
+    /// 緑とみなす色相の範囲の終わり（度。0〜360。既定 170）。始まり以上。
+    pub green_hue_max: f32,
+}
+
+impl Defringe {
+    /// 紫の色相の範囲の既定値（度）。
+    pub const DEFAULT_PURPLE_HUE: (f32, f32) = (250.0, 320.0);
+    /// 緑の色相の範囲の既定値（度）。
+    pub const DEFAULT_GREEN_HUE: (f32, f32) = (90.0, 170.0);
+
+    /// 何もしない（量がどちらも 0）か。
+    pub fn is_neutral(&self) -> bool {
+        self.purple_amount == 0.0 && self.green_amount == 0.0
+    }
+
+    /// 既定値のままか（JSON に書くかどうかの判定）。
+    pub fn is_default(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+impl Default for Defringe {
+    fn default() -> Self {
+        Self {
+            purple_amount: 0.0,
+            purple_hue_min: Self::DEFAULT_PURPLE_HUE.0,
+            purple_hue_max: Self::DEFAULT_PURPLE_HUE.1,
+            green_amount: 0.0,
+            green_hue_min: Self::DEFAULT_GREEN_HUE.0,
+            green_hue_max: Self::DEFAULT_GREEN_HUE.1,
+        }
+    }
 }
 
 impl LensCorrection {
@@ -744,7 +908,10 @@ impl LensCorrection {
 
     /// 補正を何もしない設定か（結果が補正なしと同じかどうかは、写真の補正の情報にもよる）。
     pub fn is_disabled(&self) -> bool {
-        !self.profile_enabled && !self.remove_chromatic_aberration && !self.has_manual()
+        !self.profile_enabled
+            && !self.remove_chromatic_aberration
+            && !self.has_manual()
+            && self.defringe.is_neutral()
     }
 
     /// 手動の補正のどれかが 0 でないか（中点は量が 0 なら効かないので見ない）。
@@ -768,6 +935,7 @@ impl Default for LensCorrection {
             vignetting_midpoint: Self::DEFAULT_VIGNETTING_MIDPOINT,
             ca_red_cyan: 0.0,
             ca_blue_yellow: 0.0,
+            defringe: Defringe::default(),
         }
     }
 }

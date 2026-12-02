@@ -78,6 +78,12 @@ pub enum UnimplementedSetting {
     Masks,
     /// スポット修正（DEV-21）。
     Retouch,
+    /// フリンジ軽減（ステージ 13。DEV-35）。
+    Defringe,
+    /// ポイントカラー（ステージ 13。DEV-36）。
+    PointColor,
+    /// カメラキャリブレーション（ステージ 13。DEV-37）。
+    Calibration,
 }
 
 impl UnimplementedSetting {
@@ -88,7 +94,12 @@ impl UnimplementedSetting {
             Self::NoiseReduction => NOISE_REDUCTION_ID,
             Self::LensProfile | Self::ChromaticAberration | Self::LensManual => LENS_CORRECTION_ID,
             Self::Transform => super::GeometryStage::ID,
-            Self::ColorMixer | Self::ColorGrading | Self::BlackWhite => super::ColorStage::ID,
+            Self::ColorMixer
+            | Self::ColorGrading
+            | Self::BlackWhite
+            | Self::Defringe
+            | Self::PointColor
+            | Self::Calibration => super::ColorStage::ID,
             Self::Presence => TextureStage::ID,
             Self::Sharpening => SharpenStage::ID,
             Self::PostCropVignette | Self::Grain => EffectsStage::ID,
@@ -154,6 +165,15 @@ impl fmt::Display for UnimplementedSetting {
             Self::Retouch => {
                 "スポット修正はこの処理バージョンでは適用されません（処理バージョンを更新すると使えます）"
             }
+            Self::Defringe => {
+                "フリンジ軽減はこの処理バージョンでは適用されません（処理バージョンを更新すると使えます）"
+            }
+            Self::PointColor => {
+                "ポイントカラーはこの処理バージョンでは適用されません（処理バージョンを更新すると使えます）"
+            }
+            Self::Calibration => {
+                "カメラキャリブレーションはこの処理バージョンでは適用されません（処理バージョンを更新すると使えます）"
+            }
         })
     }
 }
@@ -215,6 +235,19 @@ pub fn unimplemented_settings(settings: &DevelopSettings) -> Vec<UnimplementedSe
         }
         if s.retouch.iter().any(RetouchSpot::is_active) {
             out.push(UnimplementedSetting::Retouch);
+        }
+        if !s.lens.defringe.is_neutral() {
+            out.push(UnimplementedSetting::Defringe);
+        }
+        if !s
+            .point_colors
+            .iter()
+            .all(genzo_model::PointColor::is_neutral)
+        {
+            out.push(UnimplementedSetting::PointColor);
+        }
+        if !s.color.calibration.is_neutral() {
+            out.push(UnimplementedSetting::Calibration);
         }
     }
     out

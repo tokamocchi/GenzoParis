@@ -15,12 +15,12 @@ use super::masks::{
     MaskShape,
 };
 use super::params::{
-    AspectRatio, BlackWhite, ColorGrading, ColorMixer, ColorParams, CropRect, CurvePoint, DataRef,
-    DetailParams, EffectsParams, Geometry, GradingWheel, Grain, HighlightRecovery, HueBand,
-    LensCorrection, MAX_ASPECT_TERM, MAX_CURVE_POINTS, MIN_CROP_SIZE, NoiseReduction,
-    ParametricCurve, PostCropVignette, PresenceParams, ProfileSettings, RenderDeps, Sharpening,
-    ToneCurve, ToneParams, Transform, ValueRange, VignetteCenter, WhiteBalance,
-    is_valid_profile_id, ranges,
+    AspectRatio, BlackWhite, Calibration, ColorGrading, ColorMixer, ColorParams, CropRect,
+    CurvePoint, DataRef, Defringe, DetailParams, EffectsParams, Geometry, GradingWheel, Grain,
+    HighlightRecovery, HueBand, LensCorrection, MAX_ASPECT_TERM, MAX_CURVE_POINTS,
+    MAX_POINT_COLORS, MIN_CROP_SIZE, NoiseReduction, ParametricCurve, PointColor, PostCropVignette,
+    PresenceParams, ProfileSettings, RenderDeps, Sharpening, ToneCurve, ToneParams, Transform,
+    ValueRange, VignetteCenter, WhiteBalance, is_valid_profile_id, ranges,
 };
 use super::retouch::{
     MAX_RETOUCH_POINTS, MAX_RETOUCH_SPOTS, MAX_RETOUCH_STROKE_LENGTH, MAX_TOTAL_RETOUCH_POINTS,
@@ -222,6 +222,18 @@ impl DevelopSettings {
         for (i, r) in self.retouch.iter().enumerate() {
             r.check(&format!("retouch[{i}]"), &mut c);
         }
+        if self.point_colors.len() > MAX_POINT_COLORS {
+            c.invalid(
+                "point_colors",
+                format!(
+                    "ポイントカラーが多すぎます（{} 個。上限 {MAX_POINT_COLORS}）",
+                    self.point_colors.len()
+                ),
+            );
+        }
+        for (i, p) in self.point_colors.iter().enumerate() {
+            p.check(&format!("point_colors[{i}]"), &mut c);
+        }
         self.render_deps.check(&mut c);
         if c.issues.is_empty() {
             Ok(())
@@ -244,6 +256,7 @@ impl DevelopSettings {
     /// - 縦横比の項が 0 や上限を超える場合は、指定なし（自由）にする。
     /// - マスクは上限を超えた分を捨てる。
     /// - スポット修正は上限（数・点の数）を超えた分を捨て、有限でない点を除き、点のなくなったスポットを除く。
+    /// - ポイントカラーは上限を超えた分を捨てる。フリンジ軽減の色相の範囲は、始まりと終わりが逆なら入れ替える。
     /// - カメラプロファイル・ルックの ID が不正（空・長すぎる・制御文字・前後の空白）なら、指定なしにする。
     /// - SHA-256 の 16 進数は小文字にする。
     ///
@@ -278,6 +291,10 @@ impl DevelopSettings {
             r.normalize(&mut budget);
         }
         s.retouch.retain(|r| !r.points.is_empty());
+        s.point_colors.truncate(MAX_POINT_COLORS);
+        for p in &mut s.point_colors {
+            p.normalize();
+        }
         s.render_deps.normalize();
         s
     }
@@ -441,6 +458,7 @@ impl ColorParams {
         self.mixer.check(c);
         self.grading.check(c);
         self.black_white.check(c);
+        self.calibration.check(c);
     }
 
     fn normalize(&mut self) {
@@ -449,6 +467,115 @@ impl ColorParams {
         self.mixer.normalize();
         self.grading.normalize();
         self.black_white.normalize();
+        self.calibration.normalize();
+    }
+}
+
+impl Calibration {
+    fn check(&self, c: &mut Checker) {
+        for (name, v) in [
+            ("shadow_tint", self.shadow_tint),
+            ("red_hue", self.red_hue),
+            ("red_saturation", self.red_saturation),
+            ("green_hue", self.green_hue),
+            ("green_saturation", self.green_saturation),
+            ("blue_hue", self.blue_hue),
+            ("blue_saturation", self.blue_saturation),
+        ] {
+            c.range(format!("color.calibration.{name}"), v, ranges::SLIDER);
+        }
+    }
+
+    fn normalize(&mut self) {
+        for v in [
+            &mut self.shadow_tint,
+            &mut self.red_hue,
+            &mut self.red_saturation,
+            &mut self.green_hue,
+            &mut self.green_saturation,
+            &mut self.blue_hue,
+            &mut self.blue_saturation,
+        ] {
+            clamp0(v, ranges::SLIDER);
+        }
+    }
+}
+
+impl PointColor {
+    fn check(&self, path: &str, c: &mut Checker) {
+        c.range(format!("{path}.hue"), self.hue, ranges::HUE_DEG);
+        c.range(format!("{path}.chroma"), self.chroma, ranges::POINT_CHROMA);
+        for (name, v) in [
+            ("hue_shift", self.hue_shift),
+            ("saturation_shift", self.saturation_shift),
+            ("luminance_shift", self.luminance_shift),
+        ] {
+            c.range(format!("{path}.{name}"), v, ranges::SLIDER);
+        }
+        c.range(
+            format!("{path}.hue_range"),
+            self.hue_range,
+            ranges::AMOUNT_0_100,
+        );
+        c.range(
+            format!("{path}.chroma_range"),
+            self.chroma_range,
+            ranges::AMOUNT_0_100,
+        );
+    }
+
+    fn normalize(&mut self) {
+        clamp0(&mut self.hue, ranges::HUE_DEG);
+        clamp0(&mut self.chroma, ranges::POINT_CHROMA);
+        clamp0(&mut self.hue_shift, ranges::SLIDER);
+        clamp0(&mut self.saturation_shift, ranges::SLIDER);
+        clamp0(&mut self.luminance_shift, ranges::SLIDER);
+        self.hue_range = ranges::AMOUNT_0_100.clamp_or(self.hue_range, Self::DEFAULT_RANGE);
+        self.chroma_range = ranges::AMOUNT_0_100.clamp_or(self.chroma_range, Self::DEFAULT_RANGE);
+    }
+}
+
+impl Defringe {
+    fn check(&self, c: &mut Checker) {
+        c.range(
+            "lens.defringe.purple_amount",
+            self.purple_amount,
+            ranges::AMOUNT_0_100,
+        );
+        c.range(
+            "lens.defringe.green_amount",
+            self.green_amount,
+            ranges::AMOUNT_0_100,
+        );
+        for (name, lo, hi) in [
+            ("purple", self.purple_hue_min, self.purple_hue_max),
+            ("green", self.green_hue_min, self.green_hue_max),
+        ] {
+            c.range(format!("lens.defringe.{name}_hue_min"), lo, ranges::HUE_DEG);
+            c.range(format!("lens.defringe.{name}_hue_max"), hi, ranges::HUE_DEG);
+            if lo.is_finite() && hi.is_finite() && lo > hi {
+                c.invalid(
+                    format!("lens.defringe.{name}_hue_min"),
+                    "色相の範囲の始まりが終わりより大きい",
+                );
+            }
+        }
+    }
+
+    fn normalize(&mut self) {
+        let d = Defringe::default();
+        clamp0(&mut self.purple_amount, ranges::AMOUNT_0_100);
+        clamp0(&mut self.green_amount, ranges::AMOUNT_0_100);
+        self.purple_hue_min = ranges::HUE_DEG.clamp_or(self.purple_hue_min, d.purple_hue_min);
+        self.purple_hue_max = ranges::HUE_DEG.clamp_or(self.purple_hue_max, d.purple_hue_max);
+        self.green_hue_min = ranges::HUE_DEG.clamp_or(self.green_hue_min, d.green_hue_min);
+        self.green_hue_max = ranges::HUE_DEG.clamp_or(self.green_hue_max, d.green_hue_max);
+        if self.purple_hue_min > self.purple_hue_max {
+            std::mem::swap(&mut self.purple_hue_min, &mut self.purple_hue_max);
+        }
+        if self.green_hue_min > self.green_hue_max {
+            std::mem::swap(&mut self.green_hue_min, &mut self.green_hue_max);
+        }
     }
 }
 
@@ -663,6 +790,7 @@ impl LensCorrection {
             self.vignetting_midpoint,
             ranges::LENS_MIDPOINT,
         );
+        self.defringe.check(c);
     }
 
     fn normalize(&mut self) {
@@ -681,6 +809,7 @@ impl LensCorrection {
         }
         self.vignetting_midpoint =
             ranges::LENS_MIDPOINT.clamp_or(self.vignetting_midpoint, d.vignetting_midpoint);
+        self.defringe.normalize();
     }
 }
 

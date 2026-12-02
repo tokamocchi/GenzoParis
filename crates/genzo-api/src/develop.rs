@@ -361,14 +361,28 @@ pub fn describe_change(old: &DevelopSettings, new: &DevelopSettings) -> String {
     if c_old.grading != c_new.grading {
         parts.push("カラーグレーディング".to_owned());
     }
+    if c_old.calibration != c_new.calibration {
+        parts.push("キャリブレーション".to_owned());
+    }
     if c_old != c_new && parts.len() == before_color {
         parts.push("色".to_owned());
     }
     if old.geometry != new.geometry {
         parts.push("切り抜き・角度補正".to_owned());
     }
-    if old.lens != new.lens {
-        parts.push("レンズ補正".to_owned());
+    if old.point_colors != new.point_colors {
+        parts.push("ポイントカラー".to_owned());
+    }
+    if old.lens.defringe != new.lens.defringe {
+        parts.push("フリンジ軽減".to_owned());
+    }
+    {
+        // フリンジ軽減だけの変更を「レンズ補正」と重ねて書かない。
+        let mut rest_old = old.lens;
+        rest_old.defringe = new.lens.defringe;
+        if rest_old != new.lens {
+            parts.push("レンズ補正".to_owned());
+        }
     }
     let (tf_old, tf_new) = (&old.transform, &new.transform);
     if tf_old != tf_new {

@@ -970,6 +970,65 @@ fn color_params(
     if c.saturation != 0.0 || c.vibrance != 0.0 {
         flags |= 16;
     }
+    // カメラキャリブレーション（DEV-37）: 32 = 原色の行列、64 = シャドウの色かぶり補正。
+    let identity = [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0];
+    match &c.calibration {
+        Some(cal) => {
+            match &cal.matrix {
+                Some(m) => {
+                    flags |= 32;
+                    p.f32s("CAL_M", m.as_flattened());
+                }
+                None => {
+                    p.f32s("CAL_M", &identity);
+                }
+            }
+            if cal.has_tint() {
+                flags |= 64;
+            }
+            p.f32s("CAL_TINT", &cal.tint)
+                .f32("CAL_INV_PIVOT", cal.inv_pivot);
+        }
+        None => {
+            p.f32s("CAL_M", &identity)
+                .f32s("CAL_TINT", &[0.0; 2])
+                .f32("CAL_INV_PIVOT", 0.0);
+        }
+    }
+    // ポイントカラー（DEV-36）: 128。見本ごとに `PointParams::as_array` の 9 個。
+    let mut points = [0.0f32; 72];
+    for (dst, pt) in points
+        .chunks_exact_mut(genzo_pipeline::finish::color::PointParams::FLOATS)
+        .zip(&c.points[..c.point_count as usize])
+    {
+        dst.copy_from_slice(&pt.as_array());
+    }
+    if c.point_count > 0 {
+        flags |= 128;
+    }
+    p.u32("PC_COUNT", c.point_count).f32s("PC", &points);
+    // フリンジ軽減（DEV-35）: 256。DF は紫（量・中心・半幅）、緑（同じ）、ぼかしの幅の逆数。
+    match &c.defringe {
+        Some(d) => {
+            flags |= 256;
+            let [a, b] = d.bands;
+            p.u32("DF_R", d.radius).f32s(
+                "DF",
+                &[
+                    a.amount,
+                    a.center,
+                    a.half,
+                    b.amount,
+                    b.center,
+                    b.half,
+                    d.inv_feather,
+                ],
+            );
+        }
+        None => {
+            p.u32("DF_R", 1).f32s("DF", &[0.0; 7]);
+        }
+    }
     p.u32("COLOR_FLAGS", flags);
     p
 }

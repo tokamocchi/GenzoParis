@@ -37,7 +37,10 @@ use genzo_color::transfer::{
     SRGB_INV_GAMMA_F32, SRGB_LINEAR_SLOPE_F32, SRGB_OFFSET_F32,
 };
 use genzo_pipeline::Roi;
-use genzo_pipeline::finish::color::{SKIN_PROTECTION, VIBRANCE_CHROMA_REF, VIBRANCE_MAX, poly};
+use genzo_pipeline::finish::color::{
+    DEFRINGE_EDGE_HI, DEFRINGE_EDGE_LO, POINT_EV_MAX, POINT_L_FLOOR, POINT_THETA_MAX,
+    SKIN_PROTECTION, VIBRANCE_CHROMA_REF, VIBRANCE_MAX, poly,
+};
 use genzo_pipeline::finish::effects::{
     GRAIN_MAX_SPAN, VIGNETTE_DARK_MAX, VIGNETTE_HL_HI, VIGNETTE_HL_LO, VIGNETTE_LIGHT_MAX,
 };
@@ -186,6 +189,14 @@ impl Module {
                 ("CG_TINT", 8),
                 ("CG_EV", 4),
                 ("CG_ZONE", 7),
+                // カメラキャリブレーション・ポイントカラー・フリンジ軽減（DEV-37・DEV-36・DEV-35）。
+                ("CAL_M", 9),
+                ("CAL_TINT", 2),
+                ("CAL_INV_PIVOT", 1),
+                ("PC_COUNT", 1),
+                ("PC", 72),
+                ("DF_R", 1),
+                ("DF", 7),
                 ("S2D_MODE", 1),
                 ("S2D_FLOOR_RATIO", 1),
                 ("CURVE_FLAGS", 1),
@@ -555,6 +566,13 @@ impl Kernel {
                 "CG_TINT",
                 "CG_EV",
                 "CG_ZONE",
+                "CAL_M",
+                "CAL_TINT",
+                "CAL_INV_PIVOT",
+                "PC_COUNT",
+                "PC",
+                "DF_R",
+                "DF",
             ],
             Kernel::SceneToDisplay => &[
                 "S2D_MODE",
@@ -789,6 +807,11 @@ pub(crate) fn shared_constants() -> Vec<(&'static str, f32)> {
         ("POLY_INV720", poly::INV720),
         ("POLY_INV40320", poly::INV40320),
         ("POLY_INV_CHROMA_RAMP", poly::INV_CHROMA_RAMP),
+        ("DEFRINGE_EDGE_LO", DEFRINGE_EDGE_LO),
+        ("DEFRINGE_EDGE_HI", DEFRINGE_EDGE_HI),
+        ("POINT_L_FLOOR", POINT_L_FLOOR),
+        ("POINT_THETA_MAX", POINT_THETA_MAX),
+        ("POINT_EV_MAX", POINT_EV_MAX),
         ("COORD_LIMIT", COORD_LIMIT),
         ("DITHER_SCALE", DITHER_SCALE),
         ("LUMA_LOG_OFFSET", LUMA_LOG_OFFSET),

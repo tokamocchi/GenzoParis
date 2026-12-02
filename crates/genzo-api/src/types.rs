@@ -2599,6 +2599,8 @@ impl SettingGroups {
         }
         if self.color {
             out.color = source.color;
+            // ポイントカラー（DEV-36）は色の項目として写す。
+            out.point_colors = source.point_colors.clone();
         }
         if self.geometry {
             out.geometry = source.geometry;
