@@ -204,6 +204,18 @@ pub fn parse_sidecar(xml: &str) -> Result<SidecarData, String> {
                         .into_owned();
                     if a_ns == NS_XML && a_local == "lang" {
                         default_lang = value == "x-default";
+                    } else if a_ns == NS_RDF && a_local == "resource" {
+                        // 値を URI で書く形（`<xmpRights:WebStatement rdf:resource="https://…"/>`）: 属性の値が、
+                        // その要素のプロパティの値。
+                        let value = value.trim();
+                        if ns != NS_RDF && !ns.is_empty() && !value.is_empty() {
+                            values.push(Value {
+                                ns: ns.clone(),
+                                local: local.clone(),
+                                text: value.to_owned(),
+                                default_lang: false,
+                            });
+                        }
                     } else if a_ns != NS_RDF && !a_ns.is_empty() {
                         // 属性の形のプロパティ（rdf:Description・構造体の要素に付く）。
                         values.push(Value {
@@ -479,6 +491,29 @@ mod tests {
         assert_eq!(d.unknown_label.as_deref(), Some("Review"));
         assert!(parse_sidecar("<a><b></a>").is_err());
         assert_eq!(label_from_name(" レッド "), Some(ColorLabel::Red));
+    }
+
+    #[test]
+    fn rdf_resource_is_read_as_the_property_value() {
+        let xml = r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description rdf:about="" xmlns:xmpRights="http://ns.adobe.com/xap/1.0/rights/">
+<xmpRights:WebStatement rdf:resource="https://example.com/license"/>
+</rdf:Description>
+</rdf:RDF></x:xmpmeta>"#;
+        let d = parse_sidecar(xml).unwrap();
+        assert_eq!(
+            field(&d, MetadataField::CopyrightUrl),
+            Some("https://example.com/license")
+        );
+        // 開始と終了のタグで書いた形でも同じ。
+        let d =
+            parse_sidecar(&xml.replace(r#"license"/>"#, r#"license"></xmpRights:WebStatement>"#))
+                .unwrap();
+        assert_eq!(
+            field(&d, MetadataField::CopyrightUrl),
+            Some("https://example.com/license")
+        );
+        assert_eq!(d.fields.len(), 1);
     }
 
     #[test]
