@@ -81,6 +81,8 @@ import {
   cancelMaskTool,
   cancelRetouchTool,
   cancelTargetTool,
+  clearReference,
+  setReference,
   cancelWbTool,
   commitCrop,
   constrainDraft,
@@ -111,6 +113,8 @@ import {
   viewStore,
 } from "./viewState";
 import { VignetteLayer } from "./VignetteLayer";
+import { previewUrl } from "../api/uri";
+import { searchCache } from "../state/search";
 import { targetHint } from "./targetLogic";
 import { clampCenter, fitBox, zoomOrigin } from "./zoomMath";
 import "./develop.css";
@@ -1021,7 +1025,10 @@ export function DevelopView() {
   return (
     <div className="dv-root">
       <OperationError />
-      <Stage />
+      <div className="dv-main">
+        <ReferencePane />
+        <Stage />
+      </div>
       <CompareBar />
     </div>
   );
@@ -1058,6 +1065,40 @@ function chooseBefore(source: BeforeSource): void {
 }
 
 /**
+ * 参照ビュー（DEV-40）: 参照の写真の標準プレビューを、現像中の写真の左に並べて出す（表示だけ）。参照がなければ
+ * 何も出さない。
+ */
+function ReferencePane() {
+  const reference = useDevelopView((s) => s.reference);
+  const [failed, setFailed] = useState<string | null>(null);
+  if (reference === null) return null;
+  const url = previewUrl(reference.id, reference.rev);
+  return (
+    <div className="dv-reference" aria-label="参照の写真">
+      {failed === url ? (
+        <div className="dv-reference-empty">参照の写真のプレビューを読めません（まだ作られていないか、写真が見つかりません）</div>
+      ) : (
+        <img src={url} alt={reference.name ?? "参照の写真"} draggable={false} onError={() => setFailed(url)} />
+      )}
+      <div className="dv-pane-label" style={{ left: "50%", maxWidth: "90%" }}>
+        {reference.name ? `参照（${reference.name}）` : "参照"}
+      </div>
+    </div>
+  );
+}
+
+/** 現像中の写真を参照にする（ツールバーのボタン。その後、別の写真を選んで現像する）。 */
+function useCurrentAsReference(): () => void {
+  return () => {
+    const id = developStore.get().variantId;
+    if (id === null) return;
+    const item = searchCache.getLoadedById(id);
+    setReference({ id, rev: item?.thumb_rev ?? null, name: item?.file_name ?? null });
+    actions.notify("info", "この写真を参照にしました。フィルムストリップで別の写真を選ぶと、並べて見比べられます");
+  };
+}
+
+/**
  * 中央の下のツールバー: ビフォー / アフターの表示の形（アフター・ビフォー・左右・分割）と、ビフォーの出どころ
  * （取り込んだ直後に戻す・アフターの設定をビフォーにコピー）、撮影情報の表示（I）。
  */
@@ -1067,6 +1108,9 @@ function CompareBar() {
   const before = useDevelop((s) => s.before);
   const hasState = useDevelop((s) => s.state !== null);
   const infoMode = useInfo((s) => s.mode);
+  const reference = useDevelopView((s) => s.reference);
+  const variantId = useDevelop((s) => s.variantId);
+  const referToCurrent = useCurrentAsReference();
   return (
     <div className="dv-bar" role="toolbar" aria-label="ビフォー / アフター">
       <span className="dv-bar-label">表示</span>
@@ -1109,6 +1153,20 @@ function CompareBar() {
         </>
       )}
       <span className="dv-bar-grow" />
+      <button
+        type="button"
+        className="btn small"
+        disabled={variantId === null || reference?.id === variantId}
+        title="この写真を参照にする（別の写真を現像するときに、左に並べて見比べる）"
+        onClick={referToCurrent}
+      >
+        参照に設定
+      </button>
+      {reference !== null && (
+        <button type="button" className="btn small" title="参照ビューを閉じる" onClick={clearReference}>
+          参照を閉じる
+        </button>
+      )}
       <button
         type="button"
         className="btn small"

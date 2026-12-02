@@ -173,6 +173,8 @@ export interface DevelopViewState {
   pickTarget: MaskPickTarget | null;
   /** ターゲット調整ツール（DEV-38）が動かすもの（tool が target の間）。 */
   targetKind: TargetKind | null;
+  /** 参照ビュー（DEV-40）: 現像中の写真の左に並べて見る、別の写真（null は出さない）。 */
+  reference: ReferencePhoto | null;
   /** AI マスクの推論の仕組みの状態（null はまだ聞いていない）。 */
   aiStatus: AiMaskUiStatus | null;
   /** AI マスクを計算している間（ボタンを無効にする）。 */
@@ -198,6 +200,7 @@ export interface DevelopViewState {
 export const viewStore = createStore<DevelopViewState>({
   tool: "none",
   targetKind: null,
+  reference: null,
   showClipping: false,
   zoom: null,
   crop: null,
@@ -845,6 +848,30 @@ export function startMaskColorPick(target: MaskPickTarget): void {
   }
   if (s.crop || !maskToolReady()) return;
   viewStore.set({ tool: "mask_color", compare: "off", pickTarget: target, spotIndex: null });
+}
+
+// ---------------------------------------------------------------------------
+// 参照ビュー（DEV-40）
+// ---------------------------------------------------------------------------
+
+/** 参照の写真（標準プレビューを出す。`rev` はプレビューの版: 分からなければ null）。 */
+export interface ReferencePhoto {
+  id: VariantId;
+  rev: string | null;
+  name: string | null;
+}
+
+/**
+ * 写真を参照にする（現像中の写真の左に並べて出す。色や明るさを合わせるときの見本）。参照は写真を切り替えても
+ * 残る（別の写真を現像しながら見比べる）。現像の結果には関わらない（表示だけ）。
+ */
+export function setReference(photo: ReferencePhoto): void {
+  viewStore.set({ reference: photo });
+}
+
+/** 参照ビューを閉じる。 */
+export function clearReference(): void {
+  if (viewStore.get().reference !== null) viewStore.set({ reference: null });
 }
 
 // ---------------------------------------------------------------------------

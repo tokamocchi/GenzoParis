@@ -13,9 +13,41 @@
   background: var(--bg-0);
 }
 
+.dv-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  gap: 2px;
+}
+.dv-reference {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: var(--bg-0);
+  border-right: 1px solid var(--line, rgba(255, 255, 255, 0.08));
+}
+.dv-reference img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+}
+.dv-reference-empty {
+  padding: 16px;
+  color: var(--fg-2);
+  font-size: 12px;
+  text-align: center;
+}
 .dv-stage {
   position: relative;
   flex: 1;
+  min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-0);
