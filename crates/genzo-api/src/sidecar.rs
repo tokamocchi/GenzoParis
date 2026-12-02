@@ -147,7 +147,10 @@ impl Core {
                 });
             };
             if target == original {
-                fail(&mut report, "元のファイルが .xmp のため、サイドカーを書けません".to_owned());
+                fail(
+                    &mut report,
+                    "元のファイルが .xmp のため、サイドカーを書けません".to_owned(),
+                );
                 continue;
             }
             let exists = target.exists();
@@ -157,7 +160,10 @@ impl Core {
             }
             if exists {
                 if let Err(e) = backup_existing(&target) {
-                    fail(&mut report, format!("元のサイドカーの控え（.xmp.bak）を作れません: {e}"));
+                    fail(
+                        &mut report,
+                        format!("元のサイドカーの控え（.xmp.bak）を作れません: {e}"),
+                    );
                     continue;
                 }
             }
@@ -225,7 +231,10 @@ impl Core {
     /// 選んだ写真の XMP サイドカーを読み、書かれている項目をカタログに入れる（モジュールの doc）。
     ///
     /// 写真ごとの失敗（読めない XML など）は結果に入れて続ける。カタログを開いていなければエラー。
-    pub fn read_xmp_sidecars(&self, variant_ids: &[VariantId]) -> Result<SidecarReadReport, ApiError> {
+    pub fn read_xmp_sidecars(
+        &self,
+        variant_ids: &[VariantId],
+    ) -> Result<SidecarReadReport, ApiError> {
         self.inner.check_open()?;
         let mut report = SidecarReadReport::default();
         for &id in variant_ids {
@@ -272,7 +281,10 @@ impl Core {
                 continue;
             }
             if size > MAX_SIDECAR_BYTES {
-                fail(&mut report, format!("サイドカーが大きすぎます（{size} バイト）"));
+                fail(
+                    &mut report,
+                    format!("サイドカーが大きすぎます（{size} バイト）"),
+                );
                 continue;
             }
             let text = match fs::read_to_string(&target) {

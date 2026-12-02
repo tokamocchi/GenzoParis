@@ -75,6 +75,8 @@ export type DialogState =
   | { kind: "upgrade_process"; targets: VariantId[] }
   // XMP サイドカーの書き出し・読み込み（FILE-06。写真の右クリックのメニュー）。
   | { kind: "xmp_sidecar"; mode: "write" | "read"; targets: VariantId[] }
+  // 外部エディタで編集（FILE-05。16bit TIFF を作って取り込み、OS の既定のアプリで開く）。
+  | { kind: "external_edit"; variantId: VariantId }
   // 選んだ写真にまとめて自動補正を当てる（DEV-32。写真の右クリックのメニュー）。
   | { kind: "auto_tone"; targets: VariantId[] }
   | { kind: "settings"; tab?: "general" | "view" | "catalog" | "backup" | "about" }

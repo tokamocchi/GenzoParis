@@ -37,6 +37,7 @@ import {
   KeywordDialog,
 } from "./OrganizeDialogs";
 import { PasteSettingsDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
+import { ExternalEditDialog } from "./ExternalEditDialog";
 import { XmpSidecarDialog } from "./XmpSidecarDialog";
 import {
   ApplyPresetDialog,
@@ -133,6 +134,9 @@ export function Dialogs() {
       break;
     case "upgrade_process":
       body = <UpgradeProcessDialog targets={dialog.targets} />;
+      break;
+    case "external_edit":
+      body = <ExternalEditDialog variantId={dialog.variantId} />;
       break;
     case "xmp_sidecar":
       body = <XmpSidecarDialog mode={dialog.mode} targets={dialog.targets} />;

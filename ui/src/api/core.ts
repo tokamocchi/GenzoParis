@@ -81,6 +81,7 @@ import type {
   MetadataSummary,
   NamePreview,
   PasteReport,
+  ExternalEdit,
   SidecarReadReport,
   SidecarWriteReport,
   PasteVersion,
@@ -596,6 +597,9 @@ export const writeXmpSidecars = async (variant_ids: VariantId[], overwrite: bool
 /** XMP サイドカーを読んで、書かれている項目をカタログに入れる（FILE-06）。 */
 export const readXmpSidecars = async (variant_ids: VariantId[]): Promise<SidecarReadReport> =>
   strip(await execute({ type: "read_xmp_sidecars", variant_ids }, "sidecars_read"));
+/** 写真を外部エディタ用の 16bit TIFF に書き出して取り込む（FILE-05。終わるまで待つ）。 */
+export const prepareExternalEdit = async (variant_id: VariantId): Promise<ExternalEdit> =>
+  strip(await execute({ type: "prepare_external_edit", variant_id }, "external_edit_ready"));
 /** 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。すでに最新の写真・動画は飛ばす）。更新した数。 */
 export const upgradeProcessVersions = async (variant_ids: VariantId[]) =>
   (await execute({ type: "upgrade_process_versions", variant_ids }, "updated")).count;

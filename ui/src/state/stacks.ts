@@ -309,6 +309,9 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       if (targets.length > 0) actions.openDialog({ kind: "upgrade_process", targets });
       return;
     }
+    case "edit_external":
+      if (current !== null) actions.openDialog({ kind: "external_edit", variantId: current });
+      return;
     case "write_xmp":
     case "read_xmp": {
       const targets = actions.targets();

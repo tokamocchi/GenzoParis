@@ -192,6 +192,12 @@ pub enum Command {
         /// variant。
         variant_ids: Vec<VariantId>,
     },
+    /// 写真を外部エディタ用の 16bit TIFF に書き出して取り込む（FILE-05。[`crate::Core::prepare_external_edit`]。
+    /// 書き出しと取り込みが終わるまで待つ）。→ [`Response::ExternalEditReady`]
+    PrepareExternalEdit {
+        /// variant。
+        variant_id: VariantId,
+    },
     /// 条件に合う写真の数（表示中の検索結果は変えない。スマートコレクションの条件の編集中の件数など）。
     /// → [`Response::Count`]
     Count {
@@ -1419,6 +1425,8 @@ pub enum Response {
     SidecarsWritten(crate::SidecarWriteReport),
     /// XMP サイドカーの読み込みの結果（[`Command::ReadXmpSidecars`]）。
     SidecarsRead(crate::SidecarReadReport),
+    /// 外部エディタ用に作った写真（[`Command::PrepareExternalEdit`]）。
+    ExternalEditReady(crate::ExternalEdit),
     /// 写真の数。
     Count {
         /// 数。
@@ -1805,6 +1813,9 @@ impl Core {
             } => R::SidecarsWritten(self.write_xmp_sidecars(&variant_ids, overwrite)?),
             C::ReadXmpSidecars { variant_ids } => {
                 R::SidecarsRead(self.read_xmp_sidecars(&variant_ids)?)
+            }
+            C::PrepareExternalEdit { variant_id } => {
+                R::ExternalEditReady(self.prepare_external_edit(variant_id)?)
             }
             C::Count { filter } => R::Count {
                 count: self.count(&filter)?,

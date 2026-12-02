@@ -914,6 +914,15 @@ export interface PasteReport {
   skipped_videos?: number;
 }
 
+/** 外部エディタ用に作った写真（FILE-05。genzo-api の ExternalEdit）。 */
+export interface ExternalEdit {
+  source_variant_id: VariantId;
+  /** 新しく取り込んだ写真（16bit TIFF）。 */
+  variant_id: VariantId;
+  file_name: string;
+  path: string;
+}
+
 /** XMP サイドカー（FILE-06）の処理で失敗した写真（genzo-api の SidecarFailure）。 */
 export interface SidecarFailure {
   variant_id: VariantId;
@@ -2461,6 +2470,7 @@ export type Command =
   | { type: "check_files"; variant_ids: VariantId[] }
   | { type: "write_xmp_sidecars"; variant_ids: VariantId[]; overwrite?: boolean }
   | { type: "read_xmp_sidecars"; variant_ids: VariantId[] }
+  | { type: "prepare_external_edit"; variant_id: VariantId }
   | { type: "count"; filter: SearchFilter }
   | { type: "shooting_stats"; filter: SearchFilter }
   | { type: "keyword_tree" }
@@ -2679,6 +2689,7 @@ export type Response =
   | ({ type: "pasted" } & PasteReport)
   | ({ type: "sidecars_written" } & SidecarWriteReport)
   | ({ type: "sidecars_read" } & SidecarReadReport)
+  | ({ type: "external_edit_ready" } & ExternalEdit)
   | ({ type: "details" } & VariantDetails)
   | ({ type: "metadata" } & MetadataSummary)
   | { type: "folders"; folders: FolderInfo[] }
