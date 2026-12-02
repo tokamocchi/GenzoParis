@@ -433,26 +433,39 @@ function MoreConditions({ filter, offset }: { filter: SearchFilter; offset: numb
   const popRef = useRef<HTMLDivElement>(null);
   // パネルの左端の位置（ボタンの左端から。null は CSS のまま＝ボタンの右端にそろえて左へ広げる）。
   // 帯（真ん中の列）の幅でボタンが左寄りに折り返すと、左へ広げたパネルが左のパネルや窓の外にはみ出すので、
-  // 開いたときに描く前に測って、帯の中（入らなければ窓の中）に収まるようにずらす。
+  // 開いたときに描く前に測って、帯の中（入らなければ窓の中）に収まるようにずらす。開いている間に窓の大きさや
+  // 帯の幅が変わったとき（ボタンが折り返して動く）も測り直す。
   const [popLeft, setPopLeft] = useState<number | null>(null);
 
   useLayoutEffect(() => {
-    if (!open || !ref.current || !popRef.current) return;
-    const btn = ref.current.getBoundingClientRect();
-    const bar = ref.current.closest(".lib-filterbar")?.getBoundingClientRect();
-    const width = popRef.current.offsetWidth;
-    const margin = 8;
-    const minLeft = Math.max(bar?.left ?? 0, margin);
-    const maxRight = Math.min(bar?.right ?? window.innerWidth, window.innerWidth - margin);
-    let left = btn.right - width; // ボタンの右端にそろえたときの左端
-    if (left >= minLeft) {
-      setPopLeft(null);
-      return;
-    }
-    left = minLeft;
-    // 帯の右からもはみ出すなら、窓の右端を超えない範囲で左へ戻す（窓の左端より左へは出さない）。
-    if (left + width > maxRight) left = Math.max(Math.min(left, window.innerWidth - margin - width), margin);
-    setPopLeft(left - btn.left);
+    if (!open) return;
+    const place = () => {
+      if (!ref.current || !popRef.current) return;
+      const btn = ref.current.getBoundingClientRect();
+      const bar = ref.current.closest(".lib-filterbar")?.getBoundingClientRect();
+      const width = popRef.current.offsetWidth;
+      const margin = 8;
+      const minLeft = Math.max(bar?.left ?? 0, margin);
+      const maxRight = Math.min(bar?.right ?? window.innerWidth, window.innerWidth - margin);
+      let left = btn.right - width; // ボタンの右端にそろえたときの左端
+      if (left >= minLeft) {
+        setPopLeft(null);
+        return;
+      }
+      left = minLeft;
+      // 帯の右からもはみ出すなら、窓の右端を超えない範囲で左へ戻す（窓の左端より左へは出さない）。
+      if (left + width > maxRight) left = Math.max(Math.min(left, window.innerWidth - margin - width), margin);
+      setPopLeft(left - btn.left);
+    };
+    place();
+    window.addEventListener("resize", place);
+    const barEl = ref.current?.closest(".lib-filterbar");
+    const observer = typeof ResizeObserver === "undefined" || !barEl ? null : new ResizeObserver(place);
+    if (barEl) observer?.observe(barEl);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
   }, [open]);
 
   // 外を押したら閉じる。
