@@ -574,6 +574,99 @@ fn color_stage_matches_around_the_hue_circle() {
 }
 
 #[test]
+fn color_stage_matches_with_calibration_point_colors_and_defringe() {
+    // ステージ 13 の、カメラキャリブレーション（行列・シャドウの色かぶり補正）・ポイントカラー・フリンジ軽減
+    // （DEV-37・DEV-36・DEV-35）。色相を回した画像に、明暗の差の大きい縦の帯を混ぜる（フリンジ軽減の輪郭）。
+    use genzo_color::oklab::oklab_to_linear_bt2020;
+    use genzo_model::PointColor;
+    use genzo_pipeline::finish::ColorStage;
+    let g = gpu_or_skip!();
+    let ls = [0.05f32, 0.3, 0.7, 1.2];
+    let cs = [0.0f32, 1e-4, 0.02, 0.1, 0.25];
+    let image = RgbImage::from_fn(
+        360,
+        (ls.len() * cs.len()) as u32,
+        ColorContract::B2Working,
+        |x, y| {
+            let l = ls[y as usize / cs.len()];
+            let c = cs[y as usize % cs.len()];
+            let h = (x as f32).to_radians();
+            let rgb = oklab_to_linear_bt2020([l, c * h.cos(), c * h.sin()]);
+            // 24 列ごとに 3 列の明るい帯。
+            if x % 24 < 3 { [6.0; 3] } else { rgb }
+        },
+    )
+    .unwrap();
+    let roi = Roi::full(image.width(), image.height());
+    let mut all = DevelopSettings::default();
+    all.color.calibration.shadow_tint = -60.0;
+    all.color.calibration.red_hue = 40.0;
+    all.color.calibration.green_saturation = -50.0;
+    all.color.calibration.blue_hue = -70.0;
+    all.color.calibration.blue_saturation = 80.0;
+    all.lens.defringe.purple_amount = 80.0;
+    all.lens.defringe.green_amount = 40.0;
+    all.point_colors = vec![
+        PointColor {
+            hue: 53.0,
+            chroma: 0.3,
+            hue_shift: 70.0,
+            saturation_shift: -40.0,
+            luminance_shift: 30.0,
+            ..Default::default()
+        },
+        PointColor {
+            hue: 264.0,
+            chroma: 0.1,
+            hue_shift: -100.0,
+            saturation_shift: 100.0,
+            luminance_shift: -100.0,
+            hue_range: 100.0,
+            chroma_range: 100.0,
+        },
+        PointColor {
+            hue: 350.0,
+            chroma: 0.2,
+            saturation_shift: -100.0,
+            hue_range: 0.0,
+            chroma_range: 0.0,
+            ..Default::default()
+        },
+    ];
+    all.color.saturation = 15.0;
+    all.color.mixer.green.hue = 30.0;
+    let mut tint_only = DevelopSettings::default();
+    tint_only.color.calibration.shadow_tint = 100.0;
+    let mut fringe_only = DevelopSettings::default();
+    fringe_only.lens.defringe.green_amount = 100.0;
+    fringe_only.lens.defringe.purple_amount = 100.0;
+    fringe_only.lens.defringe.purple_hue_min = 0.0;
+    fringe_only.lens.defringe.purple_hue_max = 360.0;
+    let mut bw = all.clone();
+    bw.color.black_white.enabled = true;
+    let mut compared = 0;
+    for settings in [all, tint_only, fringe_only, bw] {
+        with_context(&settings, |ctx, _| {
+            let params = ColorStage.params(&settings, ctx).unwrap().unwrap();
+            let need = ColorStage.input_roi(roi, &params, ctx);
+            let input = tile_of(&image, need);
+            let (cpu, n_cpu) = run_stage_cpu(&ColorStage, ctx, &input, roi, &params).unwrap();
+            let (gpu, n_gpu) = g.run_stage(&ColorStage, ctx, &input, roi, &params).unwrap();
+            let report = compare_pixels(
+                cpu.image.data(),
+                gpu.image.data(),
+                stage_tolerance(ColorStage::ID),
+            );
+            eprintln!("{}: {report}", ColorStage::ID);
+            assert!(report.passed(), "{report}");
+            assert_eq!(n_cpu, n_gpu);
+            compared += 1;
+        });
+    }
+    assert_eq!(compared, 8);
+}
+
+#[test]
 fn geometry_matches_over_the_whole_output_including_the_edges() {
     // ステージ 9 を、出力（C の格子）の端の画素を含む全体で比べる。補間のタップが画像の外に出る画素は
     // 鏡映で埋める（2.7 節）。GPU 版は 2 通り: CPU 版と同じく鏡映で取り出した入力を渡す場合と、入力の

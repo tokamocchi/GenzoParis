@@ -53,6 +53,9 @@ image = { version = "0.25.10", default-features = false, features = ["jpeg", "pn
 tiff = "0.11.3"
 png = "0.18.1"
 kamadak-exif = "0.6.1"
+# XMP サイドカー（FILE-06）の読み込みの XML の解析（名前空間の解決つき）。依存の木に既にある版（tauri → plist が
+# 使う 0.42.0）と同じ。既定の機能だけ（追加の依存は memchr）。
+quick-xml = "0.42.0"
 # フォントのファイル（TrueType・OpenType・そのコレクション）の解析。透かしの文字（EXP-03）の形を読む。描画（ラスタライズ）は
 # genzo-media の自前のコード。Google Fonts の fontations の crate（read-fonts・font-types を使う）。以前の ttf-parser は
 # 保守の終了（RUSTSEC-2026-0192）のため置き換えた（決定事項ログ No.173）。使うのは std だけ（既定の autohint_shaping は

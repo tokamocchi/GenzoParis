@@ -222,7 +222,9 @@ fn tone_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 
 // ---------------------------------------------------------------------------
 // ステージ 13: 彩度・自然な彩度・カラーミキサー・カラーグレーディング・白黒（finish::color）
-// P_COLOR_FLAGS: 1 = カラーミキサー、2 = 白黒、4 = 白黒ミキサー、8 = カラーグレーディング、16 = 彩度・自然な彩度。
+// P_COLOR_FLAGS: 1 = カラーミキサー、2 = 白黒、4 = 白黒ミキサー、8 = カラーグレーディング、16 = 彩度・自然な彩度、
+// 32 = キャリブレーションの原色の行列、64 = キャリブレーションのシャドウの色かぶり補正、128 = ポイントカラー、
+// 256 = フリンジ軽減（周辺の画素を読む。入力のタイルは出力より 2·P_DF_R 画素広い）。
 // 色相の角度・回転の sin / cos は CPU 版と同じ多項式（GPU の atan2・sin・cos の精度に左右されないため）。
 // ---------------------------------------------------------------------------
 
@@ -231,6 +233,46 @@ const COLOR_FLAG_BW: u32 = 2u;
 const COLOR_FLAG_BW_MIX: u32 = 4u;
 const COLOR_FLAG_GRADING: u32 = 8u;
 const COLOR_FLAG_SAT: u32 = 16u;
+const COLOR_FLAG_CAL_M: u32 = 32u;
+const COLOR_FLAG_CAL_TINT: u32 = 64u;
+const COLOR_FLAG_POINTS: u32 = 128u;
+const COLOR_FLAG_DEFRINGE: u32 = 256u;
+
+// color::hue_window（色相 h の、中心 center のまわりの窓の重み）。
+fn hue_window(h: f32, center: f32, half: f32, inv_feather: f32) -> f32 {
+    var d = abs(h - center);
+    if (d > POLY_PI) {
+        d = POLY_TAU - d;
+    }
+    let t = clamp((d - half) * inv_feather, 0.0, 1.0);
+    return 1.0 - t * t * (3.0 - 2.0 * t);
+}
+
+// DefringeParams::edge_weight（中心と、8 方向 × 距離 r・2r の画素の輝度の対数の最大と最小の差）。
+fn fringe_edge(g: vec2<i32>) -> f32 {
+    let r = pi(P_DF_R);
+    var dirs = array<vec2<i32>, 8>(
+        vec2<i32>(1, 0),
+        vec2<i32>(-1, 0),
+        vec2<i32>(0, 1),
+        vec2<i32>(0, -1),
+        vec2<i32>(1, 1),
+        vec2<i32>(-1, 1),
+        vec2<i32>(1, -1),
+        vec2<i32>(-1, -1),
+    );
+    let center = luma_log(load_global(g));
+    var lo = center;
+    var hi = center;
+    for (var k = 1; k <= 2; k = k + 1) {
+        for (var i = 0u; i < 8u; i = i + 1u) {
+            let v = luma_log(load_global(g + dirs[i] * (r * k)));
+            lo = min(lo, v);
+            hi = max(hi, v);
+        }
+    }
+    return smooth_step(DEFRINGE_EDGE_LO, DEFRINGE_EDGE_HI, hi - lo);
+}
 
 // ColorStageParams::chroma_gain（sat は彩度 / 100。ローカル補正では局所の値を足したもの）。
 fn chroma_gain(sat: f32, da: f32, db: f32) -> f32 {
@@ -386,13 +428,38 @@ fn color_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             use_sat = sat != 0.0 || pf(P_VIB) != 0.0;
         }
     }
-    let lab = oklab_from_bt2020(c0);
     let flags = pu(P_COLOR_FLAGS);
+    var c1 = c0;
+    if ((flags & COLOR_FLAG_CAL_M) != 0u) {
+        c1 = mat_apply(P_CAL_M, c0);
+    }
+    let lab = oklab_from_bt2020(c1);
     let na = pf(P_NEUTRAL_A);
     let nb = pf(P_NEUTRAL_B);
     var l = lab.x;
     var da = lab.y - l * na;
     var db = lab.z - l * nb;
+    if ((flags & COLOR_FLAG_DEFRINGE) != 0u) {
+        let edge = fringe_edge(g);
+        if (edge > 0.0) {
+            let cc = sqrt(da * da + db * db);
+            if (cc > 0.0) {
+                let h = hue_angle(da, db);
+                let finv = pf(P_DF + 6u);
+                let w = pf(P_DF) * hue_window(h, pf(P_DF + 1u), pf(P_DF + 2u), finv)
+                    + pf(P_DF + 3u) * hue_window(h, pf(P_DF + 4u), pf(P_DF + 5u), finv);
+                let k = max(1.0 - w * edge * chroma_ramp(cc), 0.0);
+                da = da * k;
+                db = db * k;
+            }
+        }
+    }
+    if ((flags & COLOR_FLAG_CAL_TINT) != 0u) {
+        let x = clamp(l * pf(P_CAL_INV_PIVOT), 0.0, 1.0);
+        let ws = 1.0 - x * x * (3.0 - 2.0 * x);
+        da = da + l * ws * pf(P_CAL_TINT);
+        db = db + l * ws * pf(P_CAL_TINT + 1u);
+    }
     if ((flags & COLOR_FLAG_BW) != 0u) {
         if ((flags & COLOR_FLAG_BW_MIX) != 0u) {
             let cc = sqrt(da * da + db * db);
@@ -408,6 +475,44 @@ fn color_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         da = 0.0;
         db = 0.0;
     } else {
+        if ((flags & COLOR_FLAG_POINTS) != 0u) {
+            let cc = sqrt(da * da + db * db);
+            if (cc > 0.0) {
+                let gr = chroma_ramp(cc);
+                let h = hue_angle(da, db);
+                let rel = cc / max(l, POINT_L_FLOOR);
+                var th = 0.0;
+                var ps = 0.0;
+                var pe = 0.0;
+                let n = pu(P_PC_COUNT);
+                for (var i = 0u; i < n; i = i + 1u) {
+                    let b = P_PC + i * 9u;
+                    let t = clamp((abs(rel - pf(b + 1u)) - pf(b + 4u)) * pf(b + 5u), 0.0, 1.0);
+                    let w = hue_window(h, pf(b), pf(b + 2u), pf(b + 3u)) * (1.0 - t * t * (3.0 - 2.0 * t));
+                    th = th + pf(b + 6u) * w;
+                    ps = ps + pf(b + 7u) * w;
+                    pe = pe + pf(b + 8u) * w;
+                }
+                let theta = clamp(th * gr, -POINT_THETA_MAX, POINT_THETA_MAX);
+                let gain = max(1.0 + ps * gr, 0.0);
+                let e = clamp(pe * gr, -POINT_EV_MAX, POINT_EV_MAX);
+                if (theta != 0.0) {
+                    let sc = small_sin_cos(theta);
+                    let ra = da * sc.y - db * sc.x;
+                    let rb = da * sc.x + db * sc.y;
+                    da = ra;
+                    db = rb;
+                }
+                da = da * gain;
+                db = db * gain;
+                if (e != 0.0) {
+                    let m = exp2(e);
+                    l = l * m;
+                    da = da * m;
+                    db = db * m;
+                }
+            }
+        }
         if ((flags & COLOR_FLAG_MIXER) != 0u) {
             let cc = sqrt(da * da + db * db);
             if (cc > 0.0) {

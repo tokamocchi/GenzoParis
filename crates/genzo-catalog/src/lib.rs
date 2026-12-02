@@ -125,7 +125,7 @@ pub use hash::{
     FileFacts, QUICK_HASH_CHUNK, full_hash, full_hash_reader, quick_hash, quick_hash_reader,
 };
 pub use identity::{ContentHashCounts, DuplicateGroup, DuplicateGroups};
-pub use iptc::{MetadataFieldSummary, MetadataSummary};
+pub use iptc::{ImportedValues, MetadataFieldSummary, MetadataSummary};
 pub use keyword::{
     KEYWORD_NAME_SEPARATORS, Keyword, KeywordMatch, KeywordNode, KeywordUsage, MAX_KEYWORD_DEPTH,
     MAX_KEYWORD_NAME_CHARS, check_keyword_path,

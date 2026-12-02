@@ -65,6 +65,8 @@ const PREVIEW_SLOT: &str = "develop-preview";
 
 /// 設定の一括適用の履歴の名前。
 pub const HISTORY_LABEL_PASTE: &str = "設定の貼り付け";
+/// 自動同期（DEV-39。現像中の写真の変更を、選んだほかの写真にも写す）の履歴の名前。
+pub const HISTORY_LABEL_AUTO_SYNC: &str = "自動同期";
 /// Undo / Redo の前に保存待ちの変更を保存したときなどの、変更の名前（変わった項目が分からないとき）。
 pub const HISTORY_LABEL_GENERIC: &str = "現像設定の変更";
 /// 白黒にしたときの履歴の名前（DEV-25。画面の V キー）。
@@ -361,14 +363,28 @@ pub fn describe_change(old: &DevelopSettings, new: &DevelopSettings) -> String {
     if c_old.grading != c_new.grading {
         parts.push("カラーグレーディング".to_owned());
     }
+    if c_old.calibration != c_new.calibration {
+        parts.push("キャリブレーション".to_owned());
+    }
     if c_old != c_new && parts.len() == before_color {
         parts.push("色".to_owned());
     }
     if old.geometry != new.geometry {
         parts.push("切り抜き・角度補正".to_owned());
     }
-    if old.lens != new.lens {
-        parts.push("レンズ補正".to_owned());
+    if old.point_colors != new.point_colors {
+        parts.push("ポイントカラー".to_owned());
+    }
+    if old.lens.defringe != new.lens.defringe {
+        parts.push("フリンジ軽減".to_owned());
+    }
+    {
+        // フリンジ軽減だけの変更を「レンズ補正」と重ねて書かない。
+        let mut rest_old = old.lens;
+        rest_old.defringe = new.lens.defringe;
+        if rest_old != new.lens {
+            parts.push("レンズ補正".to_owned());
+        }
     }
     let (tf_old, tf_new) = (&old.transform, &new.transform);
     if tf_old != tf_new {
@@ -701,6 +717,8 @@ pub(crate) fn session_source(
     state
         .as_ref()
         .filter(|s| s.variant_id == variant_id && s.file_revision == revision)
+        // スマートプレビュー（縮小した入力）は、サムネイル・書き出しなどには使わない（`smart_preview` の doc）。
+        .filter(|s| !matches!(s.source.image, SourceImage::Reduced(_)))
         .map(|s| (s.source.clone(), s.render_deps.clone()))
 }
 
@@ -714,6 +732,7 @@ pub(crate) fn session_source_of_file(
     state
         .as_ref()
         .filter(|s| s.source.id == id)
+        .filter(|s| !matches!(s.source.image, SourceImage::Reduced(_)))
         .map(|s| (s.source.clone(), s.render_deps.clone()))
 }
 
@@ -1321,7 +1340,16 @@ impl Core {
         {
             let mut state = inner.develop.state.lock();
             if let Some(s) = state.as_mut() {
-                if s.variant_id == variant_id {
+                // スマートプレビューで開いている写真の元のファイルが戻っていれば（ドライブをつなぎ直したなど）、
+                // 同じ写真でも開き直す: 元のファイルを入力にして、センサー処理の設定（WB など）を反映する。
+                let reload = s.variant_id == variant_id
+                    && s.source_info.smart_preview
+                    && inner
+                        .with_catalog_api(|c| variant_file(c, variant_id))
+                        .ok()
+                        .and_then(|f| f.path)
+                        .is_some_and(|p| p.is_file());
+                if s.variant_id == variant_id && !reload {
                     // 開き直したら、切り抜く前の全体の表示をやめる（[`Core::set_develop_view`]）。
                     if std::mem::replace(&mut s.uncropped, false) {
                         redraw(inner, s);
@@ -1348,6 +1376,14 @@ impl Core {
             token.cancel();
         }
         let loaded = load_source(inner, &file, Lane::Interactive, &token);
+        // 元のファイルが見つからない（オフラインのドライブなど）ときは、スマートプレビューがあればそれを入力にする
+        // （PRV-05。`smart_preview` の doc）。
+        let loaded = match loaded {
+            Err(e @ ApiError::FileAccess { .. }) => {
+                crate::smart_preview::load(inner, &file).ok_or(e)
+            }
+            other => other,
+        };
         {
             let mut opening = shared.opening.lock();
             if opening.as_ref().is_some_and(|t| t.same_as(&token)) {
@@ -1967,6 +2003,12 @@ impl Core {
         let inner = &self.inner;
         inner.check_open()?;
         let snap = session_snapshot(inner, variant_id)?;
+        if matches!(snap.source.image, SourceImage::Reduced(_)) {
+            return Err(ApiError::InvalidArgument(
+                "スマートプレビューで現像している間は、WB のスポイトは使えません（元のファイルが要ります）"
+                    .to_owned(),
+            ));
+        }
         if !matches!(snap.source.image, SourceImage::Raw(_)) {
             return Err(ApiError::InvalidArgument(
                 "RAW 以外の写真（JPEG など）は WB の設定を使わないため、WB のスポイトは使えません"
@@ -2328,6 +2370,7 @@ mod tests {
                 lens_correction: None,
                 lens_correction_note: None,
                 camera: None,
+                smart_preview: false,
             },
             render_deps: genzo_model::RenderDeps::default(),
             settings: DevelopSettings::default(),

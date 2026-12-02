@@ -5,6 +5,7 @@
 import {
   type AsShotWhiteBalance,
   type AutoTone,
+  type Defringe,
   type DevelopSettings,
   type Geometry,
   type HighlightRecovery,
@@ -137,6 +138,19 @@ export function defaultLens(): LensCorrection {
     vignetting_midpoint: 50,
     ca_red_cyan: 0,
     ca_blue_yellow: 0,
+    defringe: defaultDefringe(),
+  };
+}
+
+/** 既定のフリンジ軽減（量 0 = 何もしない。色相の範囲は genzo-model の Defringe::default）。 */
+export function defaultDefringe(): Defringe {
+  return {
+    purple_amount: 0,
+    purple_hue_min: 250,
+    purple_hue_max: 320,
+    green_amount: 0,
+    green_hue_min: 90,
+    green_hue_max: 170,
   };
 }
 
@@ -145,7 +159,8 @@ export function defaultLens(): LensCorrection {
  * serde の既定と同じ）。
  */
 export function fullLens(lens: Partial<LensCorrection> | null | undefined): LensCorrection {
-  return { ...defaultLens(), ...(lens ?? {}) };
+  const d = defaultLens();
+  return { ...d, ...(lens ?? {}), defringe: { ...d.defringe, ...(lens?.defringe ?? {}) } };
 }
 
 /** レンズ補正を使える最初の処理バージョン（genzo-pipeline の ProcessVersion::V2）。 */
@@ -406,5 +421,6 @@ export function resetAll(s: DevelopSettings): DevelopSettings {
     geometry: defaultGeometry(),
     masks: [],
     retouch: [],
+    point_colors: [],
   };
 }

@@ -80,6 +80,7 @@ import {
   withVignette,
 } from "./detailLogic";
 import { Histogram } from "./Histogram";
+import { CalibrationSection, DefringeRows, PointColorSection } from "./ColorExtrasPanel";
 import { MaskSection } from "./MaskPanel";
 import { RetouchSection } from "./RetouchPanel";
 import {
@@ -140,11 +141,14 @@ import {
   commitTransform,
   selectMask,
   selectSpot,
+  retargetTool,
   startCrop,
+  toggleTargetTool,
   toggleWbTool,
   useDevelopView,
   viewStore,
 } from "./viewState";
+import { type TargetKind, sameTargetKind } from "./targetLogic";
 import "./develop.css";
 
 /** 写真を開くまでの間に出す値（表示だけで、コアには送らない。操作は無効）。 */
@@ -462,6 +466,25 @@ function BasicSection(props: { settings: DevelopSettings; disabled: boolean }) {
 
 const signedBand = (v: number) => formatSigned(v, 0);
 
+/** ターゲット調整ツール（DEV-38）のボタン: 写真の上を上下にドラッグして、押した点に当たるスライダーを動かす。 */
+function TargetButton(props: { kind: TargetKind; disabled: boolean }) {
+  const active = useDevelopView((v) => v.tool === "target" && sameTargetKind(v.targetKind, props.kind));
+  return (
+    <div className="dp-row">
+      <button
+        type="button"
+        className={`btn small${active ? " active" : ""}`}
+        disabled={props.disabled}
+        aria-pressed={active}
+        title="写真の上で変えたい部分を押して上下にドラッグすると、その部分に当たるスライダーが動きます（上で増やす）"
+        onClick={() => toggleTargetTool(props.kind)}
+      >
+        写真の上で調整
+      </button>
+    </div>
+  );
+}
+
 function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
   const { settings, disabled } = props;
   const [aspect, setAspect] = useState<MixerAspect>("hue");
@@ -475,6 +498,7 @@ function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
       {c.needsUpgrade && !disabled && (
         <UpgradeNote what="カラーミキサー・白黒" processVersion={settings.process_version} />
       )}
+      <TargetButton kind={bw ? { kind: "bw" } : { kind: "mixer", aspect }} disabled={bw ? !c.bwMix : !c.mixer} />
       {bw ? (
         <>
           <div className="dp-note">色ごとの明るさ（白黒にしたときの灰色の明るさ）を調整します。</div>
@@ -514,7 +538,10 @@ function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
                 role="tab"
                 aria-selected={aspect === a.key}
                 className={aspect === a.key ? "on" : ""}
-                onClick={() => setAspect(a.key)}
+                onClick={() => {
+                  setAspect(a.key);
+                  retargetTool({ kind: "mixer", aspect: a.key });
+                }}
                 title={a.title}
               >
                 {a.label}
@@ -1515,6 +1542,7 @@ function CurveSection(props: { settings: DevelopSettings; disabled: boolean }) {
     update((s) => ({ ...s, tone_curve: withChannel(s.tone_curve, channel, pts) }), dragging);
   return (
     <Section id="develop.curve" title="トーンカーブ">
+      <TargetButton kind={{ kind: "curve" }} disabled={disabled} />
       <SliderRows defs={PARAMETRIC_SLIDERS} settings={settings} disabled={disabled} />
       <div className="dp-tabs" role="tablist" aria-label="ポイントカーブのチャンネル">
         {CURVE_CHANNELS.map((c) => (
@@ -1982,6 +2010,7 @@ function LensSection(props: { settings: DevelopSettings; disabled: boolean }) {
       <div className="dp-sub">色収差</div>
       <LensSlider def={MANUAL_SLIDERS.ca_red_cyan} lens={lens} disabled={!c.manualSensor} />
       <LensSlider def={MANUAL_SLIDERS.ca_blue_yellow} lens={lens} disabled={!c.manualSensor} />
+      <DefringeRows settings={settings} enabled={!disabled && !c.needsUpgrade && source !== null} />
       {source && !isRaw && !c.needsUpgrade && (
         <div className="dp-note">
           RAW 以外の写真では、プロファイルによる補正・周辺減光・色収差の補正は使われません（歪曲の手動の補正は使えます）。
@@ -2117,6 +2146,11 @@ export function DevelopPanel() {
       <BasicSection settings={shown} disabled={disabled} />
       <CurveSection settings={shown} disabled={disabled} />
       <MixerSection settings={shown} disabled={disabled} />
+      <PointColorSection
+        settings={shown}
+        disabled={disabled}
+        upgradeNote={<UpgradeNote what="ポイントカラー" processVersion={shown.process_version} />}
+      />
       <GradingSection settings={shown} disabled={disabled} />
       <DetailSection settings={shown} disabled={disabled} />
       <CropSection settings={shown} disabled={disabled} />
@@ -2133,6 +2167,11 @@ export function DevelopPanel() {
       />
       <LensSection settings={shown} disabled={disabled} />
       <EffectsSection settings={shown} disabled={disabled} />
+      <CalibrationSection
+        settings={shown}
+        disabled={disabled}
+        upgradeNote={<UpgradeNote what="キャリブレーション" processVersion={shown.process_version} />}
+      />
       <div className="dp-actions">
         <button
           className="btn"

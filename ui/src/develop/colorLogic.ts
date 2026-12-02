@@ -3,6 +3,7 @@
 
 import {
   type BlackWhite,
+  type Calibration,
   type ColorGrading,
   type ColorParams,
   type DevelopSettings,
@@ -80,9 +81,29 @@ export function defaultBlackWhite(): BlackWhite {
   return { enabled: false, mix: bands(() => 0) };
 }
 
+/** 既定のカメラキャリブレーション（何もしない。genzo-model の Calibration::default）。 */
+export function defaultCalibration(): Calibration {
+  return {
+    shadow_tint: 0,
+    red_hue: 0,
+    red_saturation: 0,
+    green_hue: 0,
+    green_saturation: 0,
+    blue_hue: 0,
+    blue_saturation: 0,
+  };
+}
+
 /** 既定の色（genzo-model の ColorParams::default）。 */
 export function defaultColor(): ColorParams {
-  return { saturation: 0, vibrance: 0, mixer: defaultMixer(), grading: defaultGrading(), black_white: defaultBlackWhite() };
+  return {
+    saturation: 0,
+    vibrance: 0,
+    mixer: defaultMixer(),
+    grading: defaultGrading(),
+    black_white: defaultBlackWhite(),
+    calibration: defaultCalibration(),
+  };
 }
 
 type Loose<T> = { [K in keyof T]?: T[K] extends object ? Loose<T[K]> : T[K] } | null | undefined;
@@ -115,6 +136,7 @@ export function fullColor(c: Loose<ColorParams>): ColorParams {
       enabled: bw.enabled ?? false,
       mix: { ...d.black_white.mix, ...((bw.mix ?? {}) as Partial<HueBands<number>>) },
     },
+    calibration: { ...d.calibration, ...(c?.calibration ?? {}) },
   };
 }
 

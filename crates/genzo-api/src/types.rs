@@ -1789,6 +1789,10 @@ pub struct SourceInfo {
     /// 分からない・RAW 以外は `None`。
     #[serde(default)]
     pub camera: Option<String>,
+    /// スマートプレビュー（PRV-05）を入力にしているか（元のファイルが見つからないとき。`smart_preview` の doc）。
+    /// センサー処理の設定（WB・ノイズ軽減など）は作ったときの値のままで、等倍の表示は拡大になる。
+    #[serde(default)]
+    pub smart_preview: bool,
 }
 
 /// 埋め込みのレンズ補正の情報の要約（[`SourceInfo::lens_correction`]。画面のレンズ補正のパネルの表示用）。
@@ -2599,6 +2603,8 @@ impl SettingGroups {
         }
         if self.color {
             out.color = source.color;
+            // ポイントカラー（DEV-36）は色の項目として写す。
+            out.point_colors = source.point_colors.clone();
         }
         if self.geometry {
             out.geometry = source.geometry;

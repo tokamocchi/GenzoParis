@@ -140,6 +140,7 @@ mod develop;
 pub mod error;
 pub mod events;
 mod export;
+mod external;
 mod fileops;
 mod gpx;
 mod identity;
@@ -165,6 +166,8 @@ mod render;
 mod scrub_cache;
 mod search;
 mod settings;
+mod sidecar;
+mod smart_preview;
 mod snapshots;
 mod stacks;
 mod timeline;
@@ -188,13 +191,14 @@ pub use core::{
 pub use culling::{MAX_CULLING_DISTANCE, MAX_CULLING_GAP_SECONDS, MAX_CULLING_VARIANTS};
 pub use delete::{OsTrash, TrashBackend};
 pub use develop::{
-    HISTORY_LABEL_AUTO_TONE, HISTORY_LABEL_BLACK_WHITE, HISTORY_LABEL_COLOR, HISTORY_LABEL_GENERIC,
-    HISTORY_LABEL_PASTE, HISTORY_LABEL_UPGRADE_PROCESS, describe_change, mask_display_name,
-    upgrade_process_label,
+    HISTORY_LABEL_AUTO_SYNC, HISTORY_LABEL_AUTO_TONE, HISTORY_LABEL_BLACK_WHITE,
+    HISTORY_LABEL_COLOR, HISTORY_LABEL_GENERIC, HISTORY_LABEL_PASTE, HISTORY_LABEL_UPGRADE_PROCESS,
+    describe_change, mask_display_name, upgrade_process_label,
 };
 pub use error::{ApiError, ErrorInfo, ErrorKind};
 pub use events::{CatalogChange, Event, WarningCode};
 pub use export::preview_export_names;
+pub use external::{EXTERNAL_EDIT_TEMPLATE, ExternalEdit};
 /// ONNX Runtime のテレメトリーを止める環境変数と、その設定（genzo-ml。アプリ・CLI の `main` の最初で呼ぶ）。
 pub use genzo_ml::{
     ORT_DISABLE_TELEMETRY_ENV, disable_telemetry_before_threads as disable_onnxruntime_telemetry,
@@ -233,6 +237,10 @@ pub use settings::{
     KEY_HASH_NETWORK_VOLUMES, KEY_IMPORT_SEPARATE_RAW_JPEG, KEY_IMPORT_SKIP_DUPLICATES,
     KEY_PREVIEW_CACHE_BYTES, KEY_PREVIEW_CACHE_DIR, KEY_VIDEO_PROXY_CACHE_BYTES,
     MIN_PREVIEW_CACHE_BYTES, UTC_OFFSET_RANGE_MINUTES,
+};
+pub use sidecar::{SidecarFailure, SidecarReadReport, SidecarWriteReport};
+pub use smart_preview::{
+    SMART_PREVIEW_LONG_EDGE, SmartPreviewBuildReport, SmartPreviewFailure, SmartPreviewStatus,
 };
 pub use snapshots::apply_snapshot_label;
 pub use stacks::MAX_AUTO_STACK_GAP_SECONDS;

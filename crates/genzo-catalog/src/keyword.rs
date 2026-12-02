@@ -462,30 +462,9 @@ impl Catalog {
         paths: &[Vec<S>],
     ) -> Result<(Vec<KeywordId>, usize)> {
         let tx = self.conn.transaction()?;
-        let mut ids = Vec::new();
-        for path in paths {
-            if path.is_empty() {
-                return Err(CatalogError::InvalidInput(
-                    "キーワードのパスが空です".to_owned(),
-                ));
-            }
-            let mut parent = None;
-            for name in path {
-                parent = Some(ensure_keyword_tx(&tx, parent, name.as_ref())?);
-            }
-            let id = parent.expect("パスは空でない");
-            if !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        for k in keyword_ids {
-            if !ids.contains(k) {
-                ids.push(*k);
-            }
-        }
-        let n = add_keywords_tx(&tx, variant_ids, &ids)?;
+        let out = add_keywords_with_paths_tx(&tx, variant_ids, keyword_ids, paths)?;
         tx.commit()?;
-        Ok((ids, n))
+        Ok(out)
     }
 
     /// 複数のキーワードを複数の variant から外す（1 つのトランザクション）。外した組の数を返す。
@@ -640,6 +619,38 @@ fn check_keyword_name_free(
         )));
     }
     Ok(())
+}
+
+/// [`Catalog::add_keywords_with_paths`] の中身（トランザクションの中で呼ぶ）。
+pub(crate) fn add_keywords_with_paths_tx<S: AsRef<str>>(
+    conn: &Connection,
+    variant_ids: &[VariantId],
+    keyword_ids: &[KeywordId],
+    paths: &[Vec<S>],
+) -> Result<(Vec<KeywordId>, usize)> {
+    let mut ids = Vec::new();
+    for path in paths {
+        if path.is_empty() {
+            return Err(CatalogError::InvalidInput(
+                "キーワードのパスが空です".to_owned(),
+            ));
+        }
+        let mut parent = None;
+        for name in path {
+            parent = Some(ensure_keyword_tx(conn, parent, name.as_ref())?);
+        }
+        let id = parent.expect("パスは空でない");
+        if !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    for k in keyword_ids {
+        if !ids.contains(k) {
+            ids.push(*k);
+        }
+    }
+    let n = add_keywords_tx(conn, variant_ids, &ids)?;
+    Ok((ids, n))
 }
 
 pub(crate) fn add_keywords_tx(

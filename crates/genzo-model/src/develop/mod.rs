@@ -20,12 +20,13 @@ pub use masks::{
     MAX_TOTAL_BRUSH_POINTS, MaskComponent, MaskMode, MaskShape,
 };
 pub use params::{
-    AspectRatio, BlackWhite, ColorGrading, ColorMixer, ColorParams, CropRect, CurvePoint, DataRef,
-    DetailParams, EffectsParams, Geometry, GradingWheel, Grain, HighlightMethod, HighlightRecovery,
-    HslAdjustment, HueBand, HueBands, LensCorrection, MAX_ASPECT_TERM, MAX_CURVE_POINTS,
-    MAX_PROFILE_ID_CHARS, MIN_CROP_SIZE, NoiseReduction, ParametricCurve, PostCropVignette,
-    PresenceParams, ProfileSettings, RenderDeps, Sharpening, ToneCurve, ToneParams, Transform,
-    ValueRange, VignetteCenter, WbPreset, WhiteBalance, is_valid_profile_id, ranges,
+    AspectRatio, BlackWhite, Calibration, ColorGrading, ColorMixer, ColorParams, CropRect,
+    CurvePoint, DataRef, Defringe, DetailParams, EffectsParams, Geometry, GradingWheel, Grain,
+    HighlightMethod, HighlightRecovery, HslAdjustment, HueBand, HueBands, LensCorrection,
+    MAX_ASPECT_TERM, MAX_CURVE_POINTS, MAX_POINT_COLORS, MAX_PROFILE_ID_CHARS, MIN_CROP_SIZE,
+    NoiseReduction, ParametricCurve, PointColor, PostCropVignette, PresenceParams, ProfileSettings,
+    RenderDeps, Sharpening, ToneCurve, ToneParams, Transform, ValueRange, VignetteCenter, WbPreset,
+    WhiteBalance, is_valid_profile_id, ranges,
 };
 pub use retouch::{
     MAX_RETOUCH_POINTS, MAX_RETOUCH_SPOTS, MAX_RETOUCH_STROKE_LENGTH, MAX_TOTAL_RETOUCH_POINTS,
@@ -84,6 +85,9 @@ pub struct DevelopSettings {
     /// スポット修正（DEV-21。修復・コピースタンプ。既定は空。空なら JSON に書かない）。
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub retouch: Vec<RetouchSpot>,
+    /// ポイントカラー（DEV-36。見本の色に近い色だけの色相・彩度・輝度の移動。既定は空。空なら JSON に書かない）。
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub point_colors: Vec<PointColor>,
     /// 現像結果に影響する外部データの識別子と内容のハッシュ（レビュー R-08）。
     pub render_deps: RenderDeps,
 }
@@ -110,6 +114,7 @@ impl Default for DevelopSettings {
             effects: EffectsParams::default(),
             masks: Vec::new(),
             retouch: Vec::new(),
+            point_colors: Vec::new(),
             render_deps: RenderDeps::default(),
         }
     }
@@ -220,6 +225,7 @@ impl DevelopSettings {
             && s.effects.is_neutral()
             && s.masks.iter().all(LocalAdjustment::is_neutral)
             && !s.retouch.iter().any(RetouchSpot::is_active)
+            && s.point_colors.iter().all(PointColor::is_neutral)
     }
 }
 

@@ -227,6 +227,24 @@ impl PhotoSource {
                     });
                 }
             }
+            SourceImage::Reduced(a1) => {
+                if a1.image.contract() != ColorContract::B2Working {
+                    return Err(PipelineError::ContractMismatch {
+                        stage: "engine.source",
+                        expected: ColorContract::B2Working,
+                        found: a1.image.contract(),
+                    });
+                }
+                let (w, h) = a1.sensor_size;
+                let (ew, eh) = a1.sensor_extent;
+                let extent_ok = |e: f64, s: u32| e.is_finite() && e > 0.0 && e <= f64::from(s);
+                if w == 0 || h == 0 || !extent_ok(ew, w) || !extent_ok(eh, h) {
+                    return Err(PipelineError::InvalidDimensions {
+                        width: w,
+                        height: h,
+                    });
+                }
+            }
         }
         Ok(Self { id, image })
     }
@@ -235,7 +253,7 @@ impl PhotoSource {
     pub fn effective_quality(&self, quality: RenderQuality) -> RenderQuality {
         match self.image {
             SourceImage::Raw(_) => quality,
-            SourceImage::Working { .. } => RenderQuality::Final,
+            SourceImage::Working { .. } | SourceImage::Reduced(_) => RenderQuality::Final,
         }
     }
 

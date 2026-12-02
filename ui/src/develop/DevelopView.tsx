@@ -80,6 +80,9 @@ import {
   cancelCrop,
   cancelMaskTool,
   cancelRetouchTool,
+  cancelTargetTool,
+  clearReference,
+  setReference,
   cancelWbTool,
   commitCrop,
   constrainDraft,
@@ -87,6 +90,10 @@ import {
   endAllTools,
   overlayShown,
   pickMaskColor,
+  beginTargetDrag,
+  endTargetDrag,
+  moveTargetDrag,
+  type TargetDrag,
   pickWhiteBalance,
   selectSpot,
   setBrushOptions,
@@ -106,6 +113,9 @@ import {
   viewStore,
 } from "./viewState";
 import { VignetteLayer } from "./VignetteLayer";
+import { previewUrl } from "../api/uri";
+import { searchCache, thumbRevs } from "../state/search";
+import { targetHint } from "./targetLogic";
 import { clampCenter, fitBox, zoomOrigin } from "./zoomMath";
 import "./develop.css";
 
@@ -444,6 +454,8 @@ function Stage() {
   const beforeBusy = useDevelop((s) => beforePending(s));
   const opening = useDevelop((s) => s.opening);
   const tool = useDevelopView((s) => s.tool);
+  const pickTarget = useDevelopView((s) => s.pickTarget);
+  const targetKind = useDevelopView((s) => s.targetKind);
   const zoom = useDevelopView((s) => s.zoom);
   const crop = useDevelopView((s) => s.crop);
   const compare = useDevelopView((s) => s.compare);
@@ -530,6 +542,8 @@ function Stage() {
   // マウスの操作（スポイト・等倍表示の切り替え・パン）。
   const press = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; pointer: number } | null>(null);
   const [panning, setPanning] = useState(false);
+  // ターゲット調整ツールのドラッグ（押した点の対象が決まるまで drag は null。決まる前に離したら捨てる）。
+  const targetPress = useRef<{ pointer: number; y: number; lastY: number; drag: TargetDrag | null } | null>(null);
 
   /**
    * クリックした点の、出力の画像の中の割合（0〜1）。画像の外なら null。全体表示の画像（data-fit の canvas）の
@@ -560,6 +574,24 @@ function Stage() {
       if (p) void pickMaskColor(p.fx, p.fy);
       return;
     }
+    if (tool === "target") {
+      const p = pointToImage(e.clientX, e.clientY);
+      if (!p) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const t = { pointer: e.pointerId, y: e.clientY, lastY: e.clientY, drag: null as TargetDrag | null };
+      targetPress.current = t;
+      void beginTargetDrag(p.fx, p.fy).then((drag) => {
+        if (targetPress.current !== t) return;
+        if (drag === null) {
+          targetPress.current = null;
+          return;
+        }
+        t.drag = drag;
+        // 対象が決まるまでに動かした分を反映する。
+        if (t.lastY !== t.y) moveTargetDrag(drag, t.y - t.lastY);
+      });
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     press.current = {
       x: e.clientX,
@@ -571,6 +603,12 @@ function Stage() {
     };
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const t = targetPress.current;
+    if (t && t.pointer === e.pointerId) {
+      t.lastY = e.clientY;
+      if (t.drag) moveTargetDrag(t.drag, t.y - e.clientY);
+      return;
+    }
     const p = press.current;
     if (!p || p.pointer !== e.pointerId) return;
     const dx = e.clientX - p.x;
@@ -586,6 +624,12 @@ function Stage() {
     }
   };
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const t = targetPress.current;
+    if (t && t.pointer === e.pointerId) {
+      targetPress.current = null;
+      if (t.drag) endTargetDrag();
+      return;
+    }
     const p = press.current;
     if (!p || p.pointer !== e.pointerId) return;
     press.current = null;
@@ -639,13 +683,19 @@ function Stage() {
 
   const classes = ["dv-stage"];
   if (tool === "wb" || tool === "mask_color") classes.push("tool-wb");
+  else if (tool === "target") classes.push("tool-target");
   else if (tool === "brush" || tool === "retouch") classes.push("tool-brush");
   else if (zoomed) classes.push(panning ? "panning" : "zoomed");
   else if (canZoom && !crop) classes.push("can-zoom");
 
   let hint: string | null = null;
   if (tool === "wb") hint = "スポイト: 中立（灰色）にしたい点をクリック（Esc で取り消し）";
-  else if (tool === "mask_color") hint = "色域: 選びたい色の点をクリック（Esc で取り消し）";
+  else if (tool === "mask_color")
+    hint =
+      pickTarget?.kind === "point_color"
+        ? "ポイントカラー: 動かしたい色の点をクリック（Esc で取り消し）"
+        : "色域: 選びたい色の点をクリック（Esc で取り消し）";
+  else if (tool === "target" && targetKind) hint = targetHint(targetKind);
   else if (tool === "brush")
     hint = `ブラシ${brush.erase ? "（消しゴム）" : ""}: ドラッグで描く。Alt を押しながらで${brush.erase ? "描く" : "消す"}・[ ] で大きさ・O で赤の表示・Esc で終わる`;
   else if (tool === "retouch")
@@ -778,6 +828,26 @@ function Stage() {
   );
 }
 
+/**
+ * スマートプレビュー（PRV-05）で現像している間の知らせ（元のファイルが見つからないとき。コアの
+ * SourceInfo.smart_preview）。センサー処理の設定は作ったときの値のまま表示されることを伝える。
+ */
+function SmartPreviewNotice() {
+  const on = useDevelop((s) => s.state?.source.smart_preview === true);
+  if (!on) return null;
+  return (
+    <div className="dv-banner dv-banner-info" role="status">
+      <div>
+        <div>スマートプレビューで現像しています（元のファイルが見つかりません）。</div>
+        <div className="hint">
+          ホワイトバランス・ノイズ軽減・カメラプロファイルなどは、作ったときの値のまま表示します（変えた値は保存され、
+          元のファイルがつながると反映されます）。等倍の表示は拡大です。書き出しには元のファイルが要ります。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 描画・操作の失敗の知らせ（写真は開いたまま）。 */
 function OperationError() {
   const error = useDevelop((s) => (s.state ? s.error : null));
@@ -896,6 +966,7 @@ function useDevelopKeys(enabled: boolean) {
         e.stopPropagation();
         if (s.crop) void cancelCrop();
         else if (s.tool === "wb") cancelWbTool();
+        else if (s.tool === "target") cancelTargetTool();
         else if (s.tool === "brush" || s.tool === "mask_color") cancelMaskTool();
         else if (s.tool === "retouch") cancelRetouchTool();
         else if (s.zoom) setZoom(null);
@@ -974,7 +1045,11 @@ export function DevelopView() {
   return (
     <div className="dv-root">
       <OperationError />
-      <Stage />
+      <SmartPreviewNotice />
+      <div className="dv-main">
+        <ReferencePane />
+        <Stage />
+      </div>
       <CompareBar />
     </div>
   );
@@ -1011,6 +1086,53 @@ function chooseBefore(source: BeforeSource): void {
 }
 
 /**
+ * 参照ビュー（DEV-40）: 参照の写真の標準プレビューを、現像中の写真の左に並べて出す（表示だけ）。参照がなければ
+ * 何も出さない。
+ */
+function ReferencePane() {
+  const reference = useDevelopView((s) => s.reference);
+  const [failed, setFailed] = useState<string | null>(null);
+  // サムネイル・標準プレビューを作り終えた知らせ（thumbnail_updated）で描き直す。
+  useApp((s) => s.thumbRevsVersion);
+  if (reference === null) return null;
+  // 標準プレビューがまだない写真は 404 になり、コアが作る処理を予約する。作り終えた知らせが来たら、新しい rev で
+  // 読み直す（rev が同じでも、知らせの印 seq が変わるので読み直す）。
+  const url = previewUrl(reference.id, thumbRevs.get(reference.id) ?? reference.rev);
+  const attempt = `${url}#${thumbRevs.seqOf(reference.id)}`;
+  return (
+    <div className="dv-reference" aria-label="参照の写真">
+      {failed === attempt ? (
+        <div className="dv-reference-empty">
+          参照の写真のプレビューを読めません（作っている途中か、写真が見つかりません。できたら表示します）
+        </div>
+      ) : (
+        <img
+          key={attempt}
+          src={url}
+          alt={reference.name ?? "参照の写真"}
+          draggable={false}
+          onError={() => setFailed(attempt)}
+        />
+      )}
+      <div className="dv-pane-label" style={{ left: "50%", maxWidth: "90%" }}>
+        {reference.name ? `参照（${reference.name}）` : "参照"}
+      </div>
+    </div>
+  );
+}
+
+/** 現像中の写真を参照にする（ツールバーのボタン。その後、別の写真を選んで現像する）。 */
+function useCurrentAsReference(): () => void {
+  return () => {
+    const id = developStore.get().variantId;
+    if (id === null) return;
+    const item = searchCache.getLoadedById(id);
+    setReference({ id, rev: item?.thumb_rev ?? null, name: item?.file_name ?? null });
+    actions.notify("info", "この写真を参照にしました。フィルムストリップで別の写真を選ぶと、並べて見比べられます");
+  };
+}
+
+/**
  * 中央の下のツールバー: ビフォー / アフターの表示の形（アフター・ビフォー・左右・分割）と、ビフォーの出どころ
  * （取り込んだ直後に戻す・アフターの設定をビフォーにコピー）、撮影情報の表示（I）。
  */
@@ -1020,6 +1142,9 @@ function CompareBar() {
   const before = useDevelop((s) => s.before);
   const hasState = useDevelop((s) => s.state !== null);
   const infoMode = useInfo((s) => s.mode);
+  const reference = useDevelopView((s) => s.reference);
+  const variantId = useDevelop((s) => s.variantId);
+  const referToCurrent = useCurrentAsReference();
   return (
     <div className="dv-bar" role="toolbar" aria-label="ビフォー / アフター">
       <span className="dv-bar-label">表示</span>
@@ -1062,6 +1187,20 @@ function CompareBar() {
         </>
       )}
       <span className="dv-bar-grow" />
+      <button
+        type="button"
+        className="btn small"
+        disabled={variantId === null || reference?.id === variantId}
+        title="この写真を参照にする（別の写真を現像するときに、左に並べて見比べる）"
+        onClick={referToCurrent}
+      >
+        参照に設定
+      </button>
+      {reference !== null && (
+        <button type="button" className="btn small" title="参照ビューを閉じる" onClick={clearReference}>
+          参照を閉じる
+        </button>
+      )}
       <button
         type="button"
         className="btn small"

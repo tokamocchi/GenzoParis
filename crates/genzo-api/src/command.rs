@@ -177,6 +177,43 @@ pub enum Command {
         /// variant。
         variant_ids: Vec<VariantId>,
     },
+    /// XMP サイドカーを元のファイルの隣に書く（FILE-06。[`crate::Core::write_xmp_sidecars`]）。
+    /// → [`Response::SidecarsWritten`]
+    WriteXmpSidecars {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+        /// 既にあるサイドカーを置き換える（元のものは `.xmp.bak` に残す。省略時は飛ばす）。
+        #[serde(default)]
+        overwrite: bool,
+    },
+    /// XMP サイドカーを読んでカタログに入れる（FILE-06。[`crate::Core::read_xmp_sidecars`]）。
+    /// → [`Response::SidecarsRead`]
+    ReadXmpSidecars {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
+    /// 写真を外部エディタ用の 16bit TIFF に書き出して取り込む（FILE-05。[`crate::Core::prepare_external_edit`]。
+    /// 書き出しと取り込みが終わるまで待つ）。→ [`Response::ExternalEditReady`]
+    PrepareExternalEdit {
+        /// variant。
+        variant_id: VariantId,
+    },
+    /// スマートプレビューを作る（PRV-05。[`crate::Core::build_smart_previews`]。終わるまで待つ）。
+    /// → [`Response::SmartPreviewsBuilt`]
+    BuildSmartPreviews {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
+    /// スマートプレビューがあるか（[`crate::Core::smart_preview_status`]）。→ [`Response::SmartPreviewStatus`]
+    SmartPreviewStatus {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
+    /// スマートプレビューを消す（[`crate::Core::discard_smart_previews`]）。→ [`Response::Updated`]
+    DiscardSmartPreviews {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
     /// 条件に合う写真の数（表示中の検索結果は変えない。スマートコレクションの条件の編集中の件数など）。
     /// → [`Response::Count`]
     Count {
@@ -701,6 +738,9 @@ pub enum Command {
         /// 貼り付け先の処理バージョンの扱い（省略時は変えない。DATA-09）。
         #[serde(default)]
         process_version: PasteVersion,
+        /// 自動同期（DEV-39）による貼り付けか（履歴の名前を「自動同期」にする。省略時は false）。
+        #[serde(default)]
+        auto_sync: bool,
     },
     /// 仮想コピーを作る。→ [`Response::VariantCreated`]
     CreateVirtualCopy {
@@ -1397,6 +1437,19 @@ pub enum Response {
     },
     /// ファイルの状態の確認の結果。
     FileCheck(FileCheckReport),
+    /// XMP サイドカーの書き出しの結果（[`Command::WriteXmpSidecars`]）。
+    SidecarsWritten(crate::SidecarWriteReport),
+    /// XMP サイドカーの読み込みの結果（[`Command::ReadXmpSidecars`]）。
+    SidecarsRead(crate::SidecarReadReport),
+    /// スマートプレビューを作った結果（[`Command::BuildSmartPreviews`]）。
+    SmartPreviewsBuilt(crate::SmartPreviewBuildReport),
+    /// スマートプレビューの状態（[`Command::SmartPreviewStatus`]）。
+    SmartPreviewStatus {
+        /// 写真ごとの状態。
+        items: Vec<crate::SmartPreviewStatus>,
+    },
+    /// 外部エディタ用に作った写真（[`Command::PrepareExternalEdit`]）。
+    ExternalEditReady(crate::ExternalEdit),
     /// 写真の数。
     Count {
         /// 数。
@@ -1777,6 +1830,25 @@ impl Core {
                 folders: self.folders()?,
             },
             C::CheckFiles { variant_ids } => R::FileCheck(self.check_files(&variant_ids)?),
+            C::WriteXmpSidecars {
+                variant_ids,
+                overwrite,
+            } => R::SidecarsWritten(self.write_xmp_sidecars(&variant_ids, overwrite)?),
+            C::ReadXmpSidecars { variant_ids } => {
+                R::SidecarsRead(self.read_xmp_sidecars(&variant_ids)?)
+            }
+            C::BuildSmartPreviews { variant_ids } => {
+                R::SmartPreviewsBuilt(self.build_smart_previews(&variant_ids)?)
+            }
+            C::SmartPreviewStatus { variant_ids } => R::SmartPreviewStatus {
+                items: self.smart_preview_status(&variant_ids)?,
+            },
+            C::DiscardSmartPreviews { variant_ids } => R::Updated {
+                count: self.discard_smart_previews(&variant_ids)?,
+            },
+            C::PrepareExternalEdit { variant_id } => {
+                R::ExternalEditReady(self.prepare_external_edit(variant_id)?)
+            }
             C::Count { filter } => R::Count {
                 count: self.count(&filter)?,
             },
@@ -2100,12 +2172,17 @@ impl Core {
                 targets,
                 groups,
                 process_version,
+                auto_sync,
             } => R::Pasted(self.paste_settings_with(
                 &settings,
                 &targets,
                 groups,
                 process_version,
-                crate::develop::HISTORY_LABEL_PASTE,
+                if auto_sync {
+                    crate::develop::HISTORY_LABEL_AUTO_SYNC
+                } else {
+                    crate::develop::HISTORY_LABEL_PASTE
+                },
             )?),
             C::CreateVirtualCopy { variant_id, name } => R::VariantCreated {
                 variant_id: self.create_virtual_copy(variant_id, name.as_deref())?,
@@ -3277,6 +3354,7 @@ mod tests {
                 targets: vec![VariantId::new(1)],
                 groups: SettingGroups::default(),
                 process_version: PasteVersion::Upgrade,
+                auto_sync: false,
             },
             Command::UpgradeProcessVersions {
                 variant_ids: vec![VariantId::new(1), VariantId::new(2)],

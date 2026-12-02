@@ -42,12 +42,13 @@ use super::control::{RenderControl, check_cancelled};
 use super::{
     Engine, OutputTarget, PhotoSource, blit, gather_mirror_from, plan_with_guide, run_scene_stages,
 };
+use crate::border::mirror_index;
 use crate::contract::ColorContract;
 use crate::coords::{CoordinateFrames, SensorGrid};
 use crate::error::{PipelineError, Result};
 use crate::finish::geometry::{GeometryPlan, OUTSIDE_IMAGE_FILL};
 use crate::finish::{FinishPlan, UnimplementedSetting, finish_context, unimplemented_settings};
-use crate::image::{ImageTile, RgbImage, Roi};
+use crate::image::{ImageTile, RgbImage, Roi, checked_len};
 use crate::profile::ProfileResources;
 use crate::resample::{AreaWeights, downscale_column_row};
 use crate::retouch::{PreparedRetouch, RetouchPlan};
@@ -343,6 +344,12 @@ impl FullResolutionJob {
                 let n = t.image.sanitize();
                 Ok((t, n))
             }
+            // スマートプレビュー: 縮小した画像を S の格子（フル解像度）へ拡大して取り出す。
+            (SourceImage::Reduced(a1), None) => {
+                let mut t = upsample_reduced(a1, roi)?;
+                let n = t.image.sanitize();
+                Ok((t, n))
+            }
             _ => unreachable!("RAW のときだけセンサー処理の設定を持つ（作るときに決まる）"),
         }
     }
@@ -584,6 +591,48 @@ fn accumulate_columns(wx: &AreaWeights, x0: u32, src: &[[f32; 3]], acc: &mut [[f
     }
 }
 
+/// 縮小した段階 A1 の画像（[`SourceImage::Reduced`]）から、S の格子（フル解像度）の範囲 `roi` を双線形補間で
+/// 取り出す（画像の外にはみ出した部分は鏡映。画像が覆う範囲（`sensor_extent`）の外は端の値）。
+fn upsample_reduced(a1: &crate::sensor::A1Image, roi: Roi) -> Result<ImageTile> {
+    let (sw, sh) = a1.sensor_size;
+    let (iw, ih) = a1.image.dimensions();
+    let (kx, ky) = (
+        f64::from(iw) / a1.sensor_extent.0,
+        f64::from(ih) / a1.sensor_extent.1,
+    );
+    // 出力の画素 → 縮小した画像の 2 つの添字と重み。
+    let taps = |start: i32, count: u32, size: u32, n: u32, k: f64| -> Vec<(usize, usize, f32)> {
+        (0..count)
+            .map(|i| {
+                let s = mirror_index(i64::from(start) + i64::from(i), size);
+                let u = ((f64::from(s) + 0.5) * k - 0.5).clamp(0.0, f64::from(n - 1));
+                let i0 = u.floor() as usize;
+                let i1 = (i0 + 1).min(n as usize - 1);
+                (i0, i1, (u - i0 as f64) as f32)
+            })
+            .collect()
+    };
+    let xs = taps(roi.x, roi.width, sw, iw, kx);
+    let ys = taps(roi.y, roi.height, sh, ih, ky);
+    let mut data = Vec::with_capacity(checked_len(roi.width, roi.height)?);
+    for &(y0, y1, fy) in &ys {
+        let (r0, r1) = (a1.image.row(y0 as u32), a1.image.row(y1 as u32));
+        data.extend(xs.iter().map(|&(x0, x1, fx)| {
+            let mut out = [0.0f32; 3];
+            for (c, o) in out.iter_mut().enumerate() {
+                let top = r0[x0][c] + (r0[x1][c] - r0[x0][c]) * fx;
+                let bottom = r1[x0][c] + (r1[x1][c] - r1[x0][c]) * fx;
+                *o = top + (bottom - top) * fy;
+            }
+            out
+        }));
+    }
+    ImageTile::from_image(
+        roi,
+        RgbImage::from_vec(roi.width, roi.height, a1.image.contract(), data)?,
+    )
+}
+
 impl Engine {
     /// フル解像度の処理（等倍表示・書き出し）を準備する。
     ///
@@ -706,6 +755,19 @@ impl Engine {
                     frames,
                     SensorGrid::full_resolution(&frames),
                     crate::sensor::working_sensor_warnings(settings)?,
+                )
+            }
+            // スマートプレビュー（PRV-05）: センサー処理は済んでいる。ステージ 9 の入力の格子は、元の写真と同じ
+            // S のフル解像度にする（出力の寸法・座標を元の写真と同じにするため。画素は `upsample_reduced` で
+            // 縮小した画像から拡大する。細部は増えない）。
+            SourceImage::Reduced(a1) => {
+                ProcessVersion::from_u32(settings.process_version)?;
+                let frames = a1.frames();
+                (
+                    None,
+                    frames,
+                    SensorGrid::full_resolution(&frames),
+                    a1.warnings.clone(),
                 )
             }
         })

@@ -81,6 +81,10 @@ import type {
   MetadataSummary,
   NamePreview,
   PasteReport,
+  ExternalEdit,
+  SmartPreviewBuildReport,
+  SidecarReadReport,
+  SidecarWriteReport,
   PasteVersion,
   PickedMaskColor,
   Transform,
@@ -578,13 +582,34 @@ export const pasteSettings = async (
   targets: VariantId[],
   groups: SettingGroups,
   processVersion: PasteVersion = "keep",
+  autoSync = false,
 ): Promise<PasteReport> =>
   strip(
     await execute(
-      { type: "paste_settings", settings, targets, groups, process_version: processVersion },
+      autoSync
+        ? { type: "paste_settings", settings, targets, groups, process_version: processVersion, auto_sync: true }
+        : { type: "paste_settings", settings, targets, groups, process_version: processVersion },
       "pasted",
     ),
   );
+/** XMP サイドカーを元のファイルの隣に書く（FILE-06。overwrite なら、既にあるものを .xmp.bak に残して置き換える）。 */
+export const writeXmpSidecars = async (variant_ids: VariantId[], overwrite: boolean): Promise<SidecarWriteReport> =>
+  strip(await execute({ type: "write_xmp_sidecars", variant_ids, overwrite }, "sidecars_written"));
+/** XMP サイドカーを読んで、書かれている項目をカタログに入れる（FILE-06）。 */
+export const readXmpSidecars = async (variant_ids: VariantId[]): Promise<SidecarReadReport> =>
+  strip(await execute({ type: "read_xmp_sidecars", variant_ids }, "sidecars_read"));
+/** スマートプレビュー（PRV-05）を作る（終わるまで待つ。進み具合を見せるなら 1 枚ずつ呼ぶ）。 */
+export const buildSmartPreviews = async (variant_ids: VariantId[]): Promise<SmartPreviewBuildReport> =>
+  strip(await execute({ type: "build_smart_previews", variant_ids }, "smart_previews_built"));
+/** スマートプレビューがあるか（写真ごと）。 */
+export const smartPreviewStatus = async (variant_ids: VariantId[]) =>
+  (await execute({ type: "smart_preview_status", variant_ids }, "smart_preview_status")).items;
+/** スマートプレビューを消す（消した数）。 */
+export const discardSmartPreviews = async (variant_ids: VariantId[]) =>
+  (await execute({ type: "discard_smart_previews", variant_ids }, "updated")).count;
+/** 写真を外部エディタ用の 16bit TIFF に書き出して取り込む（FILE-05。終わるまで待つ）。 */
+export const prepareExternalEdit = async (variant_id: VariantId): Promise<ExternalEdit> =>
+  strip(await execute({ type: "prepare_external_edit", variant_id }, "external_edit_ready"));
 /** 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。すでに最新の写真・動画は飛ばす）。更新した数。 */
 export const upgradeProcessVersions = async (variant_ids: VariantId[]) =>
   (await execute({ type: "upgrade_process_versions", variant_ids }, "updated")).count;

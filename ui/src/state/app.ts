@@ -73,6 +73,12 @@ export type DialogState =
   | { kind: "paste_settings"; targets: VariantId[] }
   // 処理バージョンをまとめて最新に更新する（DATA-09。写真の右クリックのメニュー）。
   | { kind: "upgrade_process"; targets: VariantId[] }
+  // XMP サイドカーの書き出し・読み込み（FILE-06。写真の右クリックのメニュー）。
+  | { kind: "xmp_sidecar"; mode: "write" | "read"; targets: VariantId[] }
+  // 外部エディタで編集（FILE-05。16bit TIFF を作って取り込み、OS の既定のアプリで開く）。
+  | { kind: "external_edit"; variantId: VariantId }
+  // スマートプレビュー（PRV-05）を作る・消す。
+  | { kind: "smart_preview"; mode: "build" | "discard"; targets: VariantId[] }
   // 選んだ写真にまとめて自動補正を当てる（DEV-32。写真の右クリックのメニュー）。
   | { kind: "auto_tone"; targets: VariantId[] }
   | { kind: "settings"; tab?: "general" | "view" | "catalog" | "backup" | "about" }
@@ -1337,6 +1343,23 @@ function installEventHandlers(): void {
  */
 let catalogSession = 0;
 
+const catalogChangeListeners = new Set<() => void>();
+
+/**
+ * カタログを開いた・閉じたときに呼ぶ関数を登録する（catalogSession が増えるたび）。variant の ID はカタログの
+ * 中だけの番号なので、前のカタログの写真を指す状態（自動同期の送り待ち・参照の写真など）を捨てるのに使う。
+ */
+export function onCatalogChanged(listener: () => void): () => void {
+  catalogChangeListeners.add(listener);
+  return () => catalogChangeListeners.delete(listener);
+}
+
+/** catalogSession を進めて、登録された関数を呼ぶ。 */
+function nextCatalogSession(): void {
+  catalogSession++;
+  for (const l of catalogChangeListeners) l();
+}
+
 /** 前のカタログの、待たせている読み直しとサムネイルの rev を捨てる（カタログを開いた・閉じたとき）。 */
 function forgetCatalogState(): void {
   attendedJobs.clear();
@@ -1352,7 +1375,7 @@ function forgetCatalogState(): void {
 
 /** カタログを開いた後の状態にする。 */
 async function catalogOpened(status: CatalogStatus): Promise<void> {
-  catalogSession++;
+  nextCatalogSession();
   // 新しく開いたコアの検索の世代は 1 から数え直すので、前のカタログの世代を残さない（残すと、新しい
   // カタログの search_updated を古いものとして捨てる）。
   forgetCatalogState();
@@ -1388,7 +1411,7 @@ async function catalogOpened(status: CatalogStatus): Promise<void> {
  */
 function catalogClosed(): void {
   // 待ちを返す前に増やす（返された待ちの続きが、閉じたことを分かるように）。
-  catalogSession++;
+  nextCatalogSession();
   forgetCatalogState();
   searchCache.reset(0, 0);
   const jobs = appStore.get().jobs;

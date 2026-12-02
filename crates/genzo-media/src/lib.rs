@@ -81,6 +81,7 @@ pub mod tiff_io;
 pub mod video;
 pub mod video_proxy;
 pub mod watermark;
+pub mod xmp_sidecar;
 pub mod xmp_write;
 
 // 他の crate の結合テスト（機能フラグ `test-support`）と、この crate のテストが使う（テストのフォント）。
@@ -116,5 +117,8 @@ pub use video::{
 pub use video_proxy::{
     PROXY_FORMAT_VERSION, PROXY_LONG_EDGE, ProxyEncoder, default_proxy_threads, pick_proxy_encoder,
     verify_proxy,
+};
+pub use xmp_sidecar::{
+    MAX_SIDECAR_BYTES, SIDECAR_EXTENSION, SidecarData, parse_sidecar, sidecar_packet, sidecar_path,
 };
 pub use xmp_write::xmp_packet;

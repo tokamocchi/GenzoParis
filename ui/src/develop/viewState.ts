@@ -40,7 +40,7 @@ import type {
   UprightMode,
   VariantId,
 } from "../api/types";
-import { actions } from "../state/app";
+import { actions, onCatalogChanged } from "../state/app";
 import { applySettings, developStore, endDrag, enqueue, refreshFrame, setBeforeSource } from "../state/develop";
 import { cancelRegionRender } from "../state/region";
 import { createStore, useStore } from "../state/store";
@@ -90,9 +90,21 @@ import {
   withAutoTone,
   withUprightTransform,
 } from "./settingsLogic";
+import { addPointColor, pointColorFromPick } from "./colorExtrasLogic";
+import {
+  TARGET_PX_TO_VALUE,
+  type TargetKind,
+  type TargetPick,
+  applyTarget,
+  bandWeights,
+  labHueDeg,
+  pixelLuma,
+  regionOfLuma,
+  sameTargetKind,
+} from "./targetLogic";
 import { clamp01 } from "./zoomMath";
 
-export type DevelopTool = "none" | "wb" | "crop" | "brush" | "mask_color" | "retouch";
+export type DevelopTool = "none" | "wb" | "crop" | "brush" | "mask_color" | "retouch" | "target";
 
 /**
  * 色域のスポイトで選んだ色の入れ先（new_mask: 新しいマスク、new_component: マスク `mask` に新しい部品、
@@ -101,7 +113,9 @@ export type DevelopTool = "none" | "wb" | "crop" | "brush" | "mask_color" | "ret
 export type MaskPickTarget =
   | { kind: "new_mask" }
   | { kind: "new_component"; mask: number }
-  | { kind: "add_sample"; mask: number; component: number };
+  | { kind: "add_sample"; mask: number; component: number }
+  /** ポイントカラー（DEV-36）の見本を足す（マスクではなく、写真全体の色の調整）。 */
+  | { kind: "point_color" };
 
 /**
  * AI マスク（DEV-20）の計算の結果の入れ先（new_mask: 新しいマスク、new_component: マスク `mask` に新しい部品、
@@ -157,6 +171,10 @@ export interface DevelopViewState {
   brush: BrushOptions;
   /** 色域のスポイトの入れ先（tool が mask_color の間）。 */
   pickTarget: MaskPickTarget | null;
+  /** ターゲット調整ツール（DEV-38）が動かすもの（tool が target の間）。 */
+  targetKind: TargetKind | null;
+  /** 参照ビュー（DEV-40）: 現像中の写真の左に並べて見る、別の写真（null は出さない）。 */
+  reference: ReferencePhoto | null;
   /** AI マスクの推論の仕組みの状態（null はまだ聞いていない）。 */
   aiStatus: AiMaskUiStatus | null;
   /** AI マスクを計算している間（ボタンを無効にする）。 */
@@ -181,6 +199,8 @@ export interface DevelopViewState {
 
 export const viewStore = createStore<DevelopViewState>({
   tool: "none",
+  targetKind: null,
+  reference: null,
   showClipping: false,
   zoom: null,
   crop: null,
@@ -228,7 +248,13 @@ export function setCompareMode(mode: CompareMode): void {
   const s = viewStore.get();
   if (mode !== "off") {
     if (s.crop) void cancelCrop();
-    if (s.tool === "wb" || s.tool === "brush" || s.tool === "mask_color" || s.tool === "retouch") {
+    if (
+      s.tool === "wb" ||
+      s.tool === "brush" ||
+      s.tool === "mask_color" ||
+      s.tool === "retouch" ||
+      s.tool === "target"
+    ) {
       viewStore.set({ tool: "none", pickTarget: null });
     }
   }
@@ -824,6 +850,135 @@ export function startMaskColorPick(target: MaskPickTarget): void {
   viewStore.set({ tool: "mask_color", compare: "off", pickTarget: target, spotIndex: null });
 }
 
+// ---------------------------------------------------------------------------
+// 参照ビュー（DEV-40）
+// ---------------------------------------------------------------------------
+
+/** 参照の写真（標準プレビューを出す。`rev` はプレビューの版: 分からなければ null）。 */
+export interface ReferencePhoto {
+  id: VariantId;
+  rev: string | null;
+  name: string | null;
+}
+
+/**
+ * 写真を参照にする（現像中の写真の左に並べて出す。色や明るさを合わせるときの見本）。参照は写真を切り替えても
+ * 残る（別の写真を現像しながら見比べる）。現像の結果には関わらない（表示だけ）。
+ */
+export function setReference(photo: ReferencePhoto): void {
+  viewStore.set({ reference: photo });
+}
+
+/** 参照ビューを閉じる。 */
+export function clearReference(): void {
+  if (viewStore.get().reference !== null) viewStore.set({ reference: null });
+}
+
+// カタログを開いた・閉じたら参照を外す（写真の ID はカタログの中だけの番号なので、別のカタログの同じ番号の
+// 写真を、前の写真の名前で出さない）。
+onCatalogChanged(clearReference);
+
+// ---------------------------------------------------------------------------
+// ターゲット調整ツール（DEV-38）
+// ---------------------------------------------------------------------------
+
+/** ターゲット調整ツールのドラッグ（押した点から決めた対象と、押したときの設定）。 */
+export interface TargetDrag {
+  variantId: number;
+  kind: TargetKind;
+  pick: TargetPick;
+  base: DevelopSettings;
+}
+
+/**
+ * ターゲット調整ツールを使い始める・やめる（同じ対象でもう一度押すとやめる。別の対象なら対象を切り替える）。
+ * ほかの道具は終える。切り抜きの編集中は使えない。カラーミキサー・白黒ミキサーは処理バージョン 2 から。
+ */
+export function toggleTargetTool(kind: TargetKind): void {
+  const s = viewStore.get();
+  if (s.tool === "target" && sameTargetKind(s.targetKind, kind)) {
+    viewStore.set({ tool: "none", targetKind: null });
+    return;
+  }
+  if (s.crop || s.tool === "crop") return;
+  const d = developStore.get();
+  if (!d.state || !d.settings) return;
+  if (kind.kind !== "curve" && d.settings.process_version < 2) {
+    actions.notify(
+      "info",
+      `この写真の処理バージョン（${d.settings.process_version}）では、カラーミキサー・白黒は使われません（処理バージョンを更新すると使えます）`,
+    );
+    return;
+  }
+  viewStore.set({ tool: "target", targetKind: kind, compare: "off", pickTarget: null, spotIndex: null });
+}
+
+/** ターゲット調整ツールを使っている間に、対象を変える（カラーミキサーのタブを切り替えたときなど）。 */
+export function retargetTool(kind: TargetKind): void {
+  const s = viewStore.get();
+  if (s.tool !== "target" || s.targetKind === null || s.targetKind.kind === "curve" || kind.kind === "curve") return;
+  if (!sameTargetKind(s.targetKind, kind)) viewStore.set({ targetKind: kind });
+}
+
+/** ターゲット調整ツールをやめる（Esc）。 */
+export function cancelTargetTool(): void {
+  if (viewStore.get().tool === "target") viewStore.set({ tool: "none", targetKind: null });
+}
+
+/**
+ * ターゲット調整ツールのドラッグを始める: 表示中のプレビューの点（各軸 0〜1）から、動かす対象を決める。
+ * - トーンカーブ: 表示しているプレビューの画素の明るさで、パラメトリックの領域を決める（コアには聞かない）。
+ * - カラーミキサー・白黒ミキサー: 点の色（色域のスポイトと同じ。露光量の前の色）の色相で、帯と重みを決める。
+ * 対象を決められなければ null（色のない点・画像の外の点など。理由を知らせる）。
+ */
+export async function beginTargetDrag(x: number, y: number): Promise<TargetDrag | null> {
+  const d = developStore.get();
+  const id = d.variantId;
+  const kind = viewStore.get().targetKind;
+  if (id === null || !d.state || !d.settings || !d.frame || kind === null) return null;
+  if (kind.kind === "curve") {
+    const luma = pixelLuma(d.frame, x, y);
+    if (luma === null) return null;
+    return { variantId: id, kind, pick: { kind: "region", region: regionOfLuma(luma) }, base: d.settings };
+  }
+  const uncropped = d.frame.header.uncropped ?? false;
+  let out: TargetDrag | null = null;
+  await enqueue(async () => {
+    try {
+      const pick = await core.maskColorAt(id, clamp01(x), clamp01(y), uncropped);
+      const cur = developStore.get();
+      if (cur.variantId !== id || !cur.settings) return;
+      const hue = labHueDeg(pick.lab);
+      if (hue === null) {
+        actions.notify("info", "色のない（灰色の）点では、どの色を動かすか決められません");
+        return;
+      }
+      out = { variantId: id, kind, pick: { kind: "bands", bands: bandWeights(hue) }, base: cur.settings };
+    } catch (e) {
+      actions.reportError(e, "ターゲット調整の点の色を求められません");
+    }
+  });
+  return out;
+}
+
+/** ターゲット調整ツールのドラッグ: 押した点から上へ `upPx`（CSS の px。下なら負）動かした値にする。 */
+export function moveTargetDrag(drag: TargetDrag, upPx: number): void {
+  const d = developStore.get();
+  if (d.variantId !== drag.variantId || !d.settings) return;
+  const next = applyTarget(drag.base, drag.kind, drag.pick, upPx * TARGET_PX_TO_VALUE);
+  if (JSON.stringify(next) !== JSON.stringify(d.settings)) applySettings(next, true);
+}
+
+/** ターゲット調整ツールのドラッグを終える（履歴に 1 つの変更として残す）。 */
+export function endTargetDrag(): void {
+  endDrag();
+}
+
+/** ポイントカラーの見本をスポイトで選び始める（もう一度押すとやめる。色域のスポイトと同じ道具）。 */
+export function startPointColorPick(): void {
+  startMaskColorPick({ kind: "point_color" });
+}
+
 /**
  * 色域のスポイト: 表示中のプレビューの点（各軸 0〜1）の色をコアに求め、入れ先に見本の色として足す（新しいマスク・
  * 新しい部品・見本の追加）。道具は終える。点が画像の外（回転で外になった四隅など）ならコアのエラーを知らせる。
@@ -841,7 +996,15 @@ export async function pickMaskColor(x: number, y: number): Promise<void> {
       const cur = developStore.get();
       if (cur.variantId !== id || !cur.settings) return;
       const s = cur.settings;
-      if (target.kind === "new_mask") {
+      if (target.kind === "point_color") {
+        const point = pointColorFromPick(pick);
+        if (point === null) {
+          actions.reportError(new Error("色のない（灰色の）点は見本にできません"), "ポイントカラーの見本を足せません");
+          return;
+        }
+        const next = addPointColor(s, point);
+        if (next !== s) applySettings(next, false);
+      } else if (target.kind === "new_mask") {
         addMaskWith(s, newMask(newColorShape(pick)), false);
       } else if (target.kind === "new_component") {
         const next = addComponent(s, target.mask, newComponent(newColorShape(pick)));

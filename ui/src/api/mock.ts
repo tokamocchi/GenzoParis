@@ -289,6 +289,15 @@ export function mockColorParams(): ColorParams {
     mixer: bands(() => ({ hue: 0, saturation: 0, luminance: 0 })),
     grading: { shadows: wheel(), midtones: wheel(), highlights: wheel(), global: wheel(), blending: 50, balance: 0 },
     black_white: { enabled: false, mix: bands(() => 0) },
+    calibration: {
+      shadow_tint: 0,
+      red_hue: 0,
+      red_saturation: 0,
+      green_hue: 0,
+      green_saturation: 0,
+      blue_hue: 0,
+      blue_saturation: 0,
+    },
   };
 }
 
@@ -322,6 +331,14 @@ export function mockDevelopSettings(over: Partial<DevelopSettings> = {}): Develo
       vignetting_midpoint: 50,
       ca_red_cyan: 0,
       ca_blue_yellow: 0,
+      defringe: {
+        purple_amount: 0,
+        purple_hue_min: 250,
+        purple_hue_max: 320,
+        green_amount: 0,
+        green_hue_min: 90,
+        green_hue_max: 170,
+      },
     },
     transform: { vertical: 0, horizontal: 0, aspect: 0, scale: 100, offset_x: 0, offset_y: 0 },
     detail: {

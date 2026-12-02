@@ -696,7 +696,9 @@ fn export_once(
 fn source_metadata(source: &PhotoSource) -> genzo_model::PhotoMetadata {
     match &source.image {
         SourceImage::Raw(r) => r.metadata.clone(),
-        SourceImage::Working { .. } => genzo_model::PhotoMetadata::default(),
+        SourceImage::Working { .. } | SourceImage::Reduced(_) => {
+            genzo_model::PhotoMetadata::default()
+        }
     }
 }
 

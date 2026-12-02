@@ -267,6 +267,48 @@ export interface BlackWhite {
   mix: HueBands<number>;
 }
 
+/** カメラキャリブレーション（DEV-37。genzo-model の Calibration。どれも -100〜100。処理バージョン 2 から使える）。 */
+export interface Calibration {
+  /** シャドウの色かぶり補正（負で緑、正でマゼンタ）。 */
+  shadow_tint: number;
+  red_hue: number;
+  red_saturation: number;
+  green_hue: number;
+  green_saturation: number;
+  blue_hue: number;
+  blue_saturation: number;
+}
+
+/** ポイントカラー（DEV-36。genzo-model の PointColor。見本の色の近くだけを動かす。処理バージョン 2 から使える）。 */
+export interface PointColor {
+  /** 見本の色相（OKLCh の度。0〜360）。 */
+  hue: number;
+  /** 見本の彩度（OKLab の C を L で割った値。0〜2）。 */
+  chroma: number;
+  /** 色相・彩度・輝度の移動（-100〜100）。 */
+  hue_shift: number;
+  saturation_shift: number;
+  luminance_shift: number;
+  /** 効く色相・彩度の広さ（0〜100。既定 50）。 */
+  hue_range: number;
+  chroma_range: number;
+}
+
+/** ポイントカラーの見本の数の上限（genzo-model の MAX_POINT_COLORS）。 */
+export const MAX_POINT_COLORS = 8;
+
+/** フリンジ軽減（DEV-35。genzo-model の Defringe。色相は sRGB の色相環の度。処理バージョン 2 から使える）。 */
+export interface Defringe {
+  /** 紫のフリンジを消す量（0〜100）。 */
+  purple_amount: number;
+  purple_hue_min: number;
+  purple_hue_max: number;
+  /** 緑のフリンジを消す量（0〜100）。 */
+  green_amount: number;
+  green_hue_min: number;
+  green_hue_max: number;
+}
+
 export interface ColorParams {
   saturation: number;
   vibrance: number;
@@ -276,6 +318,8 @@ export interface ColorParams {
   grading: ColorGrading;
   /** 白黒（DEV-25。古いコアの応答では欠けうる）。 */
   black_white: BlackWhite;
+  /** カメラキャリブレーション（DEV-37。既定のときコアの応答では欠ける: fullColor でそろえる）。 */
+  calibration: Calibration;
 }
 
 /** 切り抜き（G の外接矩形の各軸の割合。0〜1）。 */
@@ -315,6 +359,8 @@ export interface LensCorrection {
   ca_red_cyan: number;
   /** 手動の倍率色収差の補正の青 / 黄（-100〜100）。 */
   ca_blue_yellow: number;
+  /** フリンジ軽減（DEV-35。既定のときコアの応答では欠ける: fullLens でそろえる）。 */
+  defringe: Defringe;
 }
 
 /**
@@ -542,6 +588,8 @@ export interface DevelopSettings {
   masks: LocalAdjustment[];
   /** スポット修正（DEV-21。処理バージョン 2 から使える。空ならコアは送らない）。 */
   retouch?: RetouchSpot[];
+  /** ポイントカラー（DEV-36。処理バージョン 2 から使える。空ならコアは送らない）。 */
+  point_colors?: PointColor[];
   render_deps: RenderDeps;
 }
 
@@ -864,6 +912,64 @@ export interface PasteReport {
   needs_upgrade: number;
   /** 除いた動画の数（現像プリセットの適用。設定の貼り付けでは 0。古いコアは送らない）。 */
   skipped_videos?: number;
+}
+
+/** スマートプレビュー（PRV-05）の状態（genzo-api の SmartPreviewStatus）。 */
+export interface SmartPreviewStatus {
+  variant_id: VariantId;
+  exists: boolean;
+  bytes: number;
+}
+
+/** スマートプレビューの処理で失敗した写真（genzo-api の SmartPreviewFailure）。 */
+export interface SmartPreviewFailure {
+  variant_id: VariantId;
+  name: string;
+  message: string;
+}
+
+/** スマートプレビューを作った結果（genzo-api の SmartPreviewBuildReport）。 */
+export interface SmartPreviewBuildReport {
+  built: number;
+  bytes: number;
+  skipped_videos: number;
+  failed: SmartPreviewFailure[];
+}
+
+/** 外部エディタ用に作った写真（FILE-05。genzo-api の ExternalEdit）。 */
+export interface ExternalEdit {
+  source_variant_id: VariantId;
+  /** 新しく取り込んだ写真（16bit TIFF）。 */
+  variant_id: VariantId;
+  file_name: string;
+  path: string;
+}
+
+/** XMP サイドカー（FILE-06）の処理で失敗した写真（genzo-api の SidecarFailure）。 */
+export interface SidecarFailure {
+  variant_id: VariantId;
+  name: string;
+  message: string;
+}
+
+/** XMP サイドカーの書き出しの結果（genzo-api の SidecarWriteReport）。 */
+export interface SidecarWriteReport {
+  written: number;
+  /** written のうち、既にあったものを置き換えた数（元のものは .xmp.bak）。 */
+  replaced: number;
+  skipped_existing: number;
+  skipped_offline: number;
+  failed: SidecarFailure[];
+}
+
+/** XMP サイドカーの読み込みの結果（genzo-api の SidecarReadReport）。 */
+export interface SidecarReadReport {
+  applied: number;
+  missing: number;
+  empty: number;
+  skipped_offline: number;
+  unknown_labels: number;
+  failed: SidecarFailure[];
 }
 
 // ---------------------------------------------------------------------------
@@ -1832,6 +1938,11 @@ export interface SourceInfo {
    * lens_correction_note）。もともと情報がない場合と区別して出す。読めた・なかった・RAW 以外・古いコアでは無い。
    */
   lens_correction_note?: string | null;
+  /**
+   * スマートプレビュー（PRV-05）を入力にしているか（元のファイルが見つからないとき）。センサー処理の設定（WB・
+   * ノイズ軽減など）は作ったときの値のまま表示される。古いコアでは無い。
+   */
+  smart_preview?: boolean;
   /** 機種（メーカーと機種の名前。RAW だけ。カメラプロファイルの UniqueCameraModel と比べる。DEV-17）。 */
   camera?: string | null;
 }
@@ -2384,6 +2495,12 @@ export type Command =
   | { type: "folders" }
   | { type: "facets" }
   | { type: "check_files"; variant_ids: VariantId[] }
+  | { type: "write_xmp_sidecars"; variant_ids: VariantId[]; overwrite?: boolean }
+  | { type: "read_xmp_sidecars"; variant_ids: VariantId[] }
+  | { type: "prepare_external_edit"; variant_id: VariantId }
+  | { type: "build_smart_previews"; variant_ids: VariantId[] }
+  | { type: "smart_preview_status"; variant_ids: VariantId[] }
+  | { type: "discard_smart_previews"; variant_ids: VariantId[] }
   | { type: "count"; filter: SearchFilter }
   | { type: "shooting_stats"; filter: SearchFilter }
   | { type: "keyword_tree" }
@@ -2492,6 +2609,8 @@ export type Command =
       targets: VariantId[];
       groups: SettingGroups;
       process_version?: PasteVersion;
+      /** 自動同期（DEV-39）による貼り付け（履歴の名前が「自動同期」になる）。 */
+      auto_sync?: boolean;
     }
   | { type: "create_virtual_copy"; variant_id: VariantId; name: string | null }
   | { type: "white_balance_at"; variant_id: VariantId; x: number; y: number; uncropped?: boolean }
@@ -2598,6 +2717,11 @@ export type Response =
   | { type: "variant_marks"; marks: VariantMarks[] }
   | { type: "updated"; count: number }
   | ({ type: "pasted" } & PasteReport)
+  | ({ type: "sidecars_written" } & SidecarWriteReport)
+  | ({ type: "sidecars_read" } & SidecarReadReport)
+  | ({ type: "external_edit_ready" } & ExternalEdit)
+  | ({ type: "smart_previews_built" } & SmartPreviewBuildReport)
+  | { type: "smart_preview_status"; items: SmartPreviewStatus[] }
   | ({ type: "details" } & VariantDetails)
   | ({ type: "metadata" } & MetadataSummary)
   | { type: "folders"; folders: FolderInfo[] }

@@ -1327,6 +1327,23 @@ pub struct A1Image {
 }
 
 impl A1Image {
+    /// 画像を除いた複製（画像は 1 × 1 の仮のもの。構造体の更新の構文で、別の画像と組み合わせるために使う）。
+    fn clone_without_image(&self) -> A1Image {
+        A1Image {
+            image: RgbImage::filled(1, 1, self.image.contract(), [0.0; 3])
+                .expect("1 × 1 の画像は作れる"),
+            sensor_size: self.sensor_size,
+            sensor_extent: self.sensor_extent,
+            default_crop: self.default_crop,
+            orientation: self.orientation,
+            quality: self.quality,
+            warnings: self.warnings.clone(),
+            non_finite_replaced: self.non_finite_replaced,
+            input_kind: self.input_kind,
+            lens_geometry: self.lens_geometry,
+        }
+    }
+
     /// この画像の 1 画素が覆う S の画素の数（横, 縦）。
     pub fn sensor_pixels_per_pixel(&self) -> (f64, f64) {
         (
@@ -1380,6 +1397,11 @@ pub enum SourceImage {
         /// EXIF の向き。
         orientation: Orientation,
     },
+    /// 縮小した段階 A1 の画像（スマートプレビュー。PRV-05）。元のファイルがなくても、段階 B・C（ガイドと仕上げ）を
+    /// 通せる。センサー処理（ステージ 2〜8: WB・ノイズ軽減・周辺減光と倍率色収差・カメラプロファイル）は、この画像を
+    /// 作ったときの設定のままで、今の設定では計算し直さない。S の寸法・既定の切り抜き・向き・プロファイルの歪曲は
+    /// 元の写真のもの（[`A1Image`] が持つ）なので、切り抜き・マスクなどの座標は元の写真と同じに解釈する。
+    Reduced(Arc<A1Image>),
 }
 
 impl SourceImage {
@@ -1388,6 +1410,7 @@ impl SourceImage {
         match self {
             SourceImage::Raw(r) => (r.width, r.height),
             SourceImage::Working { image, .. } => image.dimensions(),
+            SourceImage::Reduced(a1) => a1.sensor_size,
         }
     }
 
@@ -1396,6 +1419,7 @@ impl SourceImage {
         match self {
             SourceImage::Raw(_) => InputKind::SceneReferred,
             SourceImage::Working { .. } => InputKind::DisplayReferred,
+            SourceImage::Reduced(a1) => a1.input_kind,
         }
     }
 
@@ -1404,6 +1428,7 @@ impl SourceImage {
         match self {
             SourceImage::Raw(r) => r.metadata.orientation,
             SourceImage::Working { orientation, .. } => *orientation,
+            SourceImage::Reduced(a1) => a1.orientation,
         }
     }
 
@@ -1412,6 +1437,7 @@ impl SourceImage {
         match self {
             SourceImage::Raw(r) => r.default_crop,
             SourceImage::Working { .. } => None,
+            SourceImage::Reduced(a1) => a1.default_crop,
         }
     }
 
@@ -1420,6 +1446,7 @@ impl SourceImage {
         match self {
             SourceImage::Raw(r) => ProfileDistortion::from_raw(r),
             SourceImage::Working { .. } => None,
+            SourceImage::Reduced(a1) => a1.lens_geometry,
         }
     }
 
@@ -1513,6 +1540,31 @@ pub fn render_a1(
                 non_finite_replaced: replaced,
                 input_kind: InputKind::DisplayReferred,
                 lens_geometry: None,
+            })
+        }
+        SourceImage::Reduced(a1) => {
+            ProcessVersion::from_u32(settings.process_version)?;
+            if a1.image.contract() != ColorContract::B2Working {
+                return Err(PipelineError::ContractMismatch {
+                    stage: "sensor.reduced_input",
+                    expected: ColorContract::B2Working,
+                    found: a1.image.contract(),
+                });
+            }
+            // 長辺は S の寸法から決める（元のファイルから作る A1 と同じ寸法。拡大はしない）。
+            let (iw, ih) = a1.image.dimensions();
+            let (fw, fh) = preview_size(a1.sensor_size.0, a1.sensor_size.1, long_edge);
+            let (pw, ph) = (fw.min(iw), fh.min(ih));
+            let image = if (pw, ph) == (iw, ih) {
+                a1.image.clone()
+            } else {
+                downscale_area(&a1.image, pw, ph)?
+            };
+            Ok(A1Image {
+                image,
+                quality: RenderQuality::Final,
+                non_finite_replaced: 0,
+                ..(**a1).clone_without_image()
             })
         }
     }

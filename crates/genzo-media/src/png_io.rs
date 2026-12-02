@@ -183,10 +183,93 @@ pub fn decode_gray8_png(bytes: &[u8]) -> Result<(u32, u32, Vec<u8>)> {
     Ok((width, height, buf))
 }
 
+/// 16 ビットの RGB の値（`width × height × 3`。行優先）を PNG のバイト列にする（スマートプレビューの画素の保存。
+/// PRV-05。色の情報は付けない: 値の意味は呼び出し側が決める）。長さが合わなければエラー。
+pub fn encode_rgb16_png(width: u32, height: u32, values: &[u16]) -> Result<Vec<u8>> {
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|n| n.checked_mul(3));
+    if width == 0 || height == 0 || expected != Some(values.len()) {
+        return Err(MediaError::encode(format!(
+            "PNG（16 ビットの RGB）: 値の長さ {} が {width} × {height} × 3 に合わない",
+            values.len()
+        )));
+    }
+    let mut bytes = Vec::with_capacity(values.len() * 2);
+    for v in values {
+        bytes.extend_from_slice(&v.to_be_bytes());
+    }
+    let mut out = Vec::new();
+    {
+        let mut encoder = png::Encoder::new(&mut out, width, height);
+        encoder.set_color(png::ColorType::Rgb);
+        encoder.set_depth(png::BitDepth::Sixteen);
+        encoder.set_compression(PNG_COMPRESSION);
+        let mut writer = encoder
+            .write_header()
+            .map_err(|e| MediaError::encode(format!("PNG: {e}")))?;
+        writer
+            .write_image_data(&bytes)
+            .map_err(|e| MediaError::encode(format!("PNG: {e}")))?;
+        writer
+            .finish()
+            .map_err(|e| MediaError::encode(format!("PNG: {e}")))?;
+    }
+    Ok(out)
+}
+
+/// [`encode_rgb16_png`] で作った PNG を読む（幅・高さ・値）。16 ビットの RGB 以外・長辺が `max_edge` を超える
+/// ものはエラー（展開の前に寸法を確かめる）。
+pub fn decode_rgb16_png(bytes: &[u8], max_edge: u32) -> Result<(u32, u32, Vec<u16>)> {
+    let decoder = png::Decoder::new(std::io::Cursor::new(bytes));
+    let mut reader = decoder
+        .read_info()
+        .map_err(|e| MediaError::decode(format!("PNG: {e}")))?;
+    let info = reader.info();
+    if info.color_type != png::ColorType::Rgb || info.bit_depth != png::BitDepth::Sixteen {
+        return Err(MediaError::decode(format!(
+            "PNG: 16 ビットの RGB ではない（{:?}, {:?}）",
+            info.color_type, info.bit_depth
+        )));
+    }
+    let (width, height) = (info.width, info.height);
+    if width == 0 || height == 0 || width > max_edge || height > max_edge {
+        return Err(MediaError::decode(format!(
+            "PNG: 寸法 {width} × {height} が上限 {max_edge} を超える"
+        )));
+    }
+    let mut buf = vec![0u8; reader.output_buffer_size().unwrap_or(0)];
+    let frame = reader
+        .next_frame(&mut buf)
+        .map_err(|e| MediaError::decode(format!("PNG: {e}")))?;
+    buf.truncate(frame.buffer_size());
+    if buf.len() != width as usize * height as usize * 6 {
+        return Err(MediaError::decode("PNG: 画素の数が合わない".to_owned()));
+    }
+    let values = buf
+        .chunks_exact(2)
+        .map(|b| u16::from_be_bytes([b[0], b[1]]))
+        .collect();
+    Ok((width, height, values))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::buffer::{RgbImage8, RgbImage16};
+
+    #[test]
+    fn rgb16_png_round_trips() {
+        let values: Vec<u16> = (0..36u16).map(|i| i.wrapping_mul(1777)).collect();
+        let png = encode_rgb16_png(4, 3, &values).unwrap();
+        assert_eq!(decode_rgb16_png(&png, 8).unwrap(), (4, 3, values.clone()));
+        // 寸法の上限・長さの違い・別の形式。
+        assert!(decode_rgb16_png(&png, 3).is_err());
+        assert!(encode_rgb16_png(4, 4, &values).is_err());
+        assert!(decode_rgb16_png(b"not a png", 8).is_err());
+        let gray = encode_gray8_png(2, 2, &[1, 2, 3, 4]).unwrap();
+        assert!(decode_rgb16_png(&gray, 8).is_err());
+    }
 
     #[test]
     fn gray8_png_round_trips() {
