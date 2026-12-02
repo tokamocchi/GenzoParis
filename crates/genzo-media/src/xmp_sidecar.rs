@@ -284,12 +284,13 @@ fn collect(values: Vec<Value>) -> SidecarData {
     for v in values {
         match (v.ns.as_str(), v.local.as_str()) {
             (NS_XMP, "Rating") => {
-                // 小数で書くソフトもある（"3.0"）。
-                if let Ok(r) = v.text.parse::<f64>() {
-                    if r < 0.0 {
+                // 小数で書くソフトもある（"3.0"）。不採用は −1 だけ（XMP の決まり）。ほかの負の値・5 を超える
+                // 値・数でない値は読み飛ばす（不正な値でフラグを変えない）。
+                if let Ok(r) = v.text.trim().parse::<f64>() {
+                    if r == -1.0 {
                         out.rejected = true;
                         out.rating = None;
-                    } else if r <= 5.0 {
+                    } else if (0.0..=5.0).contains(&r) {
                         out.rating = Some(r.round() as u8);
                     }
                 }
@@ -478,5 +479,29 @@ mod tests {
         assert_eq!(d.unknown_label.as_deref(), Some("Review"));
         assert!(parse_sidecar("<a><b></a>").is_err());
         assert_eq!(label_from_name(" レッド "), Some(ColorLabel::Red));
+    }
+
+    #[test]
+    fn only_minus_one_means_rejected() {
+        let parse = |rating: &str| {
+            parse_sidecar(&format!(
+                r#"<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">
+<rdf:Description xmlns:xmp="http://ns.adobe.com/xap/1.0/" xmp:Rating="{rating}"/>
+</rdf:RDF></x:xmpmeta>"#
+            ))
+            .unwrap()
+        };
+        for ok in ["-1", "-1.0"] {
+            let d = parse(ok);
+            assert!(d.rejected, "{ok}");
+            assert_eq!(d.rating, None);
+        }
+        // ほかの負の値・範囲の外・数でない値は読み飛ばす。
+        for bad in ["-2", "-0.5", "-1.5", "6", "NaN", "-inf", "x"] {
+            let d = parse(bad);
+            assert!(!d.rejected, "{bad}");
+            assert_eq!(d.rating, None, "{bad}");
+        }
+        assert_eq!(parse("3.0").rating, Some(3));
     }
 }

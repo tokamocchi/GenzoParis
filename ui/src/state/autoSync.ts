@@ -6,12 +6,14 @@
 // - 写す値は「変わったグループの今の値」（差分ではない。Lightroom の自動同期と同じ）。
 // - Undo / Redo・履歴の移動・貼り付けは写さない（ほかの写真は、それぞれの履歴から取り消せる）。
 // - 既定はオフで、保存しない（アプリを開き直すとオフ。知らないうちに複数の写真を変えないため）。
+// - カタログを開いた・閉じたらオフにして、送り待ち・列の分を捨てる（variant の ID はカタログの中だけの番号
+//   なので、前のカタログの変更を、別のカタログの同じ番号の写真に写さない）。
 
 import * as core from "../api/core";
 import type { DevelopSettings, SettingGroups, VariantId } from "../api/types";
 import { loadedSummaries } from "../dialogs/loadedItems";
 import { preparePasteTargets } from "../dialogs/pasteLogic";
-import { actions, appStore } from "./app";
+import { actions, appStore, onCatalogChanged } from "./app";
 import { changedGroups, unionGroups } from "./autoSyncLogic";
 import { developStore, onSettingsCommitted } from "./develop";
 import { createStore, useStore } from "./store";
@@ -46,8 +48,8 @@ interface Batch {
 }
 let waiting: Batch | null = null;
 /**
- * オンの回の番号（オフにするたびに増える）。列に入って順番を待っている分は、オフにした後は送らない: 送る前に
- * オンに戻されても、前の回の分は送らない。
+ * オンの回の番号（オフにするたび・カタログを開いた・閉じたたびに増える）。列に入って順番を待っている分は、
+ * オフにした後は送らない: 送る前にオンに戻されても、前の回の分は送らない。
  */
 let session = 0;
 let timer: ReturnType<typeof setTimeout> | null = null;
@@ -141,6 +143,16 @@ export function setAutoSync(enabled: boolean): void {
   autoSyncStore.set({ enabled, lastCount: null });
 }
 
+/** カタログを開いた・閉じた: 前のカタログの分を捨てて、オフにする。 */
+function onCatalogChange(): void {
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
+  waiting = null;
+  session += 1;
+  base = null;
+  if (autoSyncStore.get().enabled) autoSyncStore.set({ enabled: false, lastCount: null });
+}
+
 let installed = false;
 
 /** 変更の確定と写真の切り替えを見張る（アプリの起動時に 1 回）。 */
@@ -148,6 +160,7 @@ export function installAutoSync(): void {
   if (installed) return;
   installed = true;
   onSettingsCommitted(onCommitted);
+  onCatalogChanged(onCatalogChange);
   // 写真を開いた・開き直したら、その設定を比べる元にする（開く前の写真との差を写さない）。
   let seenVariant: VariantId | null = null;
   let seenState: unknown = null;

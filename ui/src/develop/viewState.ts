@@ -40,7 +40,7 @@ import type {
   UprightMode,
   VariantId,
 } from "../api/types";
-import { actions } from "../state/app";
+import { actions, onCatalogChanged } from "../state/app";
 import { applySettings, developStore, endDrag, enqueue, refreshFrame, setBeforeSource } from "../state/develop";
 import { cancelRegionRender } from "../state/region";
 import { createStore, useStore } from "../state/store";
@@ -873,6 +873,10 @@ export function setReference(photo: ReferencePhoto): void {
 export function clearReference(): void {
   if (viewStore.get().reference !== null) viewStore.set({ reference: null });
 }
+
+// カタログを開いた・閉じたら参照を外す（写真の ID はカタログの中だけの番号なので、別のカタログの同じ番号の
+// 写真を、前の写真の名前で出さない）。
+onCatalogChanged(clearReference);
 
 // ---------------------------------------------------------------------------
 // ターゲット調整ツール（DEV-38）

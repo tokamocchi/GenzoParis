@@ -6,6 +6,7 @@ import type { DevelopSettings } from "../api/types";
 
 const h = vi.hoisted(() => ({
   listener: null as null | (() => void),
+  catalogChanged: null as null | (() => void),
   develop: { variantId: null as number | null, state: null as unknown, settings: null as unknown },
   paste: vi.fn(async (..._args: unknown[]) => ({ count: 1, needs_upgrade: 0 })),
 }));
@@ -20,6 +21,9 @@ vi.mock("./develop", () => ({
 vi.mock("./app", () => ({
   actions: { selectedSummaries: () => [], notify: vi.fn(), reportError: vi.fn() },
   appStore: { get: () => ({ selection: { ids: [1, 2, 9] } }) },
+  onCatalogChanged: (l: () => void) => {
+    h.catalogChanged = l;
+  },
 }));
 vi.mock("../dialogs/loadedItems", () => ({ loadedSummaries: () => [] }));
 vi.mock("../dialogs/pasteLogic", () => ({
@@ -27,7 +31,7 @@ vi.mock("../dialogs/pasteLogic", () => ({
 }));
 
 import { mockDevelopSettings } from "../api/mock";
-import { installAutoSync, setAutoSync } from "./autoSync";
+import { autoSyncStore, installAutoSync, setAutoSync } from "./autoSync";
 
 function open(variantId: number, settings: DevelopSettings): void {
   h.develop = { variantId, state: {}, settings };
@@ -85,6 +89,29 @@ describe("自動同期: 送り待ち", () => {
     await vi.advanceTimersByTimeAsync(1000);
     expect(h.paste).toHaveBeenCalledTimes(1);
     setAutoSync(false);
+    setAutoSync(true);
+    finish();
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+  });
+
+  it("カタログを切り替えたら、送り待ちも列の分も送らず、オフにする", async () => {
+    const base = mockDevelopSettings();
+    open(1, base);
+    setAutoSync(true);
+    let finish: () => void = () => undefined;
+    h.paste.mockImplementationOnce(
+      () => new Promise((resolve) => (finish = () => resolve({ count: 1, needs_upgrade: 0 }))),
+    );
+    commit({ ...base, exposure_ev: base.exposure_ev + 1 });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(h.paste).toHaveBeenCalledTimes(1);
+    // 列で待つ分と、待ち時間の中の分。
+    commit({ ...base, exposure_ev: base.exposure_ev + 2 });
+    await vi.advanceTimersByTimeAsync(1000);
+    commit({ ...base, exposure_ev: base.exposure_ev + 3 });
+    h.catalogChanged?.();
+    expect(autoSyncStore.get().enabled).toBe(false);
     setAutoSync(true);
     finish();
     await vi.advanceTimersByTimeAsync(1000);
