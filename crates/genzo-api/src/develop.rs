@@ -1340,7 +1340,16 @@ impl Core {
         {
             let mut state = inner.develop.state.lock();
             if let Some(s) = state.as_mut() {
-                if s.variant_id == variant_id {
+                // スマートプレビューで開いている写真の元のファイルが戻っていれば（ドライブをつなぎ直したなど）、
+                // 同じ写真でも開き直す: 元のファイルを入力にして、センサー処理の設定（WB など）を反映する。
+                let reload = s.variant_id == variant_id
+                    && s.source_info.smart_preview
+                    && inner
+                        .with_catalog_api(|c| variant_file(c, variant_id))
+                        .ok()
+                        .and_then(|f| f.path)
+                        .is_some_and(|p| p.is_file());
+                if s.variant_id == variant_id && !reload {
                     // 開き直したら、切り抜く前の全体の表示をやめる（[`Core::set_develop_view`]）。
                     if std::mem::replace(&mut s.uncropped, false) {
                         redraw(inner, s);

@@ -94,6 +94,33 @@ fn develop_works_from_a_smart_preview_while_the_original_is_away() {
 }
 
 #[test]
+fn reopening_the_same_photo_switches_to_the_original_once_it_is_back() {
+    let env = Env::new();
+    let original = env.photos.join("A.jpg");
+    write_jpeg(&original, (64, 48), 2, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let a = by_name(&all_items(&core), "A.jpg").variant_id;
+    assert_eq!(core.build_smart_previews(&[a]).unwrap().built, 1);
+    let away = env.dir.path().join("away.jpg");
+    std::fs::rename(&original, &away).unwrap();
+    let state = core.open_develop(a).unwrap();
+    assert!(state.source.smart_preview);
+    let mut s = state.settings.clone();
+    s.exposure_ev = 0.5;
+    core.set_settings(&s, false).unwrap();
+    // 元のファイルがない間は、開き直してもスマートプレビューのまま。
+    assert!(core.open_develop(a).unwrap().source.smart_preview);
+    // 元のファイルが戻ったら、閉じずに同じ写真を開き直すだけで、元のファイルに替わる（変更は残る）。
+    std::fs::rename(&away, &original).unwrap();
+    let state = core.open_develop(a).unwrap();
+    assert!(!state.source.smart_preview);
+    assert_eq!(state.settings.exposure_ev, 0.5);
+    core.render_develop().unwrap();
+    core.close_develop().unwrap();
+}
+
+#[test]
 fn a_stale_or_broken_smart_preview_is_not_used() {
     let env = Env::new();
     let original = env.photos.join("A.jpg");
