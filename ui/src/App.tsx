@@ -34,6 +34,7 @@ import { MapView } from "./library/MapView";
 import { LibraryLeftPanel } from "./library/LibraryLeftPanel";
 import { MetadataPanel } from "./library/MetadataPanel";
 import { PhotoDragGhost } from "./library/PhotoDragGhost";
+import { installAutoSync } from "./state/autoSync";
 import { actions, appStore, useApp } from "./state/app";
 import { openCompare, openSurvey } from "./state/compare";
 import { developStore, installDevelopEvents, redo, undo } from "./state/develop";
@@ -64,6 +65,7 @@ async function boot(setFatal: (m: string) => void): Promise<void> {
   installUiErrorReporting();
   actions.installEventHandlers();
   installDevelopEvents();
+  installAutoSync();
   try {
     await startCoreEvents();
     await onCloseFailed((failure) => actions.openDialog({ kind: "close_failed", failure, quitting: true }));

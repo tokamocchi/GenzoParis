@@ -578,10 +578,13 @@ export const pasteSettings = async (
   targets: VariantId[],
   groups: SettingGroups,
   processVersion: PasteVersion = "keep",
+  autoSync = false,
 ): Promise<PasteReport> =>
   strip(
     await execute(
-      { type: "paste_settings", settings, targets, groups, process_version: processVersion },
+      autoSync
+        ? { type: "paste_settings", settings, targets, groups, process_version: processVersion, auto_sync: true }
+        : { type: "paste_settings", settings, targets, groups, process_version: processVersion },
       "pasted",
     ),
   );

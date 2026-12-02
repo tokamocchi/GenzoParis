@@ -65,6 +65,8 @@ const PREVIEW_SLOT: &str = "develop-preview";
 
 /// 設定の一括適用の履歴の名前。
 pub const HISTORY_LABEL_PASTE: &str = "設定の貼り付け";
+/// 自動同期（DEV-39。現像中の写真の変更を、選んだほかの写真にも写す）の履歴の名前。
+pub const HISTORY_LABEL_AUTO_SYNC: &str = "自動同期";
 /// Undo / Redo の前に保存待ちの変更を保存したときなどの、変更の名前（変わった項目が分からないとき）。
 pub const HISTORY_LABEL_GENERIC: &str = "現像設定の変更";
 /// 白黒にしたときの履歴の名前（DEV-25。画面の V キー）。

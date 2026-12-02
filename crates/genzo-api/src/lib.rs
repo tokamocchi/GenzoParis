@@ -189,7 +189,7 @@ pub use culling::{MAX_CULLING_DISTANCE, MAX_CULLING_GAP_SECONDS, MAX_CULLING_VAR
 pub use delete::{OsTrash, TrashBackend};
 pub use develop::{
     HISTORY_LABEL_AUTO_TONE, HISTORY_LABEL_BLACK_WHITE, HISTORY_LABEL_COLOR, HISTORY_LABEL_GENERIC,
-    HISTORY_LABEL_PASTE, HISTORY_LABEL_UPGRADE_PROCESS, describe_change, mask_display_name,
+    HISTORY_LABEL_AUTO_SYNC, HISTORY_LABEL_PASTE, HISTORY_LABEL_UPGRADE_PROCESS, describe_change, mask_display_name,
     upgrade_process_label,
 };
 pub use error::{ApiError, ErrorInfo, ErrorKind};

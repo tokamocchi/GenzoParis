@@ -2540,6 +2540,8 @@ export type Command =
       targets: VariantId[];
       groups: SettingGroups;
       process_version?: PasteVersion;
+      /** 自動同期（DEV-39）による貼り付け（履歴の名前が「自動同期」になる）。 */
+      auto_sync?: boolean;
     }
   | { type: "create_virtual_copy"; variant_id: VariantId; name: string | null }
   | { type: "white_balance_at"; variant_id: VariantId; x: number; y: number; uncropped?: boolean }

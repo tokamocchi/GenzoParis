@@ -258,7 +258,23 @@ export function applySettings(settings: DevelopSettings, dragging: boolean): num
   applySeq += 1;
   pending = { kind: "settings", settings, dragging, seq: applySeq };
   void pump();
+  if (!dragging) notifyCommitted();
   return applySeq;
+}
+
+/**
+ * 利用者の変更が確定したとき（ドラッグでない変更・ドラッグの終わり）に呼ぶもの（自動同期。DEV-39）。Undo / Redo・
+ * 履歴の移動・貼り付けでは呼ばない。
+ */
+const committedListeners = new Set<() => void>();
+
+export function onSettingsCommitted(listener: () => void): () => void {
+  committedListeners.add(listener);
+  return () => committedListeners.delete(listener);
+}
+
+function notifyCommitted(): void {
+  for (const l of committedListeners) l();
 }
 
 /** ドラッグを終える（最後の値を送ってから。履歴に 1 件記録して保存）。 */
@@ -270,6 +286,7 @@ export function endDrag(): void {
   }
   tail.push({ kind: "end_drag" });
   void pump();
+  notifyCommitted();
 }
 
 /** 列の順序を保って、任意の操作を実行する（Undo / Redo・貼り付けなど）。 */

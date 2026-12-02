@@ -701,6 +701,9 @@ pub enum Command {
         /// 貼り付け先の処理バージョンの扱い（省略時は変えない。DATA-09）。
         #[serde(default)]
         process_version: PasteVersion,
+        /// 自動同期（DEV-39）による貼り付けか（履歴の名前を「自動同期」にする。省略時は false）。
+        #[serde(default)]
+        auto_sync: bool,
     },
     /// 仮想コピーを作る。→ [`Response::VariantCreated`]
     CreateVirtualCopy {
@@ -2100,12 +2103,17 @@ impl Core {
                 targets,
                 groups,
                 process_version,
+                auto_sync,
             } => R::Pasted(self.paste_settings_with(
                 &settings,
                 &targets,
                 groups,
                 process_version,
-                crate::develop::HISTORY_LABEL_PASTE,
+                if auto_sync {
+                    crate::develop::HISTORY_LABEL_AUTO_SYNC
+                } else {
+                    crate::develop::HISTORY_LABEL_PASTE
+                },
             )?),
             C::CreateVirtualCopy { variant_id, name } => R::VariantCreated {
                 variant_id: self.create_virtual_copy(variant_id, name.as_deref())?,
@@ -3277,6 +3285,7 @@ mod tests {
                 targets: vec![VariantId::new(1)],
                 groups: SettingGroups::default(),
                 process_version: PasteVersion::Upgrade,
+                auto_sync: false,
             },
             Command::UpgradeProcessVersions {
                 variant_ids: vec![VariantId::new(1), VariantId::new(2)],

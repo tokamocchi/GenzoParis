@@ -16,6 +16,7 @@ import * as core from "../api/core";
 import type { DevelopSettings, HistoryEntryId, HistoryItem, VariantId } from "../api/types";
 import { comboLabel } from "../keyboard";
 import { actions, appStore, useApp } from "../state/app";
+import { setAutoSync, useAutoSync } from "../state/autoSync";
 import { developStore, enqueue, redo, undo, useDevelop } from "../state/develop";
 import { createVirtualCopyOf } from "../state/stacks";
 import { shallowEqual } from "../state/store";
@@ -218,6 +219,7 @@ export function DevelopLeftPanel() {
   const opening = useDevelop((s) => s.opening);
   const ready = state !== null && !opening && variantId !== null && variantId === current;
   const others = selected.filter((id) => id !== current).length;
+  const autoSync = useAutoSync((s) => s.enabled);
   const history = useHistory(ready ? variantId : null);
   const unsaved = useUnsavedSinceSync();
   // コアの状態の can_undo / can_redo はドラッグの終了・Undo / Redo のときにしか読み直さないので、
@@ -273,6 +275,18 @@ export function DevelopLeftPanel() {
             選んだ {others.toLocaleString()} 枚に同期…
           </button>
         )}
+        <label
+          className={`dp-check wide${ready ? "" : " disabled"}`}
+          title="オンの間、この写真の変更を、フィルムストリップで選んだほかの写真にも同時に写します（変えた項目だけ。ほかの写真の履歴には「自動同期」として残り、写真ごとに取り消せます）"
+        >
+          <input
+            type="checkbox"
+            checked={autoSync}
+            disabled={!ready}
+            onChange={(e) => setAutoSync(e.target.checked)}
+          />
+          {autoSync && others > 0 ? `自動同期（ほか ${others.toLocaleString()} 枚にも写す）` : "自動同期"}
+        </label>
         <button
           className="btn small wide"
           disabled={!ready || variantId === null}
