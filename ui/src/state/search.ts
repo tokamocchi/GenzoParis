@@ -144,6 +144,14 @@ export class ThumbRevs {
     return this.revs.get(id)?.rev;
   }
 
+  /**
+   * 写真の rev を受け取った印（受け取るたびに増える通し番号。持っていなければ 0）。同じ rev の知らせ（標準
+   * プレビューだけを作り終えたとき）も区別できるので、読めなかった画像の読み直しのきっかけに使う。
+   */
+  seqOf(id: VariantId): number {
+    return this.revs.get(id)?.seq ?? 0;
+  }
+
   /** 項目のサムネイルの rev（新しい rev を受け取っていればそれ）。 */
   of(item: VariantSummary): string | null {
     return this.revs.get(item.variant_id)?.rev ?? item.thumb_rev;

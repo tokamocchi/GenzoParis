@@ -114,7 +114,7 @@ import {
 } from "./viewState";
 import { VignetteLayer } from "./VignetteLayer";
 import { previewUrl } from "../api/uri";
-import { searchCache } from "../state/search";
+import { searchCache, thumbRevs } from "../state/search";
 import { targetHint } from "./targetLogic";
 import { clampCenter, fitBox, zoomOrigin } from "./zoomMath";
 import "./develop.css";
@@ -1092,14 +1092,27 @@ function chooseBefore(source: BeforeSource): void {
 function ReferencePane() {
   const reference = useDevelopView((s) => s.reference);
   const [failed, setFailed] = useState<string | null>(null);
+  // サムネイル・標準プレビューを作り終えた知らせ（thumbnail_updated）で描き直す。
+  useApp((s) => s.thumbRevsVersion);
   if (reference === null) return null;
-  const url = previewUrl(reference.id, reference.rev);
+  // 標準プレビューがまだない写真は 404 になり、コアが作る処理を予約する。作り終えた知らせが来たら、新しい rev で
+  // 読み直す（rev が同じでも、知らせの印 seq が変わるので読み直す）。
+  const url = previewUrl(reference.id, thumbRevs.get(reference.id) ?? reference.rev);
+  const attempt = `${url}#${thumbRevs.seqOf(reference.id)}`;
   return (
     <div className="dv-reference" aria-label="参照の写真">
-      {failed === url ? (
-        <div className="dv-reference-empty">参照の写真のプレビューを読めません（まだ作られていないか、写真が見つかりません）</div>
+      {failed === attempt ? (
+        <div className="dv-reference-empty">
+          参照の写真のプレビューを読めません（作っている途中か、写真が見つかりません。できたら表示します）
+        </div>
       ) : (
-        <img src={url} alt={reference.name ?? "参照の写真"} draggable={false} onError={() => setFailed(url)} />
+        <img
+          key={attempt}
+          src={url}
+          alt={reference.name ?? "参照の写真"}
+          draggable={false}
+          onError={() => setFailed(attempt)}
+        />
       )}
       <div className="dv-pane-label" style={{ left: "50%", maxWidth: "90%" }}>
         {reference.name ? `参照（${reference.name}）` : "参照"}

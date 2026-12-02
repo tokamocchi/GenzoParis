@@ -35,13 +35,14 @@ export function useAutoSync<T>(selector: (s: AutoSyncState) => T): T {
 
 /** 比べる元（最後に写した・オンにした・写真を開いたときの設定）。 */
 let base: { variantId: VariantId; settings: DevelopSettings } | null = null;
-/** 送り待ちの変更。 */
-let waiting: {
+/** 送り待ちの変更（写真 1 枚の分）。 */
+interface Batch {
   variantId: VariantId;
   settings: DevelopSettings;
   groups: Required<SettingGroups>;
   targets: VariantId[];
-} | null = null;
+}
+let waiting: Batch | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
 let chain: Promise<void> = Promise.resolve();
 
@@ -61,11 +62,20 @@ function resetBase(): void {
   base = d.variantId !== null && d.state && d.settings ? { variantId: d.variantId, settings: d.settings } : null;
 }
 
-async function flush(): Promise<void> {
+/**
+ * 送り待ちの変更を取り出して、送る列に入れる。取り出した分をその場で渡すので、列の順番が来る前に `waiting` が
+ * 別の写真の変更に置き換わっても、取りこぼさない。
+ */
+function queueWaiting(): void {
+  if (timer !== null) clearTimeout(timer);
+  timer = null;
   const w = waiting;
   waiting = null;
-  timer = null;
-  if (!w || !autoSyncStore.get().enabled || w.targets.length === 0) return;
+  if (w) chain = chain.then(() => send(w));
+}
+
+async function send(w: Batch): Promise<void> {
+  if (!autoSyncStore.get().enabled || w.targets.length === 0) return;
   autoSyncStore.set({ busy: true });
   try {
     const report = await core.pasteSettings(w.settings, w.targets, w.groups, "keep", true);
@@ -97,21 +107,16 @@ function onCommitted(): void {
   if (groups === null) return;
   const targets = syncTargets(d.variantId);
   if (targets.length === 0) return;
-  // 別の写真の送り待ちがあれば先に送る（写真を切り替えた直後の変更）。
-  if (waiting && waiting.variantId !== d.variantId) {
-    if (timer !== null) clearTimeout(timer);
-    chain = chain.then(flush);
-  }
+  // 別の写真の送り待ちがあれば先に送る（写真を切り替えた直後の変更。その写真の分を取り出して列に入れる）。
+  if (waiting && waiting.variantId !== d.variantId) queueWaiting();
   waiting = {
     variantId: d.variantId,
     settings: d.settings,
-    groups: unionGroups(waiting?.variantId === d.variantId ? waiting.groups : null, groups) ?? groups,
+    groups: unionGroups(waiting?.groups ?? null, groups) ?? groups,
     targets,
   };
   if (timer !== null) clearTimeout(timer);
-  timer = setTimeout(() => {
-    chain = chain.then(flush);
-  }, SYNC_DELAY_MS);
+  timer = setTimeout(queueWaiting, SYNC_DELAY_MS);
 }
 
 /** 自動同期をオン・オフにする。 */
