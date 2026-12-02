@@ -80,6 +80,7 @@ import {
   cancelCrop,
   cancelMaskTool,
   cancelRetouchTool,
+  cancelTargetTool,
   cancelWbTool,
   commitCrop,
   constrainDraft,
@@ -87,6 +88,10 @@ import {
   endAllTools,
   overlayShown,
   pickMaskColor,
+  beginTargetDrag,
+  endTargetDrag,
+  moveTargetDrag,
+  type TargetDrag,
   pickWhiteBalance,
   selectSpot,
   setBrushOptions,
@@ -106,6 +111,7 @@ import {
   viewStore,
 } from "./viewState";
 import { VignetteLayer } from "./VignetteLayer";
+import { targetHint } from "./targetLogic";
 import { clampCenter, fitBox, zoomOrigin } from "./zoomMath";
 import "./develop.css";
 
@@ -445,6 +451,7 @@ function Stage() {
   const opening = useDevelop((s) => s.opening);
   const tool = useDevelopView((s) => s.tool);
   const pickTarget = useDevelopView((s) => s.pickTarget);
+  const targetKind = useDevelopView((s) => s.targetKind);
   const zoom = useDevelopView((s) => s.zoom);
   const crop = useDevelopView((s) => s.crop);
   const compare = useDevelopView((s) => s.compare);
@@ -531,6 +538,8 @@ function Stage() {
   // マウスの操作（スポイト・等倍表示の切り替え・パン）。
   const press = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean; pointer: number } | null>(null);
   const [panning, setPanning] = useState(false);
+  // ターゲット調整ツールのドラッグ（押した点の対象が決まるまで drag は null。決まる前に離したら捨てる）。
+  const targetPress = useRef<{ pointer: number; y: number; lastY: number; drag: TargetDrag | null } | null>(null);
 
   /**
    * クリックした点の、出力の画像の中の割合（0〜1）。画像の外なら null。全体表示の画像（data-fit の canvas）の
@@ -561,6 +570,24 @@ function Stage() {
       if (p) void pickMaskColor(p.fx, p.fy);
       return;
     }
+    if (tool === "target") {
+      const p = pointToImage(e.clientX, e.clientY);
+      if (!p) return;
+      e.currentTarget.setPointerCapture(e.pointerId);
+      const t = { pointer: e.pointerId, y: e.clientY, lastY: e.clientY, drag: null as TargetDrag | null };
+      targetPress.current = t;
+      void beginTargetDrag(p.fx, p.fy).then((drag) => {
+        if (targetPress.current !== t) return;
+        if (drag === null) {
+          targetPress.current = null;
+          return;
+        }
+        t.drag = drag;
+        // 対象が決まるまでに動かした分を反映する。
+        if (t.lastY !== t.y) moveTargetDrag(drag, t.y - t.lastY);
+      });
+      return;
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
     press.current = {
       x: e.clientX,
@@ -572,6 +599,12 @@ function Stage() {
     };
   };
   const onPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const t = targetPress.current;
+    if (t && t.pointer === e.pointerId) {
+      t.lastY = e.clientY;
+      if (t.drag) moveTargetDrag(t.drag, t.y - e.clientY);
+      return;
+    }
     const p = press.current;
     if (!p || p.pointer !== e.pointerId) return;
     const dx = e.clientX - p.x;
@@ -587,6 +620,12 @@ function Stage() {
     }
   };
   const onPointerUp = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const t = targetPress.current;
+    if (t && t.pointer === e.pointerId) {
+      targetPress.current = null;
+      if (t.drag) endTargetDrag();
+      return;
+    }
     const p = press.current;
     if (!p || p.pointer !== e.pointerId) return;
     press.current = null;
@@ -640,6 +679,7 @@ function Stage() {
 
   const classes = ["dv-stage"];
   if (tool === "wb" || tool === "mask_color") classes.push("tool-wb");
+  else if (tool === "target") classes.push("tool-target");
   else if (tool === "brush" || tool === "retouch") classes.push("tool-brush");
   else if (zoomed) classes.push(panning ? "panning" : "zoomed");
   else if (canZoom && !crop) classes.push("can-zoom");
@@ -651,6 +691,7 @@ function Stage() {
       pickTarget?.kind === "point_color"
         ? "ポイントカラー: 動かしたい色の点をクリック（Esc で取り消し）"
         : "色域: 選びたい色の点をクリック（Esc で取り消し）";
+  else if (tool === "target" && targetKind) hint = targetHint(targetKind);
   else if (tool === "brush")
     hint = `ブラシ${brush.erase ? "（消しゴム）" : ""}: ドラッグで描く。Alt を押しながらで${brush.erase ? "描く" : "消す"}・[ ] で大きさ・O で赤の表示・Esc で終わる`;
   else if (tool === "retouch")
@@ -901,6 +942,7 @@ function useDevelopKeys(enabled: boolean) {
         e.stopPropagation();
         if (s.crop) void cancelCrop();
         else if (s.tool === "wb") cancelWbTool();
+        else if (s.tool === "target") cancelTargetTool();
         else if (s.tool === "brush" || s.tool === "mask_color") cancelMaskTool();
         else if (s.tool === "retouch") cancelRetouchTool();
         else if (s.zoom) setZoom(null);

@@ -141,11 +141,14 @@ import {
   commitTransform,
   selectMask,
   selectSpot,
+  retargetTool,
   startCrop,
+  toggleTargetTool,
   toggleWbTool,
   useDevelopView,
   viewStore,
 } from "./viewState";
+import { type TargetKind, sameTargetKind } from "./targetLogic";
 import "./develop.css";
 
 /** 写真を開くまでの間に出す値（表示だけで、コアには送らない。操作は無効）。 */
@@ -463,6 +466,25 @@ function BasicSection(props: { settings: DevelopSettings; disabled: boolean }) {
 
 const signedBand = (v: number) => formatSigned(v, 0);
 
+/** ターゲット調整ツール（DEV-38）のボタン: 写真の上を上下にドラッグして、押した点に当たるスライダーを動かす。 */
+function TargetButton(props: { kind: TargetKind; disabled: boolean }) {
+  const active = useDevelopView((v) => v.tool === "target" && sameTargetKind(v.targetKind, props.kind));
+  return (
+    <div className="dp-row">
+      <button
+        type="button"
+        className={`btn small${active ? " active" : ""}`}
+        disabled={props.disabled}
+        aria-pressed={active}
+        title="写真の上で変えたい部分を押して上下にドラッグすると、その部分に当たるスライダーが動きます（上で増やす）"
+        onClick={() => toggleTargetTool(props.kind)}
+      >
+        写真の上で調整
+      </button>
+    </div>
+  );
+}
+
 function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
   const { settings, disabled } = props;
   const [aspect, setAspect] = useState<MixerAspect>("hue");
@@ -476,6 +498,7 @@ function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
       {c.needsUpgrade && !disabled && (
         <UpgradeNote what="カラーミキサー・白黒" processVersion={settings.process_version} />
       )}
+      <TargetButton kind={bw ? { kind: "bw" } : { kind: "mixer", aspect }} disabled={bw ? !c.bwMix : !c.mixer} />
       {bw ? (
         <>
           <div className="dp-note">色ごとの明るさ（白黒にしたときの灰色の明るさ）を調整します。</div>
@@ -515,7 +538,10 @@ function MixerSection(props: { settings: DevelopSettings; disabled: boolean }) {
                 role="tab"
                 aria-selected={aspect === a.key}
                 className={aspect === a.key ? "on" : ""}
-                onClick={() => setAspect(a.key)}
+                onClick={() => {
+                  setAspect(a.key);
+                  retargetTool({ kind: "mixer", aspect: a.key });
+                }}
                 title={a.title}
               >
                 {a.label}
@@ -1516,6 +1542,7 @@ function CurveSection(props: { settings: DevelopSettings; disabled: boolean }) {
     update((s) => ({ ...s, tone_curve: withChannel(s.tone_curve, channel, pts) }), dragging);
   return (
     <Section id="develop.curve" title="トーンカーブ">
+      <TargetButton kind={{ kind: "curve" }} disabled={disabled} />
       <SliderRows defs={PARAMETRIC_SLIDERS} settings={settings} disabled={disabled} />
       <div className="dp-tabs" role="tablist" aria-label="ポイントカーブのチャンネル">
         {CURVE_CHANNELS.map((c) => (

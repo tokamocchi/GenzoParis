@@ -33,6 +33,9 @@
 .dv-stage.tool-wb {
   cursor: crosshair;
 }
+.dv-stage.tool-target {
+  cursor: ns-resize;
+}
 
 .dv-layer {
   position: absolute;
