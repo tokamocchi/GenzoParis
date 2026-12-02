@@ -90,6 +90,7 @@ import {
   withAutoTone,
   withUprightTransform,
 } from "./settingsLogic";
+import { addPointColor, pointColorFromPick } from "./colorExtrasLogic";
 import { clamp01 } from "./zoomMath";
 
 export type DevelopTool = "none" | "wb" | "crop" | "brush" | "mask_color" | "retouch";
@@ -101,7 +102,9 @@ export type DevelopTool = "none" | "wb" | "crop" | "brush" | "mask_color" | "ret
 export type MaskPickTarget =
   | { kind: "new_mask" }
   | { kind: "new_component"; mask: number }
-  | { kind: "add_sample"; mask: number; component: number };
+  | { kind: "add_sample"; mask: number; component: number }
+  /** ポイントカラー（DEV-36）の見本を足す（マスクではなく、写真全体の色の調整）。 */
+  | { kind: "point_color" };
 
 /**
  * AI マスク（DEV-20）の計算の結果の入れ先（new_mask: 新しいマスク、new_component: マスク `mask` に新しい部品、
@@ -824,6 +827,11 @@ export function startMaskColorPick(target: MaskPickTarget): void {
   viewStore.set({ tool: "mask_color", compare: "off", pickTarget: target, spotIndex: null });
 }
 
+/** ポイントカラーの見本をスポイトで選び始める（もう一度押すとやめる。色域のスポイトと同じ道具）。 */
+export function startPointColorPick(): void {
+  startMaskColorPick({ kind: "point_color" });
+}
+
 /**
  * 色域のスポイト: 表示中のプレビューの点（各軸 0〜1）の色をコアに求め、入れ先に見本の色として足す（新しいマスク・
  * 新しい部品・見本の追加）。道具は終える。点が画像の外（回転で外になった四隅など）ならコアのエラーを知らせる。
@@ -841,7 +849,15 @@ export async function pickMaskColor(x: number, y: number): Promise<void> {
       const cur = developStore.get();
       if (cur.variantId !== id || !cur.settings) return;
       const s = cur.settings;
-      if (target.kind === "new_mask") {
+      if (target.kind === "point_color") {
+        const point = pointColorFromPick(pick);
+        if (point === null) {
+          actions.reportError(new Error("色のない（灰色の）点は見本にできません"), "ポイントカラーの見本を足せません");
+          return;
+        }
+        const next = addPointColor(s, point);
+        if (next !== s) applySettings(next, false);
+      } else if (target.kind === "new_mask") {
         addMaskWith(s, newMask(newColorShape(pick)), false);
       } else if (target.kind === "new_component") {
         const next = addComponent(s, target.mask, newComponent(newColorShape(pick)));

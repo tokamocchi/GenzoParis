@@ -267,6 +267,48 @@ export interface BlackWhite {
   mix: HueBands<number>;
 }
 
+/** カメラキャリブレーション（DEV-37。genzo-model の Calibration。どれも -100〜100。処理バージョン 2 から使える）。 */
+export interface Calibration {
+  /** シャドウの色かぶり補正（負で緑、正でマゼンタ）。 */
+  shadow_tint: number;
+  red_hue: number;
+  red_saturation: number;
+  green_hue: number;
+  green_saturation: number;
+  blue_hue: number;
+  blue_saturation: number;
+}
+
+/** ポイントカラー（DEV-36。genzo-model の PointColor。見本の色の近くだけを動かす。処理バージョン 2 から使える）。 */
+export interface PointColor {
+  /** 見本の色相（OKLCh の度。0〜360）。 */
+  hue: number;
+  /** 見本の彩度（OKLab の C を L で割った値。0〜2）。 */
+  chroma: number;
+  /** 色相・彩度・輝度の移動（-100〜100）。 */
+  hue_shift: number;
+  saturation_shift: number;
+  luminance_shift: number;
+  /** 効く色相・彩度の広さ（0〜100。既定 50）。 */
+  hue_range: number;
+  chroma_range: number;
+}
+
+/** ポイントカラーの見本の数の上限（genzo-model の MAX_POINT_COLORS）。 */
+export const MAX_POINT_COLORS = 8;
+
+/** フリンジ軽減（DEV-35。genzo-model の Defringe。色相は sRGB の色相環の度。処理バージョン 2 から使える）。 */
+export interface Defringe {
+  /** 紫のフリンジを消す量（0〜100）。 */
+  purple_amount: number;
+  purple_hue_min: number;
+  purple_hue_max: number;
+  /** 緑のフリンジを消す量（0〜100）。 */
+  green_amount: number;
+  green_hue_min: number;
+  green_hue_max: number;
+}
+
 export interface ColorParams {
   saturation: number;
   vibrance: number;
@@ -276,6 +318,8 @@ export interface ColorParams {
   grading: ColorGrading;
   /** 白黒（DEV-25。古いコアの応答では欠けうる）。 */
   black_white: BlackWhite;
+  /** カメラキャリブレーション（DEV-37。既定のときコアの応答では欠ける: fullColor でそろえる）。 */
+  calibration: Calibration;
 }
 
 /** 切り抜き（G の外接矩形の各軸の割合。0〜1）。 */
@@ -315,6 +359,8 @@ export interface LensCorrection {
   ca_red_cyan: number;
   /** 手動の倍率色収差の補正の青 / 黄（-100〜100）。 */
   ca_blue_yellow: number;
+  /** フリンジ軽減（DEV-35。既定のときコアの応答では欠ける: fullLens でそろえる）。 */
+  defringe: Defringe;
 }
 
 /**
@@ -542,6 +588,8 @@ export interface DevelopSettings {
   masks: LocalAdjustment[];
   /** スポット修正（DEV-21。処理バージョン 2 から使える。空ならコアは送らない）。 */
   retouch?: RetouchSpot[];
+  /** ポイントカラー（DEV-36。処理バージョン 2 から使える。空ならコアは送らない）。 */
+  point_colors?: PointColor[];
   render_deps: RenderDeps;
 }
 

@@ -444,6 +444,7 @@ function Stage() {
   const beforeBusy = useDevelop((s) => beforePending(s));
   const opening = useDevelop((s) => s.opening);
   const tool = useDevelopView((s) => s.tool);
+  const pickTarget = useDevelopView((s) => s.pickTarget);
   const zoom = useDevelopView((s) => s.zoom);
   const crop = useDevelopView((s) => s.crop);
   const compare = useDevelopView((s) => s.compare);
@@ -645,7 +646,11 @@ function Stage() {
 
   let hint: string | null = null;
   if (tool === "wb") hint = "スポイト: 中立（灰色）にしたい点をクリック（Esc で取り消し）";
-  else if (tool === "mask_color") hint = "色域: 選びたい色の点をクリック（Esc で取り消し）";
+  else if (tool === "mask_color")
+    hint =
+      pickTarget?.kind === "point_color"
+        ? "ポイントカラー: 動かしたい色の点をクリック（Esc で取り消し）"
+        : "色域: 選びたい色の点をクリック（Esc で取り消し）";
   else if (tool === "brush")
     hint = `ブラシ${brush.erase ? "（消しゴム）" : ""}: ドラッグで描く。Alt を押しながらで${brush.erase ? "描く" : "消す"}・[ ] で大きさ・O で赤の表示・Esc で終わる`;
   else if (tool === "retouch")

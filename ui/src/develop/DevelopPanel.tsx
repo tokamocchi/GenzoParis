@@ -80,6 +80,7 @@ import {
   withVignette,
 } from "./detailLogic";
 import { Histogram } from "./Histogram";
+import { CalibrationSection, DefringeRows, PointColorSection } from "./ColorExtrasPanel";
 import { MaskSection } from "./MaskPanel";
 import { RetouchSection } from "./RetouchPanel";
 import {
@@ -1982,6 +1983,7 @@ function LensSection(props: { settings: DevelopSettings; disabled: boolean }) {
       <div className="dp-sub">色収差</div>
       <LensSlider def={MANUAL_SLIDERS.ca_red_cyan} lens={lens} disabled={!c.manualSensor} />
       <LensSlider def={MANUAL_SLIDERS.ca_blue_yellow} lens={lens} disabled={!c.manualSensor} />
+      <DefringeRows settings={settings} enabled={!disabled && !c.needsUpgrade && source !== null} />
       {source && !isRaw && !c.needsUpgrade && (
         <div className="dp-note">
           RAW 以外の写真では、プロファイルによる補正・周辺減光・色収差の補正は使われません（歪曲の手動の補正は使えます）。
@@ -2117,6 +2119,11 @@ export function DevelopPanel() {
       <BasicSection settings={shown} disabled={disabled} />
       <CurveSection settings={shown} disabled={disabled} />
       <MixerSection settings={shown} disabled={disabled} />
+      <PointColorSection
+        settings={shown}
+        disabled={disabled}
+        upgradeNote={<UpgradeNote what="ポイントカラー" processVersion={shown.process_version} />}
+      />
       <GradingSection settings={shown} disabled={disabled} />
       <DetailSection settings={shown} disabled={disabled} />
       <CropSection settings={shown} disabled={disabled} />
@@ -2133,6 +2140,11 @@ export function DevelopPanel() {
       />
       <LensSection settings={shown} disabled={disabled} />
       <EffectsSection settings={shown} disabled={disabled} />
+      <CalibrationSection
+        settings={shown}
+        disabled={disabled}
+        upgradeNote={<UpgradeNote what="キャリブレーション" processVersion={shown.process_version} />}
+      />
       <div className="dp-actions">
         <button
           className="btn"

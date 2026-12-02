@@ -437,6 +437,21 @@
   align-items: center;
   gap: 2px;
 }
+.dp-swatch-btn {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: none;
+  cursor: pointer;
+}
+.dp-swatch-btn.active {
+  border-color: var(--accent);
+}
+.dp-swatch-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .dp-swatch {
   display: inline-block;
   width: 18px;

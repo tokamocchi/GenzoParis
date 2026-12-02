@@ -586,6 +586,9 @@ function core(c: Any): Any {
         rasters: 0,
         raster_bytes: 0,
       };
+    case "mask_color_at":
+      // スポイト（色域のマスク・ポイントカラー）: 空の青に近い、決まった色を返す。
+      return { type: "mask_color", x: c.x ?? 0.5, y: c.y ?? 0.5, lab: [0.62, -0.03, -0.11] };
     case "flush_develop":
       return { type: "saved", saved: true };
     case "release_view":
