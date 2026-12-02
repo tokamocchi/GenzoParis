@@ -17,7 +17,7 @@
 //   （LIB-10・LIB-11）は、名前の札（×で外す）で示す（OrganizeChips）。地図の範囲（LIB-18。地図の表示の
 //   「地図の範囲で絞り込む」で入れる）も札で示す。
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 
 import * as core from "../api/core";
 import type {
@@ -430,6 +430,43 @@ function MoreConditions({ filter, offset }: { filter: SearchFilter; offset: numb
   const ref = useRef<HTMLSpanElement>(null);
   const panelId = useId();
   const count = moreConditionCount(filter);
+  const popRef = useRef<HTMLDivElement>(null);
+  // パネルの左端の位置（ボタンの左端から。null は CSS のまま＝ボタンの右端にそろえて左へ広げる）。
+  // 帯（真ん中の列）の幅でボタンが左寄りに折り返すと、左へ広げたパネルが左のパネルや窓の外にはみ出すので、
+  // 開いたときに描く前に測って、帯の中（入らなければ窓の中）に収まるようにずらす。開いている間に窓の大きさや
+  // 帯の幅が変わったとき（ボタンが折り返して動く）も測り直す。
+  const [popLeft, setPopLeft] = useState<number | null>(null);
+
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      if (!ref.current || !popRef.current) return;
+      const btn = ref.current.getBoundingClientRect();
+      const bar = ref.current.closest(".lib-filterbar")?.getBoundingClientRect();
+      const width = popRef.current.offsetWidth;
+      const margin = 8;
+      const minLeft = Math.max(bar?.left ?? 0, margin);
+      const maxRight = Math.min(bar?.right ?? window.innerWidth, window.innerWidth - margin);
+      let left = btn.right - width; // ボタンの右端にそろえたときの左端
+      if (left >= minLeft) {
+        setPopLeft(null);
+        return;
+      }
+      left = minLeft;
+      // 帯の右からもはみ出すなら、窓の右端を超えない範囲で左へ戻す（窓の左端より左へは出さない）。
+      if (left + width > maxRight) left = Math.max(Math.min(left, window.innerWidth - margin - width), margin);
+      setPopLeft(left - btn.left);
+    };
+    place();
+    window.addEventListener("resize", place);
+    const barEl = ref.current?.closest(".lib-filterbar");
+    const observer = typeof ResizeObserver === "undefined" || !barEl ? null : new ResizeObserver(place);
+    if (barEl) observer?.observe(barEl);
+    return () => {
+      window.removeEventListener("resize", place);
+      observer?.disconnect();
+    };
+  }, [open]);
 
   // 外を押したら閉じる。
   useEffect(() => {
@@ -465,7 +502,14 @@ function MoreConditions({ filter, offset }: { filter: SearchFilter; offset: numb
         詳しい条件{count > 0 ? `（${count}）` : ""}
       </button>
       {open && (
-        <div id={panelId} className="lib-filter-pop popover" role="group" aria-label="詳しい条件">
+        <div
+          id={panelId}
+          ref={popRef}
+          className="lib-filter-pop popover"
+          style={popLeft === null ? undefined : { left: popLeft, right: "auto" }}
+          role="group"
+          aria-label="詳しい条件"
+        >
           <DateRange filter={filter} offset={offset} />
           <div className="lib-filter-sep" role="separator" />
           {NUMERIC_RANGES.map((r) => (

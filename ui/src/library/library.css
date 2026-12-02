@@ -516,7 +516,7 @@
 .lib-filter-pop {
   position: absolute;
   top: calc(100% + 6px);
-  /* ボタンは行の右寄りにあるので、右端をそろえて左へ広げる（右のパネルに重ねない）。 */
+  /* ふだんは右端をそろえて左へ広げる（右のパネルに重ねない）。帯の左にはみ出すときは FilterBar がずらす。 */
   right: 0;
   z-index: 50;
   display: flex;
