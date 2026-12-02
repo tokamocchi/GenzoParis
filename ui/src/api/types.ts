@@ -914,6 +914,28 @@ export interface PasteReport {
   skipped_videos?: number;
 }
 
+/** スマートプレビュー（PRV-05）の状態（genzo-api の SmartPreviewStatus）。 */
+export interface SmartPreviewStatus {
+  variant_id: VariantId;
+  exists: boolean;
+  bytes: number;
+}
+
+/** スマートプレビューの処理で失敗した写真（genzo-api の SmartPreviewFailure）。 */
+export interface SmartPreviewFailure {
+  variant_id: VariantId;
+  name: string;
+  message: string;
+}
+
+/** スマートプレビューを作った結果（genzo-api の SmartPreviewBuildReport）。 */
+export interface SmartPreviewBuildReport {
+  built: number;
+  bytes: number;
+  skipped_videos: number;
+  failed: SmartPreviewFailure[];
+}
+
 /** 外部エディタ用に作った写真（FILE-05。genzo-api の ExternalEdit）。 */
 export interface ExternalEdit {
   source_variant_id: VariantId;
@@ -1916,6 +1938,11 @@ export interface SourceInfo {
    * lens_correction_note）。もともと情報がない場合と区別して出す。読めた・なかった・RAW 以外・古いコアでは無い。
    */
   lens_correction_note?: string | null;
+  /**
+   * スマートプレビュー（PRV-05）を入力にしているか（元のファイルが見つからないとき）。センサー処理の設定（WB・
+   * ノイズ軽減など）は作ったときの値のまま表示される。古いコアでは無い。
+   */
+  smart_preview?: boolean;
   /** 機種（メーカーと機種の名前。RAW だけ。カメラプロファイルの UniqueCameraModel と比べる。DEV-17）。 */
   camera?: string | null;
 }
@@ -2471,6 +2498,9 @@ export type Command =
   | { type: "write_xmp_sidecars"; variant_ids: VariantId[]; overwrite?: boolean }
   | { type: "read_xmp_sidecars"; variant_ids: VariantId[] }
   | { type: "prepare_external_edit"; variant_id: VariantId }
+  | { type: "build_smart_previews"; variant_ids: VariantId[] }
+  | { type: "smart_preview_status"; variant_ids: VariantId[] }
+  | { type: "discard_smart_previews"; variant_ids: VariantId[] }
   | { type: "count"; filter: SearchFilter }
   | { type: "shooting_stats"; filter: SearchFilter }
   | { type: "keyword_tree" }
@@ -2690,6 +2720,8 @@ export type Response =
   | ({ type: "sidecars_written" } & SidecarWriteReport)
   | ({ type: "sidecars_read" } & SidecarReadReport)
   | ({ type: "external_edit_ready" } & ExternalEdit)
+  | ({ type: "smart_previews_built" } & SmartPreviewBuildReport)
+  | { type: "smart_preview_status"; items: SmartPreviewStatus[] }
   | ({ type: "details" } & VariantDetails)
   | ({ type: "metadata" } & MetadataSummary)
   | { type: "folders"; folders: FolderInfo[] }

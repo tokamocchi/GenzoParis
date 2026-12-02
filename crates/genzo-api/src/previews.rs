@@ -243,6 +243,7 @@ pub(crate) fn load_source(
                 .map(crate::types::LensCorrectionInfo::of),
             lens_correction_note: frame.lens_correction_note.clone(),
             camera: frame.image.metadata.camera_name(),
+            smart_preview: false,
         };
         let metadata = frame.image.metadata.clone();
         LoadedSource {
@@ -275,6 +276,7 @@ pub(crate) fn load_source(
                 lens_correction: None,
                 lens_correction_note: None,
                 camera: None,
+                smart_preview: false,
             },
             file,
             render_deps: genzo_model::RenderDeps::default(),

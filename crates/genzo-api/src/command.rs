@@ -198,6 +198,22 @@ pub enum Command {
         /// variant。
         variant_id: VariantId,
     },
+    /// スマートプレビューを作る（PRV-05。[`crate::Core::build_smart_previews`]。終わるまで待つ）。
+    /// → [`Response::SmartPreviewsBuilt`]
+    BuildSmartPreviews {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
+    /// スマートプレビューがあるか（[`crate::Core::smart_preview_status`]）。→ [`Response::SmartPreviewStatus`]
+    SmartPreviewStatus {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
+    /// スマートプレビューを消す（[`crate::Core::discard_smart_previews`]）。→ [`Response::Updated`]
+    DiscardSmartPreviews {
+        /// variant。
+        variant_ids: Vec<VariantId>,
+    },
     /// 条件に合う写真の数（表示中の検索結果は変えない。スマートコレクションの条件の編集中の件数など）。
     /// → [`Response::Count`]
     Count {
@@ -1425,6 +1441,13 @@ pub enum Response {
     SidecarsWritten(crate::SidecarWriteReport),
     /// XMP サイドカーの読み込みの結果（[`Command::ReadXmpSidecars`]）。
     SidecarsRead(crate::SidecarReadReport),
+    /// スマートプレビューを作った結果（[`Command::BuildSmartPreviews`]）。
+    SmartPreviewsBuilt(crate::SmartPreviewBuildReport),
+    /// スマートプレビューの状態（[`Command::SmartPreviewStatus`]）。
+    SmartPreviewStatus {
+        /// 写真ごとの状態。
+        items: Vec<crate::SmartPreviewStatus>,
+    },
     /// 外部エディタ用に作った写真（[`Command::PrepareExternalEdit`]）。
     ExternalEditReady(crate::ExternalEdit),
     /// 写真の数。
@@ -1814,6 +1837,15 @@ impl Core {
             C::ReadXmpSidecars { variant_ids } => {
                 R::SidecarsRead(self.read_xmp_sidecars(&variant_ids)?)
             }
+            C::BuildSmartPreviews { variant_ids } => {
+                R::SmartPreviewsBuilt(self.build_smart_previews(&variant_ids)?)
+            }
+            C::SmartPreviewStatus { variant_ids } => R::SmartPreviewStatus {
+                items: self.smart_preview_status(&variant_ids)?,
+            },
+            C::DiscardSmartPreviews { variant_ids } => R::Updated {
+                count: self.discard_smart_previews(&variant_ids)?,
+            },
             C::PrepareExternalEdit { variant_id } => {
                 R::ExternalEditReady(self.prepare_external_edit(variant_id)?)
             }

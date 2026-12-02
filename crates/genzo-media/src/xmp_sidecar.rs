@@ -115,7 +115,11 @@ impl SidecarData {
 /// 単純な値のプロパティ（名前空間・名前）と項目。
 const SIMPLE_PROPS: [(&str, &str, MetadataField); 19] = [
     (NS_PHOTOSHOP, "Headline", MetadataField::Headline),
-    (NS_PHOTOSHOP, "AuthorsPosition", MetadataField::CreatorJobTitle),
+    (
+        NS_PHOTOSHOP,
+        "AuthorsPosition",
+        MetadataField::CreatorJobTitle,
+    ),
     (NS_PHOTOSHOP, "City", MetadataField::City),
     (NS_PHOTOSHOP, "State", MetadataField::ProvinceState),
     (NS_PHOTOSHOP, "Country", MetadataField::Country),
@@ -318,13 +322,24 @@ fn collect(values: Vec<Value>) -> SidecarData {
                     _ => None,
                 };
                 if let Some(s) = status {
-                    set_field(&mut out, &mut list_default, MetadataField::CopyrightStatus, s.to_owned(), true);
+                    set_field(
+                        &mut out,
+                        &mut list_default,
+                        MetadataField::CopyrightStatus,
+                        s.to_owned(),
+                        true,
+                    );
                 }
             }
             (ns, local) => {
-                if let Some(&(_, _, f)) = SIMPLE_PROPS.iter().find(|(n, l, _)| *n == ns && *l == local) {
+                if let Some(&(_, _, f)) = SIMPLE_PROPS
+                    .iter()
+                    .find(|(n, l, _)| *n == ns && *l == local)
+                {
                     set_field(&mut out, &mut list_default, f, v.text, true);
-                } else if let Some(&(_, _, f)) = LIST_PROPS.iter().find(|(n, l, _)| *n == ns && *l == local) {
+                } else if let Some(&(_, _, f)) =
+                    LIST_PROPS.iter().find(|(n, l, _)| *n == ns && *l == local)
+                {
                     set_field(&mut out, &mut list_default, f, v.text, v.default_lang);
                 }
             }
@@ -357,12 +372,18 @@ mod tests {
     use super::*;
 
     fn field(d: &SidecarData, f: MetadataField) -> Option<&str> {
-        d.fields.iter().find(|(x, _)| *x == f).map(|(_, v)| v.as_str())
+        d.fields
+            .iter()
+            .find(|(x, _)| *x == f)
+            .map(|(_, v)| v.as_str())
     }
 
     #[test]
     fn sidecar_path_replaces_the_extension() {
-        assert_eq!(sidecar_path(Path::new("a/DSC0001.ARW")), Path::new("a/DSC0001.xmp"));
+        assert_eq!(
+            sidecar_path(Path::new("a/DSC0001.ARW")),
+            Path::new("a/DSC0001.xmp")
+        );
         assert_eq!(sidecar_path(Path::new("a/photo")), Path::new("a/photo.xmp"));
     }
 
@@ -372,8 +393,14 @@ mod tests {
         meta.set(MetadataField::Title, Some("夕景 & <海>".to_owned()));
         meta.set(MetadataField::Creator, Some("山田 太郎".to_owned()));
         meta.set(MetadataField::City, Some("京都".to_owned()));
-        meta.set(MetadataField::CreatorEmail, Some("a@example.com".to_owned()));
-        meta.set(MetadataField::CopyrightStatus, Some("copyrighted".to_owned()));
+        meta.set(
+            MetadataField::CreatorEmail,
+            Some("a@example.com".to_owned()),
+        );
+        meta.set(
+            MetadataField::CopyrightStatus,
+            Some("copyrighted".to_owned()),
+        );
         let keywords = vec!["京都".to_owned(), "紅葉".to_owned()];
         let xml = sidecar_packet(&meta, &keywords, 4, Some(ColorLabel::Green));
         let d = parse_sidecar(&xml).unwrap();
@@ -384,8 +411,14 @@ mod tests {
         assert_eq!(field(&d, MetadataField::Title), Some("夕景 & <海>"));
         assert_eq!(field(&d, MetadataField::Creator), Some("山田 太郎"));
         assert_eq!(field(&d, MetadataField::City), Some("京都"));
-        assert_eq!(field(&d, MetadataField::CreatorEmail), Some("a@example.com"));
-        assert_eq!(field(&d, MetadataField::CopyrightStatus), Some("copyrighted"));
+        assert_eq!(
+            field(&d, MetadataField::CreatorEmail),
+            Some("a@example.com")
+        );
+        assert_eq!(
+            field(&d, MetadataField::CopyrightStatus),
+            Some("copyrighted")
+        );
     }
 
     #[test]
@@ -423,7 +456,10 @@ mod tests {
         assert_eq!(d.rating, Some(3));
         assert_eq!(d.label, Some(ColorLabel::Blue));
         assert_eq!(d.keywords, vec!["旅行", "寺"]);
-        assert_eq!(d.keyword_paths, vec![vec!["場所".to_owned(), "京都".to_owned()]]);
+        assert_eq!(
+            d.keyword_paths,
+            vec![vec!["場所".to_owned(), "京都".to_owned()]]
+        );
         assert_eq!(field(&d, MetadataField::City), Some("Kyoto & Nara"));
         assert_eq!(field(&d, MetadataField::Title), Some("既定の題"));
         assert_eq!(field(&d, MetadataField::Caption), Some("A <b> あ"));

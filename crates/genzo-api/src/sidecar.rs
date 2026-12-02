@@ -158,14 +158,12 @@ impl Core {
                 report.skipped_existing += 1;
                 continue;
             }
-            if exists {
-                if let Err(e) = backup_existing(&target) {
-                    fail(
-                        &mut report,
-                        format!("元のサイドカーの控え（.xmp.bak）を作れません: {e}"),
-                    );
-                    continue;
-                }
+            if exists && let Err(e) = backup_existing(&target) {
+                fail(
+                    &mut report,
+                    format!("元のサイドカーの控え（.xmp.bak）を作れません: {e}"),
+                );
+                continue;
             }
             let packet = sidecar_packet(&src.meta, &src.keywords, src.rating, src.label);
             let mut protected = ProtectedFiles::new();

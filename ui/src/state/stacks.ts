@@ -309,6 +309,18 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       if (targets.length > 0) actions.openDialog({ kind: "upgrade_process", targets });
       return;
     }
+    case "build_smart_preview":
+    case "discard_smart_preview": {
+      const targets = actions.targets();
+      if (targets.length > 0) {
+        actions.openDialog({
+          kind: "smart_preview",
+          mode: action === "build_smart_preview" ? "build" : "discard",
+          targets,
+        });
+      }
+      return;
+    }
     case "edit_external":
       if (current !== null) actions.openDialog({ kind: "external_edit", variantId: current });
       return;

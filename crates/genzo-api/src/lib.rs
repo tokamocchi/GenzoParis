@@ -167,6 +167,7 @@ mod scrub_cache;
 mod search;
 mod settings;
 mod sidecar;
+mod smart_preview;
 mod snapshots;
 mod stacks;
 mod timeline;
@@ -238,6 +239,9 @@ pub use settings::{
     MIN_PREVIEW_CACHE_BYTES, UTC_OFFSET_RANGE_MINUTES,
 };
 pub use sidecar::{SidecarFailure, SidecarReadReport, SidecarWriteReport};
+pub use smart_preview::{
+    SMART_PREVIEW_LONG_EDGE, SmartPreviewBuildReport, SmartPreviewFailure, SmartPreviewStatus,
+};
 pub use snapshots::apply_snapshot_label;
 pub use stacks::MAX_AUTO_STACK_GAP_SECONDS;
 pub use timeline::{MAX_TIMELINE_GAP_SECONDS, MAX_TIMELINE_GROUPS};

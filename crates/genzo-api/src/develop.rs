@@ -717,6 +717,8 @@ pub(crate) fn session_source(
     state
         .as_ref()
         .filter(|s| s.variant_id == variant_id && s.file_revision == revision)
+        // スマートプレビュー（縮小した入力）は、サムネイル・書き出しなどには使わない（`smart_preview` の doc）。
+        .filter(|s| !matches!(s.source.image, SourceImage::Reduced(_)))
         .map(|s| (s.source.clone(), s.render_deps.clone()))
 }
 
@@ -730,6 +732,7 @@ pub(crate) fn session_source_of_file(
     state
         .as_ref()
         .filter(|s| s.source.id == id)
+        .filter(|s| !matches!(s.source.image, SourceImage::Reduced(_)))
         .map(|s| (s.source.clone(), s.render_deps.clone()))
 }
 
@@ -1364,6 +1367,14 @@ impl Core {
             token.cancel();
         }
         let loaded = load_source(inner, &file, Lane::Interactive, &token);
+        // 元のファイルが見つからない（オフラインのドライブなど）ときは、スマートプレビューがあればそれを入力にする
+        // （PRV-05。`smart_preview` の doc）。
+        let loaded = match loaded {
+            Err(e @ ApiError::FileAccess { .. }) => {
+                crate::smart_preview::load(inner, &file).ok_or(e)
+            }
+            other => other,
+        };
         {
             let mut opening = shared.opening.lock();
             if opening.as_ref().is_some_and(|t| t.same_as(&token)) {
@@ -1983,6 +1994,12 @@ impl Core {
         let inner = &self.inner;
         inner.check_open()?;
         let snap = session_snapshot(inner, variant_id)?;
+        if matches!(snap.source.image, SourceImage::Reduced(_)) {
+            return Err(ApiError::InvalidArgument(
+                "スマートプレビューで現像している間は、WB のスポイトは使えません（元のファイルが要ります）"
+                    .to_owned(),
+            ));
+        }
         if !matches!(snap.source.image, SourceImage::Raw(_)) {
             return Err(ApiError::InvalidArgument(
                 "RAW 以外の写真（JPEG など）は WB の設定を使わないため、WB のスポイトは使えません"
@@ -2344,6 +2361,7 @@ mod tests {
                 lens_correction: None,
                 lens_correction_note: None,
                 camera: None,
+                smart_preview: false,
             },
             render_deps: genzo_model::RenderDeps::default(),
             settings: DevelopSettings::default(),

@@ -828,6 +828,26 @@ function Stage() {
   );
 }
 
+/**
+ * スマートプレビュー（PRV-05）で現像している間の知らせ（元のファイルが見つからないとき。コアの
+ * SourceInfo.smart_preview）。センサー処理の設定は作ったときの値のまま表示されることを伝える。
+ */
+function SmartPreviewNotice() {
+  const on = useDevelop((s) => s.state?.source.smart_preview === true);
+  if (!on) return null;
+  return (
+    <div className="dv-banner dv-banner-info" role="status">
+      <div>
+        <div>スマートプレビューで現像しています（元のファイルが見つかりません）。</div>
+        <div className="hint">
+          ホワイトバランス・ノイズ軽減・カメラプロファイルなどは、作ったときの値のまま表示します（変えた値は保存され、
+          元のファイルがつながると反映されます）。等倍の表示は拡大です。書き出しには元のファイルが要ります。
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** 描画・操作の失敗の知らせ（写真は開いたまま）。 */
 function OperationError() {
   const error = useDevelop((s) => (s.state ? s.error : null));
@@ -1025,6 +1045,7 @@ export function DevelopView() {
   return (
     <div className="dv-root">
       <OperationError />
+      <SmartPreviewNotice />
       <div className="dv-main">
         <ReferencePane />
         <Stage />

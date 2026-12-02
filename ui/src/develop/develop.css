@@ -177,6 +177,11 @@
   white-space: pre-wrap;
 }
 
+/* スマートプレビューで現像している間の知らせ（誤りではないので、強調の色にする）。 */
+.dv-banner-info {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 /* 切り抜きの枠 */
 .dv-crop {
   overflow: visible;

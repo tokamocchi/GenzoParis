@@ -38,6 +38,7 @@ import {
 } from "./OrganizeDialogs";
 import { PasteSettingsDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
 import { ExternalEditDialog } from "./ExternalEditDialog";
+import { SmartPreviewDialog } from "./SmartPreviewDialog";
 import { XmpSidecarDialog } from "./XmpSidecarDialog";
 import {
   ApplyPresetDialog,
@@ -134,6 +135,9 @@ export function Dialogs() {
       break;
     case "upgrade_process":
       body = <UpgradeProcessDialog targets={dialog.targets} />;
+      break;
+    case "smart_preview":
+      body = <SmartPreviewDialog mode={dialog.mode} targets={dialog.targets} />;
       break;
     case "external_edit":
       body = <ExternalEditDialog variantId={dialog.variantId} />;
