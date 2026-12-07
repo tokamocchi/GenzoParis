@@ -422,12 +422,12 @@ function BasicSection(props: { settings: DevelopSettings; disabled: boolean }) {
       <div className="dp-sub dp-sub-row">
         <span>トーン</span>
         <button
-          className="btn small"
+          className="btn small dp-auto"
           disabled={disabled}
           onClick={() => void applyAutoTone()}
           title={`自動補正: 露光量・コントラスト・ハイライト・シャドウ・白レベル・黒レベルを写真に合わせて決めます（${comboLabel("mod+u")}）。ほかの項目は変えません。元に戻せます`}
         >
-          自動
+          自動補正
         </button>
       </div>
       <Slider
