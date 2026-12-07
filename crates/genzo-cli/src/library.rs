@@ -995,6 +995,8 @@ fn print_plan(out: Output, plan: &DeletePlan, main: bool) {
         DeleteKind::VirtualCopies => "仮想コピーの削除",
         DeleteKind::RemoveFromCatalog => "カタログからの除去（元ファイルは変更しない）",
         DeleteKind::Trash => "ゴミ箱へ移動（元ファイルを OS のゴミ箱へ移し、カタログから除く）",
+        DeleteKind::TrashRaw => "RAW だけをゴミ箱へ移動（写真は同時記録の JPEG で残す）",
+        DeleteKind::TrashJpeg => "同時記録の JPEG だけをゴミ箱へ移動（写真は RAW で残す）",
     };
     emit(format!(
         "{what}: asset {} 件・variant {} 件・ファイル {} 件",
@@ -1064,7 +1066,11 @@ pub fn delete(
     let s = Session::open(g, out, &OpenOptions::default())?;
     ensure_variants(&s, &ids)?;
     let plan = s.core.plan_delete(kind, &ids)?;
-    if kind == DeleteKind::Trash && !confirmed {
+    let to_trash = matches!(
+        kind,
+        DeleteKind::Trash | DeleteKind::TrashRaw | DeleteKind::TrashJpeg
+    );
+    if to_trash && !confirmed {
         if !out.json {
             print_plan(out, &plan, true);
         }

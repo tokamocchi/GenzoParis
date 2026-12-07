@@ -6,6 +6,8 @@ import {
   describeDeleteReport,
   groupFileIssues,
   isOutdatedPlanError,
+  mayHavePairs,
+  movesToTrash,
   planFileLines,
   planVariantLines,
   stripPathFromReason,
@@ -173,5 +175,59 @@ describe("削除の結果", () => {
         failed: [],
       }).message,
     ).toBe("2 件の仮想コピーを削除しました");
+  });
+});
+
+describe("RAW と JPEG の組の片方だけをゴミ箱へ移す", () => {
+  const pairPlan: DeletePlan = {
+    plan_id: 9,
+    kind: "trash_raw",
+    assets: [10, 11],
+    variants: [],
+    files: [
+      { file_id: 1, asset_id: 10, role: "primary", path: "/p/a.ARW" },
+      { file_id: 2, asset_id: 11, role: "primary", path: "/p/b.ARW" },
+    ],
+  };
+
+  it("計画の説明は、移すファイルと残る写真を示す", () => {
+    const lines = describeDeletePlan("trash_raw", summarizeDeletePlan(pairPlan, [5]));
+    expect(lines[0]).toBe("RAW と JPEG の両方がある 2 枚の、RAW のファイル 2 個を OS のゴミ箱へ移します。");
+    expect(lines[1]).toContain("写真はカタログに残り、JPEG を元に表示します");
+    expect(lines.some((l) => l.includes("マスター・仮想コピーも"))).toBe(false);
+    const jpeg = describeDeletePlan("trash_jpeg", summarizeDeletePlan({ ...pairPlan, kind: "trash_jpeg" }, [5]));
+    expect(jpeg[0]).toContain("JPEG のファイル 2 個");
+    expect(jpeg[1]).toContain("RAW を元に表示します");
+  });
+
+  it("結果の知らせ（写真は残る。失敗があれば、移せた分があるかで警告とエラーを分ける）", () => {
+    const ok = describeDeleteReport("trash_jpeg", {
+      removed_variants: [],
+      removed_assets: [],
+      trashed_files: ["/p/a.JPG", "/p/b.JPG"],
+      skipped_missing: [],
+      failed: [],
+    });
+    expect(ok).toMatchObject({ level: "success", message: "JPEG のファイル 2 個をゴミ箱へ移しました（写真はカタログに残っています）" });
+    const partly = describeDeleteReport("trash_raw", {
+      removed_variants: [],
+      removed_assets: [],
+      trashed_files: ["/p/a.ARW"],
+      skipped_missing: [],
+      failed: [{ path: "/p/b.ARW", reason: "x" }],
+    });
+    expect(partly.level).toBe("warning");
+    const none = describeDeleteReport("trash_raw", { removed_variants: [], removed_assets: [], trashed_files: [], skipped_missing: [], failed: [{ path: "/p/b.ARW", reason: "x" }] });
+    expect(none.level).toBe("error");
+  });
+
+  it("選択肢は組の写真があるかもしれないときだけ出す", () => {
+    const lookup = (id: number) =>
+      id === 1 ? { has_sidecar_jpeg: true } : id === 2 ? { has_sidecar_jpeg: false } : undefined;
+    expect(mayHavePairs([1, 2], lookup)).toBe(true);
+    expect(mayHavePairs([2], lookup)).toBe(false);
+    expect(mayHavePairs([2, 3], lookup)).toBe(true);
+    expect(movesToTrash("trash_jpeg")).toBe(true);
+    expect(movesToTrash("remove_from_catalog")).toBe(false);
   });
 });

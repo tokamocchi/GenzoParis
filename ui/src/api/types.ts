@@ -2197,7 +2197,8 @@ export interface DisplayInfo {
 // 削除
 // ---------------------------------------------------------------------------
 
-export type DeleteKind = "virtual_copies" | "remove_from_catalog" | "trash";
+/** 削除の種類。trash_raw・trash_jpeg は RAW と JPEG の組の片方だけをゴミ箱へ移す（写真は残る）。 */
+export type DeleteKind = "virtual_copies" | "remove_from_catalog" | "trash" | "trash_raw" | "trash_jpeg";
 
 export interface PlannedVariant {
   variant_id: VariantId;

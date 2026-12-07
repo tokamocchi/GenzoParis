@@ -2927,6 +2927,23 @@ pub enum DeleteKind {
     RemoveFromCatalog,
     /// ゴミ箱へ移動（asset のすべてのファイルを OS のゴミ箱へ移し、カタログから除く）。
     Trash,
+    /// RAW と JPEG の組の RAW だけをゴミ箱へ移す（写真は残り、同時記録の JPEG が主のファイルになる。評価・
+    /// キーワード・現像設定・仮想コピーは残る）。両方を持たない写真は対象にしない。
+    TrashRaw,
+    /// RAW と JPEG の組の同時記録の JPEG だけをゴミ箱へ移す（写真は RAW のまま残る）。両方を持たない写真は
+    /// 対象にしない。
+    TrashJpeg,
+}
+
+impl DeleteKind {
+    /// 組の片方だけを移す種類なら、その片方。
+    pub(crate) fn pair_side(self) -> Option<genzo_catalog::PairSide> {
+        match self {
+            Self::TrashRaw => Some(genzo_catalog::PairSide::Raw),
+            Self::TrashJpeg => Some(genzo_catalog::PairSide::Jpeg),
+            _ => None,
+        }
+    }
 }
 
 /// 削除で消える variant。
@@ -2965,7 +2982,7 @@ pub struct DeletePlan {
     pub kind: DeleteKind,
     /// 対象の asset（仮想コピーの削除では空）。
     pub assets: Vec<AssetId>,
-    /// カタログから消える variant（仮想コピーを含む）。
+    /// カタログから消える variant（仮想コピーを含む。組の片方だけを移すときは空）。
     pub variants: Vec<PlannedVariant>,
     /// ゴミ箱へ移すファイル（ゴミ箱への移動のときだけ）。
     pub files: Vec<PlannedFile>,

@@ -44,6 +44,68 @@ fn trash_plan_lists_all_files_and_variants_without_changes() {
     assert_eq!(f.cat.asset_of_variant(vc).unwrap(), raw.asset_id);
 }
 
+/// RAW と JPEG の組の片方だけをゴミ箱へ移す記録: 両方を持つ asset の片方のファイルだけを挙げ、done で
+/// そのファイルだけを除く（RAW を除けば JPEG が主になる。asset と variant は残る）。
+#[test]
+fn trashing_one_side_of_a_pair_keeps_the_asset() {
+    let mut f = Fixture::new();
+    let a = f.photo("A.ARW", 1, None);
+    f.photo("A.JPG", 2, None);
+    let b = f.photo("B.ARW", 3, None);
+    f.photo("B.JPG", 4, None);
+    let lone = f.photo("C.ARW", 5, None);
+    let vc = f
+        .cat
+        .create_virtual_copy(a.master_variant_id, None)
+        .unwrap();
+
+    let plan = f
+        .cat
+        .pair_side_plan(&[a.asset_id, lone.asset_id], crate::PairSide::Raw)
+        .unwrap();
+    assert_eq!(
+        plan.assets,
+        vec![a.asset_id],
+        "組でない asset は対象にしない"
+    );
+    assert_eq!(plan.files.len(), 1);
+    assert_eq!(plan.files[0].location.name, "A.ARW");
+    assert!(plan.variants.is_empty());
+    assert!(matches!(
+        f.cat
+            .plan_trash_pair_side(&[lone.asset_id], crate::PairSide::Jpeg),
+        Err(CatalogError::InvalidInput(_))
+    ));
+
+    // RAW を除く: JPEG が主になり、asset・variant（仮想コピーを含む）は残る。
+    let (op, _) = f
+        .cat
+        .plan_trash_pair_side(&[a.asset_id], crate::PairSide::Raw)
+        .unwrap();
+    assert!(f.cat.file_op(op).unwrap().payload.files_only);
+    f.cat.start_file_op(op).unwrap();
+    f.cat.complete_file_op(op).unwrap();
+    let files = f.cat.files_of_asset(a.asset_id).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "A.JPG");
+    assert_eq!(files[0].role, FileRole::Primary);
+    let all = f.cat.search(&Filter::default(), &Sort::default()).unwrap();
+    assert!(all.contains(&a.master_variant_id) && all.contains(&vc));
+
+    // JPEG を除く: RAW が主のまま。
+    let (op, _) = f
+        .cat
+        .plan_trash_pair_side(&[b.asset_id], crate::PairSide::Jpeg)
+        .unwrap();
+    f.cat.start_file_op(op).unwrap();
+    f.cat.complete_file_op(op).unwrap();
+    let files = f.cat.files_of_asset(b.asset_id).unwrap();
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].name, "B.ARW");
+    assert_eq!(files[0].role, FileRole::Primary);
+    assert_eq!(f.rows("asset"), 3);
+}
+
 #[test]
 fn trash_operation_state_machine_and_catalog_update() {
     let mut f = Fixture::new();
