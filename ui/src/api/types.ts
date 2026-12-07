@@ -1079,6 +1079,8 @@ export type JobKind =
   | "video_frame"
   | "culling_assist";
 export type JobState = "running" | "succeeded" | "failed" | "cancelled";
+/** ジョブの段階（"prepare": コピー取り込みの準備。null・省略（古いコア）は本体の処理）。 */
+export type JobStage = "prepare";
 
 export interface FileIssue {
   path: string;
@@ -1618,6 +1620,10 @@ export interface JobInfo {
   job_id: number;
   kind: JobKind;
   state: JobState;
+  /** 段階（done・total はこの段階の数。古いコアでは省かれる）。 */
+  stage?: JobStage | null;
+  /** いま処理している（最後に処理した）もの。取り込みではファイルの名前（古いコアでは省かれる）。 */
+  item?: string | null;
   done: number;
   total: number;
   result: JobResult | null;
@@ -3137,7 +3143,17 @@ export type WarningCode =
   | "video_copy";
 
 export type CoreEvent =
-  | { type: "job_progress"; job_id: number; kind: JobKind; done: number; total: number }
+  | {
+      type: "job_progress";
+      job_id: number;
+      kind: JobKind;
+      /** 段階（done・total はこの段階の数。古いコアでは省かれる）。 */
+      stage?: JobStage | null;
+      /** いま処理している（最後に処理した）もの。取り込みではファイルの名前（古いコアでは省かれる）。 */
+      item?: string | null;
+      done: number;
+      total: number;
+    }
   | {
       type: "job_finished";
       job_id: number;

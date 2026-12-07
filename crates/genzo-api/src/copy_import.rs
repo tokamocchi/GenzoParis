@@ -74,7 +74,9 @@ use crate::naming::{
     split_extension, with_suffix,
 };
 use crate::paths::{VolumePath, absolute_lexical, join_rel};
-use crate::types::{CopiedFile, CopyReport, CopySettings, DuplicateFile, FileIssue, ImportReport};
+use crate::types::{
+    CopiedFile, CopyReport, CopySettings, DuplicateFile, FileIssue, ImportReport, JobStage,
+};
 
 /// コピーの一時ファイルの名前の先頭（Unix・macOS では隠しファイル。取り込みの走査も飛ばす）。
 pub const TEMP_PREFIX: &str = ".genzo-import-";
@@ -1110,9 +1112,14 @@ pub(crate) fn run_copy_import(
     }
     let threads = inner.pool()?.worker_count(Lane::Batch);
     // 進捗の分母は見つけたファイルの数のまま（画面の「n/総数」がファイルの数と合う）。準備（下の 1.）の間は
-    // 総数を 0（「準備中…」・進み具合が分からない表示）にし、コピー・登録（3〜5.）が始まってから数える。
+    // 準備の段階（[`JobStage::Prepare`]）として準備したファイルの数を知らせ、コピー・登録（3〜5.）が
+    // 始まってから、本体の処理として数え直す。準備はファイルごとに取り込み元を開いて読み、ワーカーで
+    // メタデータを読むので、取り込み元が SD カードなどの遅い装置だと数分かかる（総数を 0 にして
+    // 「準備中…」だけを出していたときは、止まっているのか進んでいるのか分からなかった）。準備は並列に
+    // 進むので、1 件済むごとに、数を進めるのと知らせるのを 1 つのロックの中で行う（数が戻って見えないように）。
     let total = report.files_found;
-    ctx.progress(0, 0);
+    let prepared_files = parking_lot::Mutex::new(0u64);
+    ctx.progress_stage(Some(JobStage::Prepare), 0, total);
 
     // 1. 準備（重複の確認・メタデータ）。
     let mut sources = Vec::with_capacity(scanned.files.len());
@@ -1121,7 +1128,13 @@ pub(crate) fn run_copy_import(
             report.cancelled = true;
             break;
         }
-        let prepared = parallel_map(chunk, threads, |c| prepare_source(ctx, c, options));
+        let prepared = parallel_map(chunk, threads, |c| {
+            let p = prepare_source(ctx, c, options);
+            let mut n = prepared_files.lock();
+            *n += 1;
+            ctx.progress_item(Some(JobStage::Prepare), Some(&c.name), *n, total);
+            p
+        });
         for (c, p) in chunk.iter().zip(prepared) {
             match p {
                 Prepared::Ready(s) => sources.push(*s),
@@ -1291,6 +1304,9 @@ pub(crate) fn run_copy_import(
         };
         next_seq += 1;
         let dated_by_file_time = basis.by_file_time;
+        // いまコピーしているファイル（組の最初。RAW と JPEG の組は RAW）を知らせる。
+        let current = group.members[0].cand.name.clone();
+        ctx.progress_item(None, Some(&current), done, total);
         match state.place_group(group.members, &folder_rel, &stem) {
             Ok(placed) => {
                 for mut p in placed {
@@ -1326,7 +1342,7 @@ pub(crate) fn run_copy_import(
             }
         }
         done += count;
-        ctx.progress(done, total);
+        ctx.progress_item(None, Some(&current), done, total);
         if pending.placed.len() >= IMPORT_BATCH_FILES
             && let Err(e) = flush(
                 ctx,

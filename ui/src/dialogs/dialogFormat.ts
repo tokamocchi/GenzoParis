@@ -1,6 +1,6 @@
 // ダイアログ・起動の画面・ジョブの表示で使う書式（日時・パス・ジョブの進捗。DOM を使わない純粋な計算）。
 
-import type { ErrorInfo, ErrorKind, IntegrityReport, JobKind, JobResult, JobState } from "../api/types";
+import type { ErrorInfo, ErrorKind, IntegrityReport, JobKind, JobResult, JobStage, JobState } from "../api/types";
 
 /** 件数の表示（3 桁区切り）。 */
 export function formatCount(n: number): string {
@@ -87,9 +87,18 @@ export const JOB_STATE_LABEL: Record<JobState, string> = {
   cancelled: "取り消し",
 };
 
-/** ジョブの進み具合の短い表示（「取り込み 120/500」。総数が分からなければ「取り込み…」）。 */
-export function formatJobProgress(job: { kind: JobKind; done: number; total: number }): string {
+/** ジョブの名前（段階があれば「取り込みの準備」のように付ける）。 */
+export function jobName(job: { kind: JobKind; stage?: JobStage | null }): string {
   const name = JOB_KIND_LABEL[job.kind];
+  return job.stage === "prepare" ? `${name}の準備` : name;
+}
+
+/**
+ * ジョブの進み具合の短い表示（「取り込み 120/500」・準備の段階は「取り込みの準備 120/500」。総数が分からなければ
+ * 「取り込み…」）。
+ */
+export function formatJobProgress(job: { kind: JobKind; stage?: JobStage | null; done: number; total: number }): string {
+  const name = jobName(job);
   if (job.total <= 0) return `${name}…`;
   if (job.kind === "video_proxy") return `${name} ${formatJobAmount(job)}`;
   return `${name} ${formatCount(Math.min(job.done, job.total))}/${formatCount(job.total)}`;

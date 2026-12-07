@@ -15,7 +15,7 @@ use genzo_model::{RenderQuality, VariantId};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use crate::types::{JobKind, JobState, RenderBackend};
+use crate::types::{JobKind, JobStage, JobState, RenderBackend};
 
 /// コアから UI へのイベント。
 ///
@@ -29,6 +29,12 @@ pub enum Event {
         job_id: u64,
         /// 種類。
         kind: JobKind,
+        /// 段階（`None` は本体の処理）。`done`・`total` はこの段階の数。
+        #[serde(default)]
+        stage: Option<JobStage>,
+        /// いま処理している（最後に処理した）もの。取り込みではファイルの名前（フォルダを含まない）。
+        #[serde(default)]
+        item: Option<String>,
         /// 済んだ数（ファイルの数など）。
         done: u64,
         /// 全体の数（分からなければ 0）。

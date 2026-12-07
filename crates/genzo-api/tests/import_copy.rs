@@ -11,10 +11,12 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use common::{Env, all_items, by_name, exif, hashes, make_dng, wait_done, wait_ok, write_jpeg};
+use common::{
+    Env, all_items, by_name, drain, exif, hashes, make_dng, wait_done, wait_ok, write_jpeg,
+};
 use genzo_api::{
-    Command, CopyImportStage, CopySettings, Core, ErrorKind, FolderRule, ImportMetadata,
-    ImportOptions, ImportReport, JobResult, JobState, RenameRule, Response,
+    Command, CopyImportStage, CopySettings, Core, ErrorKind, Event, FolderRule, ImportMetadata,
+    ImportOptions, ImportReport, JobResult, JobStage, JobState, RenameRule, Response,
 };
 use genzo_model::{FileRole, MetadataField};
 
@@ -123,6 +125,107 @@ fn make_card(card: &Path) {
         3,
         Some(&exif(Some("2026-10-14 09:05:00"), Some(540), None)),
     );
+}
+
+/// ジョブ `job` の進捗のイベント（段階・処理中の名前・済んだ数・全体の数）。
+fn progress_of(events: &[Event], job: u64) -> Vec<(Option<JobStage>, Option<String>, u64, u64)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::JobProgress {
+                job_id,
+                stage,
+                item,
+                done,
+                total,
+                ..
+            } if *job_id == job => Some((*stage, item.clone(), *done, *total)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// コピー取り込みの準備（重複の確認・メタデータの読み取り）の間も、準備の段階として、準備したファイルの数と
+/// 名前を知らせる（取り込み元が遅い装置だと準備に数分かかり、総数が 0 の「準備中…」だけでは止まっているのか
+/// 分からなかった）。準備の数は戻らずに総数まで進み、準備の知らせはコピー・登録の知らせより前にだけ来る。
+/// コピー・登録の間も、コピーしているファイルの名前を知らせる。コピーしない取り込みも、読んでいるファイルの
+/// 名前を知らせる。
+#[test]
+fn import_progress_reports_the_prepare_stage_and_file_names() {
+    let env = Env::new();
+    let card = env.dir.path().join("card");
+    make_card(&card);
+    let names = [
+        "DSC00001.JPG",
+        "DSC00001.ARW",
+        "DSC00002.JPG",
+        "DSC00003.JPG",
+    ];
+    let dest = env.photos.join("library");
+    std::fs::create_dir_all(&dest).unwrap();
+    let core = env.open();
+    let events = core.subscribe();
+    let job = core
+        .import_folder_with(&card, true, &copy_to(&dest, FolderRule::YearDate, None))
+        .unwrap();
+    wait_ok(&core, job);
+    let progress = progress_of(&drain(&events), job);
+
+    let prepare: Vec<_> = progress
+        .iter()
+        .filter(|p| p.0 == Some(JobStage::Prepare))
+        .collect();
+    assert!(!prepare.is_empty(), "{progress:?}");
+    assert!(
+        prepare.iter().all(|p| p.3 == 4),
+        "総数は見つけたファイルの数: {progress:?}"
+    );
+    assert!(
+        prepare.windows(2).all(|w| w[0].2 <= w[1].2),
+        "準備の数は戻らない: {progress:?}"
+    );
+    assert_eq!(prepare.last().unwrap().2, 4, "{progress:?}");
+    // 最初の知らせ（まだ何も準備していない）の後は、準備したファイルの名前が付く。
+    assert!(
+        prepare[1..]
+            .iter()
+            .all(|p| p.1.as_deref().is_some_and(|n| names.contains(&n))),
+        "{progress:?}"
+    );
+    let first_main = progress.iter().position(|p| p.0.is_none()).unwrap();
+    assert!(
+        progress[first_main..].iter().all(|p| p.0.is_none()),
+        "準備の知らせはコピー・登録の前だけ: {progress:?}"
+    );
+    let main = &progress[first_main..];
+    assert_eq!(main.last().unwrap().2, 4, "{progress:?}");
+    assert!(
+        main.iter()
+            .any(|p| p.1.as_deref().is_some_and(|n| names.contains(&n))),
+        "コピーしているファイルの名前: {progress:?}"
+    );
+
+    // コピーしない取り込みは準備の段階を使わず、読んでいるファイルの名前を知らせる。
+    let other = env.dir.path().join("other");
+    write_jpeg(
+        &other.join("IMG_0001.JPG"),
+        (64, 48),
+        9,
+        Some(&exif(Some("2026-10-15 10:00:00"), Some(540), None)),
+    );
+    let job = core
+        .import_folder_with(&other, true, &ImportOptions::default())
+        .unwrap();
+    wait_ok(&core, job);
+    let progress = progress_of(&drain(&events), job);
+    assert!(progress.iter().all(|p| p.0.is_none()), "{progress:?}");
+    assert!(
+        progress
+            .iter()
+            .any(|p| p.1.as_deref() == Some("IMG_0001.JPG")),
+        "{progress:?}"
+    );
+    assert_eq!(progress.last().unwrap().2, 1, "{progress:?}");
 }
 
 /// 日付別のフォルダ（YYYY/YYYY-MM-DD）とリネームの規則でコピーし、コピー先のファイルを登録する。RAW と JPEG の

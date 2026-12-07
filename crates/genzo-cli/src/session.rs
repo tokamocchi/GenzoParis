@@ -18,7 +18,8 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use genzo_api::{
-    ApiError, Core, CoreConfig, Event, JobInfo, JobKind, JobResult, JobState, WorkerLaunch,
+    ApiError, Core, CoreConfig, Event, JobInfo, JobKind, JobResult, JobStage, JobState,
+    WorkerLaunch,
 };
 
 use crate::args::GlobalArgs;
@@ -173,7 +174,7 @@ impl Session {
     /// ジョブが終わるまで待つ。進捗と警告を標準エラーに出す。Ctrl+C で中断を求められたら、ジョブを
     /// 取り消して、終わるのを待つ（途中までの結果を受け取るため）。
     pub fn wait_job(&self, job_id: u64, what: &str) -> CliResult<JobInfo> {
-        let mut last: Option<(u64, u64)> = None;
+        let mut last: Option<(Option<JobStage>, u64, u64)> = None;
         let mut cancelled = false;
         loop {
             if !cancelled && interrupt::requested() {
@@ -186,12 +187,14 @@ impl Session {
             match self.events.recv_timeout(POLL_INTERVAL) {
                 Ok(Event::JobProgress {
                     job_id: id,
+                    stage,
                     done,
                     total,
                     ..
                 }) if id == job_id => {
-                    if last != Some((done, total)) {
-                        last = Some((done, total));
+                    if last != Some((stage, done, total)) {
+                        last = Some((stage, done, total));
+                        let what = format!("{what}{}", stage_text(stage));
                         if total > 0 {
                             self.out.progress(format!("{what}: {done}/{total}"));
                         } else {
@@ -271,7 +274,8 @@ impl Session {
                 self.core.wait_idle();
                 idle.store(true, std::sync::atomic::Ordering::Release);
             });
-            let mut last: std::collections::HashMap<u64, (u64, u64)> = Default::default();
+            let mut last: std::collections::HashMap<u64, (Option<JobStage>, u64, u64)> =
+                Default::default();
             while !idle.load(std::sync::atomic::Ordering::Acquire) {
                 if closed.is_none() && interrupt::requested() {
                     self.out.progress(
@@ -285,12 +289,19 @@ impl Session {
                     Ok(Event::JobProgress {
                         job_id,
                         kind,
+                        stage,
                         done,
                         total,
+                        ..
                     }) => {
-                        if last.insert(job_id, (done, total)) != Some((done, total)) && total > 0 {
-                            self.out
-                                .progress(format!("{}: {done}/{total}", job_kind_text(kind)));
+                        if last.insert(job_id, (stage, done, total)) != Some((stage, done, total))
+                            && total > 0
+                        {
+                            self.out.progress(format!(
+                                "{}{}: {done}/{total}",
+                                job_kind_text(kind),
+                                stage_text(stage)
+                            ));
                         }
                     }
                     Ok(e) => self.print_warning(&e),
@@ -326,6 +337,14 @@ pub fn job_kind_text(kind: JobKind) -> &'static str {
         JobKind::AutoTone => "自動補正",
         JobKind::VideoFrame => "動画からの静止画の切り出し",
         JobKind::CullingAssist => "選別支援",
+    }
+}
+
+/// ジョブの段階の表示（進捗の表示で種類の後に付ける。本体の処理は何も付けない）。
+pub fn stage_text(stage: Option<JobStage>) -> &'static str {
+    match stage {
+        None => "",
+        Some(JobStage::Prepare) => "（準備）",
     }
 }
 

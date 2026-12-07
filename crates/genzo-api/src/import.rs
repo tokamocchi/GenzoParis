@@ -880,7 +880,14 @@ fn run_import(
                 report.cancelled = true;
                 break;
             }
+            // いま読んでいるファイルを知らせる（数は登録が済んでから進める。並列なので 1 つのロックの中で
+            // 知らせ、最後に知らせた名前が残るようにする）。
+            let reporting = parking_lot::Mutex::new(());
             let prepared = parallel_map(chunk, threads, |c| {
+                {
+                    let _one = reporting.lock();
+                    ctx.progress_item(None, Some(&c.name), done, total);
+                }
                 prepare(ctx, c, folders[&c.dir_rel], options)
             });
             if prepared.iter().any(|p| matches!(p, Prepared::Cancelled)) {
@@ -1028,7 +1035,7 @@ fn run_import(
             // サムネイル（L0。PRV-01）。
             make_thumbnails(ctx, threads, &thumbs, &mut report, &mut no_embedded);
             done += chunk.len() as u64;
-            ctx.progress(done, total);
+            ctx.progress_item(None, chunk.last().map(|c| c.name.as_str()), done, total);
             if report.cancelled {
                 break;
             }

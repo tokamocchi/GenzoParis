@@ -27,6 +27,7 @@ import type {
   ImportOptions,
   JobInfo,
   JobKind,
+  JobStage,
   JobState,
   KeywordId,
   PresetKind,
@@ -161,6 +162,10 @@ export interface JobView {
   jobId: number;
   kind: JobKind;
   state: JobState;
+  /** 段階（done・total はこの段階の数。null・省略は本体の処理）。 */
+  stage?: JobStage | null;
+  /** いま処理している（最後に処理した）もの。取り込みではファイルの名前。 */
+  item?: string | null;
   done: number;
   total: number;
   message: string | null;
@@ -1271,7 +1276,8 @@ function handleEvent(e: CoreEvent): void {
           message: null,
           label: JOB_LABEL[e.kind],
         };
-        return { jobs: { ...s.jobs, [e.job_id]: { ...cur, done: e.done, total: e.total } } };
+        const next = { ...cur, stage: e.stage ?? null, item: e.item ?? null, done: e.done, total: e.total };
+        return { jobs: { ...s.jobs, [e.job_id]: next } };
       });
       break;
     case "job_finished": {

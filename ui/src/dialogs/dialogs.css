@@ -402,11 +402,22 @@ button.dlg-list-item:focus-visible {
   position: relative;
 }
 .jobs-button {
-  max-width: 260px;
+  max-width: 380px;
 }
 .jobs-button .text {
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* いま処理しているもの（取り込みのファイルの名前）。件数より先に切る。 */
+.jobs-button .item {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--fg-2);
 }
 .jobs-popover {
   position: absolute;
@@ -454,6 +465,14 @@ button.dlg-list-item:focus-visible {
   color: var(--fg-2);
   margin-top: 2px;
   white-space: pre-wrap;
+}
+.jobs-item .item {
+  font-size: 12px;
+  color: var(--fg-2);
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .jobs-section {

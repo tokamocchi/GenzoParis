@@ -135,6 +135,15 @@ impl JobState {
     }
 }
 
+/// ジョブの段階（本体の処理の前に、別の数え方で進める段階があるジョブ）。`None` は本体の処理（ふつうの進捗）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStage {
+    /// 準備（コピー取り込みの、重複の確認とメタデータの読み取り。済んだ数・全体の数は準備したファイルの数。
+    /// 取り込み元が SD カードなどの遅い装置だと、ここに時間がかかる）。
+    Prepare,
+}
+
 /// ジョブの情報（[`crate::Core::job`]）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobInfo {
@@ -144,6 +153,12 @@ pub struct JobInfo {
     pub kind: JobKind,
     /// 状態。
     pub state: JobState,
+    /// 段階（`None` は本体の処理）。`done`・`total` はこの段階の数。
+    #[serde(default)]
+    pub stage: Option<JobStage>,
+    /// いま処理している（最後に処理した）もの。取り込みではファイルの名前（フォルダを含まない）。
+    #[serde(default)]
+    pub item: Option<String>,
     /// 済んだ数。
     pub done: u64,
     /// 全体の数（分からなければ 0）。
