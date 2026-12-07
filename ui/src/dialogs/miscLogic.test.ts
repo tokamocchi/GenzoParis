@@ -26,6 +26,7 @@ import {
   canOfferProcessUpgrade,
   collectLoaded,
   describePasteReport,
+  describeDevelopReset,
   describeProcessUpgrade,
   preparePasteTargets,
   processUpgradeOption,
@@ -244,6 +245,9 @@ describe("一括適用", () => {
   });
 
   it("処理バージョン: まとめての更新の結果の知らせ", () => {
+    expect(describeDevelopReset(0, 2).level).toBe("info");
+    expect(describeDevelopReset(1200, 1200)).toEqual({ level: "success", message: "1,200 枚の現像設定をリセットしました" });
+    expect(describeDevelopReset(2, 3).message).toBe("2 枚の現像設定をリセットしました（調整していない写真・動画 1 枚はそのまま）");
     expect(describeProcessUpgrade(0, 4).level).toBe("info");
     expect(describeProcessUpgrade(4, 4)).toEqual({ level: "success", message: "4 枚の処理バージョンを最新に更新しました" });
     expect(describeProcessUpgrade(3, 5).message).toBe(

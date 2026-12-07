@@ -398,6 +398,10 @@ export function mockPasteCommands(
         }
         return { type: "pasted", count: ids.length, upgraded, needs_upgrade: needs };
       }
+      case "reset_develop_settings": {
+        sent.push(c);
+        return { type: "updated", count: new Set(c.variant_ids as number[]).size };
+      }
       case "upgrade_process_versions": {
         sent.push(c);
         let count = 0;
@@ -662,6 +666,7 @@ export const MOCK_CORE_SETTINGS: CoreSettings = {
   default_utc_offset_minutes: 540,
   import_skip_duplicates: true,
   import_separate_raw_jpeg: false,
+  import_pair_files: "both",
   hash_in_background: true,
   hash_network_volumes: false,
   video_proxy_cache_bytes: 5_000_000_000,

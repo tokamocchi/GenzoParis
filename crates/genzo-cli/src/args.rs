@@ -1251,6 +1251,16 @@ pub struct ImportArgs {
     /// RAW と JPEG を 1 枚の写真（RAW が主、JPEG は付属）にまとめる（省略時はカタログの設定）
     #[arg(long)]
     pub pair_raw_jpeg: bool,
+    /// 同じフォルダに RAW と JPEG の両方があるときは、RAW だけを取り込む（片方しかないものは取り込む。省略時は
+    /// カタログの設定。その既定は両方）
+    #[arg(long, conflicts_with_all = ["jpeg_only", "raw_and_jpeg"])]
+    pub raw_only: bool,
+    /// 同じフォルダに RAW と JPEG の両方があるときは、JPEG だけを取り込む（片方しかないものは取り込む）
+    #[arg(long, conflicts_with = "raw_and_jpeg")]
+    pub jpeg_only: bool,
+    /// RAW と JPEG の両方を取り込む（カタログの設定が片方だけのときに、両方にする）
+    #[arg(long)]
+    pub raw_and_jpeg: bool,
     /// コピーして取り込む（IMP-02）: DIR の写真・動画をこのフォルダ（あるフォルダ）へコピーし、内容を元と照合して
     /// から登録する（元のファイルは変更・削除しない。同じ名前があれば上書きせず -1 などを付ける）
     #[arg(long, value_name = "DEST")]
@@ -1312,6 +1322,15 @@ impl ImportArgs {
         genzo_api::ImportOptions {
             skip_duplicates: pick(self.skip_duplicates, self.keep_duplicates),
             separate_raw_jpeg: pick(self.separate_raw_jpeg, self.pair_raw_jpeg),
+            pair_files: if self.raw_only {
+                Some(genzo_api::PairFiles::RawOnly)
+            } else if self.jpeg_only {
+                Some(genzo_api::PairFiles::JpegOnly)
+            } else if self.raw_and_jpeg {
+                Some(genzo_api::PairFiles::Both)
+            } else {
+                None
+            },
             copy: self.copy_to.as_ref().map(|dest| genzo_api::CopySettings {
                 destination: dest.clone(),
                 folder_rule: self.folders,

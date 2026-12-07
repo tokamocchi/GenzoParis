@@ -115,8 +115,8 @@ pub use dummy::{DummyReport, DummySpec, populate_dummy};
 pub use error::{CatalogError, Result};
 pub use files::{
     AppliedEntry, FILES_NAMED_CHUNK, FactsChange, FileLocation, FileOpEntry, FileOpPath,
-    FileOpPayload, FileOpRecord, FileRecord, FolderOpEntry, MoveMethod, MoveRequest, PlannedFile,
-    RemovalReport, TrashPlan,
+    FileOpPayload, FileOpRecord, FileRecord, FolderOpEntry, MoveMethod, MoveRequest, PairSide,
+    PlannedFile, RemovalReport, TrashPlan,
 };
 pub use folders::{
     FolderRebind, FolderRecord, FolderRemoval, RebindReport, VolumeRecord, rel_path_below,

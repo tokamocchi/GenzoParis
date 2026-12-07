@@ -1,4 +1,5 @@
-// 削除のダイアログ（FILE-01）: 種類（カタログから除去・ゴミ箱に移す・仮想コピーだけを削除）を選ぶたびに
+// 削除のダイアログ（FILE-01）: 種類（カタログから除去・ゴミ箱に移す・RAW か JPEG の片方だけをゴミ箱に移す・
+// 仮想コピーだけを削除）を選ぶたびに
 // 影響の一覧（計画）を見せ、確認してから実行する。計画の後にカタログが変わっていたら、計画し直して確かめ直す。
 //
 // 折りたたんだスタック（LIB-12）の代表を選んでいるときは、スタックの中に隠れている写真も含めるかを選べる
@@ -9,16 +10,22 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import * as core from "../api/core";
 import { toApiError } from "../api/errors";
+import { onCoreEvent } from "../api/events";
 import type { DeleteKind, DeletePlan, ErrorInfo, VariantId } from "../api/types";
 import { Dialog } from "../components/Dialog";
+import { Progress } from "../components/Progress";
 import { hiddenStackMembers } from "../library/stackLogic";
 import { actions } from "../state/app";
+import { searchCache } from "../state/search";
 import {
   DELETE_KIND_OPTIONS,
   deleteKindLabel,
   describeDeletePlan,
   describeDeleteReport,
   isOutdatedPlanError,
+  isPairKind,
+  mayHavePairs,
+  movesToTrash,
   planFileLines,
   planVariantLines,
   summarizeDeletePlan,
@@ -44,6 +51,9 @@ function PlanList(props: { lines: string[]; rest: number }) {
 export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: VariantId[] }) {
   const selectedIds = props.variantIds;
   const [kind, setKind] = useState<DeleteKind>(props.deleteKind);
+  // RAW と JPEG の組の片方だけを移す選択肢は、組の写真を選んでいる（かもしれない）ときだけ出す。
+  const pairs = useMemo(() => mayHavePairs(selectedIds, (id) => searchCache.getLoadedById(id)), [selectedIds]);
+  const kindOptions = DELETE_KIND_OPTIONS.filter((o) => !o.pairOnly || pairs || o.kind === kind);
   // 折りたたんだスタックの中に隠れている写真（選んだ代表のスタックの、選んでいない写真）。
   const [hidden, setHidden] = useState<VariantId[]>([]);
   const [includeHidden, setIncludeHidden] = useState(false);
@@ -66,7 +76,19 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [replanned, setReplanned] = useState(false);
+  /** 実行中の進捗（ゴミ箱へ移すとき。コアの delete_progress）。 */
+  const [progress, setProgress] = useState<{ done: number; total: number; item: string | null } | null>(null);
+  const runningPlan = useRef<number | null>(null);
   const seq = useRef(0);
+
+  useEffect(
+    () =>
+      onCoreEvent((e) => {
+        if (e.type !== "delete_progress" || e.plan_id !== runningPlan.current) return;
+        setProgress({ done: e.done, total: e.total, item: e.item ?? null });
+      }),
+    [],
+  );
 
   const makePlan = useCallback(
     async (k: DeleteKind) => {
@@ -99,6 +121,8 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
     if (!shown) return;
     setBusy(true);
     setError(null);
+    setProgress(null);
+    runningPlan.current = shown.plan_id;
     try {
       const report = await core.executeDelete(shown.plan_id);
       actions.closeDialog();
@@ -115,6 +139,8 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
         setError(err);
       }
     } finally {
+      runningPlan.current = null;
+      setProgress(null);
       setBusy(false);
     }
   };
@@ -146,7 +172,7 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
       }
     >
       <div className="dlg-options" role="radiogroup" aria-label="削除の種類">
-        {DELETE_KIND_OPTIONS.map((o) => (
+        {kindOptions.map((o) => (
           <label key={o.kind} className={`dlg-option${o.kind === kind ? " on" : ""}${o.danger ? " danger" : ""}`}>
             <input
               type="radio"
@@ -192,7 +218,9 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
             title={
               kind === "virtual_copies" && planError.kind === "invalid_input"
                 ? "選んだ中に仮想コピーでない写真（マスター）があります。仮想コピーだけを選ぶか、「カタログから除去」を使ってください"
-                : "影響を確かめられません"
+                : isPairKind(kind) && planError.kind === "invalid_input"
+                  ? "選んだ写真に、RAW と JPEG の両方がある写真はありません"
+                  : "影響を確かめられません"
             }
           />
         )}
@@ -203,6 +231,22 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
           </>
         )}
       </div>
+      {busy && movesToTrash(kind) && (
+        <div className="dlg-section delete-progress">
+          <Busy>
+            {progress && progress.total > 0
+              ? `ゴミ箱に移しています（${formatCount(Math.min(progress.done, progress.total))} / ${formatCount(progress.total)} 枚）`
+              : "ゴミ箱に移しています…"}
+          </Busy>
+          <Progress done={progress?.done ?? 0} total={progress?.total ?? 0} />
+          {progress?.item && (
+            <div className="dlg-path delete-progress-item" title={progress.item}>
+              {progress.item}
+            </div>
+          )}
+          <div className="desc">登録したファイルと同じか確かめてから移すため、写真が多いと時間がかかります。</div>
+        </div>
+      )}
       <ErrorBox error={error} title="削除できません" />
     </Dialog>
   );

@@ -227,6 +227,24 @@ describe("カラーラベル（6〜9）", () => {
   });
 });
 
+describe("ジョブの進捗", () => {
+  it("段階と処理中のファイルの名前を覚え、古いコア（どちらもない）では消す", () => {
+    actions.trackJob(11, "import", "コピー取り込み");
+    dispatchCoreEventForTest({
+      type: "job_progress",
+      job_id: 11,
+      kind: "import",
+      stage: "prepare",
+      item: "DSC06597.ARW",
+      done: 128,
+      total: 2500,
+    });
+    expect(appStore.get().jobs[11]).toMatchObject({ stage: "prepare", item: "DSC06597.ARW", done: 128, total: 2500 });
+    dispatchCoreEventForTest({ type: "job_progress", job_id: 11, kind: "import", done: 3, total: 2500 });
+    expect(appStore.get().jobs[11]).toMatchObject({ stage: null, item: null, done: 3, total: 2500 });
+  });
+});
+
 describe("ジョブの完了", () => {
   it("ジョブの結果を読めなくても、イベントの状態で待ちを終わらせ、一覧から消す", async () => {
     vi.useFakeTimers();

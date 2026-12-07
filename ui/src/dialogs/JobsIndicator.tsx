@@ -12,6 +12,7 @@ import { type JobView, actions, useApp } from "../state/app";
 import "./dialogs.css";
 import {
   JOB_KIND_LABEL,
+  JOB_STAGE_LABEL,
   JOB_STATE_LABEL,
   formatCount,
   formatJobAmount,
@@ -50,9 +51,18 @@ function JobRow(props: { job: JobView }) {
       </div>
       {running && <Progress done={job.done} total={job.total} />}
       <div className="message">
-        {job.total > 0 ? formatJobAmount(job) : running ? "準備中…" : ""}
+        {job.total > 0
+          ? `${job.stage ? `${JOB_STAGE_LABEL[job.stage]} ` : ""}${formatJobAmount(job)}`
+          : running
+            ? "準備中…"
+            : ""}
         {job.message ? `\n${job.message}` : ""}
       </div>
+      {running && job.item && (
+        <div className="item" title={job.item}>
+          {job.item}
+        </div>
+      )}
     </div>
   );
 }
@@ -127,6 +137,8 @@ export function JobsIndicator() {
 
   if (empty) return null;
   const head = running[0] ?? list[0];
+  // いま処理しているもの（取り込みではファイルの名前）。帯にも小さく出す。
+  const item = running[0]?.item ?? null;
   let text: string;
   if (running.length > 0) text = formatJobProgress(running[0]);
   else if (head) text = `${JOB_KIND_LABEL[head.kind]}: ${JOB_STATE_LABEL[head.state]}`;
@@ -141,6 +153,11 @@ export function JobsIndicator() {
       >
         {running.length > 0 && <span className="spinner" aria-hidden="true" />}
         <span className="text">{text}</span>
+        {item && (
+          <span className="item" title={item}>
+            {item}
+          </span>
+        )}
         {running.length > 1 && <span className="muted">ほか {running.length - 1} 件</span>}
       </button>
       {open && (

@@ -1086,6 +1086,11 @@ export type JobKind =
   | "video_frame"
   | "culling_assist";
 export type JobState = "running" | "succeeded" | "failed" | "cancelled";
+/**
+ * ジョブの段階（"copy": コピー取り込みの、作業用のフォルダへのコピー。"prepare": コピー取り込みの準備（重複の確認・
+ * メタデータの読み取り）。null・省略（古いコア）は本体の処理）。
+ */
+export type JobStage = "copy" | "prepare";
 
 export interface FileIssue {
   path: string;
@@ -1101,9 +1106,14 @@ export interface VariantIssue {
  * 取り込みの設定（IMP-02〜IMP-06。genzo-api の ImportOptions）。skip_duplicates・separate_raw_jpeg を省くと
  * カタログの設定に従う。copy があればコピー取り込み、なければその場で登録する。
  */
+/** RAW と JPEG の組（同じフォルダで拡張子だけが違う）のどちらを取り込むか（IMP-06。組でないものは取り込む）。 */
+export type PairFiles = "both" | "raw_only" | "jpeg_only";
+
 export interface ImportOptions {
   skip_duplicates?: boolean | null;
   separate_raw_jpeg?: boolean | null;
+  /** RAW と JPEG の組のどちらを取り込むか（省くとカタログの設定）。 */
+  pair_files?: PairFiles | null;
   /** コピー取り込み（IMP-02・IMP-03）。 */
   copy?: CopySettings | null;
   /** 新しく登録した写真にまとめて付けるキーワード・説明のメタデータ（IMP-05）。 */
@@ -1361,6 +1371,10 @@ export interface ImportReport {
   paired?: number;
   skip_duplicates?: boolean;
   separate_raw_jpeg?: boolean;
+  /** RAW と JPEG の組のどちらを取り込む設定だったか（古いコアでは無い）。 */
+  pair_files?: PairFiles;
+  /** 組の片方だけを取り込む設定で、取り込まなかったもう片方のファイルの数（古いコアでは無い）。 */
+  skipped_pair_files?: number;
   /** コピー取り込みの結果（コピーしない取り込み・古いコアでは無い。IMP-02）。 */
   copy?: CopyReport | null;
   /** キーワード・説明のメタデータを付けた写真の数（IMP-05）。 */
@@ -1625,6 +1639,10 @@ export interface JobInfo {
   job_id: number;
   kind: JobKind;
   state: JobState;
+  /** 段階（done・total はこの段階の数。古いコアでは省かれる）。 */
+  stage?: JobStage | null;
+  /** いま処理している（最後に処理した）もの。取り込みではファイルの名前（古いコアでは省かれる）。 */
+  item?: string | null;
   done: number;
   total: number;
   result: JobResult | null;
@@ -2186,7 +2204,8 @@ export interface DisplayInfo {
 // 削除
 // ---------------------------------------------------------------------------
 
-export type DeleteKind = "virtual_copies" | "remove_from_catalog" | "trash";
+/** 削除の種類。trash_raw・trash_jpeg は RAW と JPEG の組の片方だけをゴミ箱へ移す（写真は残る）。 */
+export type DeleteKind = "virtual_copies" | "remove_from_catalog" | "trash" | "trash_raw" | "trash_jpeg";
 
 export interface PlannedVariant {
   variant_id: VariantId;
@@ -2231,6 +2250,8 @@ export interface CoreSettings {
   import_skip_duplicates: boolean;
   /** 取り込みの既定: RAW と同時記録の JPEG を別々の写真として取り込む（IMP-06）。 */
   import_separate_raw_jpeg: boolean;
+  /** 取り込みの既定: RAW と JPEG の組のどちらを取り込むか（古いコアでは省かれる）。 */
+  import_pair_files?: PairFiles;
   /** ファイルの内容のハッシュをバックグラウンドで計算する（ORG-03）。 */
   hash_in_background: boolean;
   /** バックグラウンドの計算で、ネットワークのボリュームのファイルも読む。 */
@@ -2246,6 +2267,7 @@ export interface SettingsUpdate {
   default_utc_offset_minutes?: number | null;
   import_skip_duplicates?: boolean | null;
   import_separate_raw_jpeg?: boolean | null;
+  import_pair_files?: PairFiles | null;
   hash_in_background?: boolean | null;
   hash_network_volumes?: boolean | null;
   video_proxy_cache_bytes?: number | null;
@@ -2552,6 +2574,7 @@ export type Command =
   | { type: "thumbnail"; variant_id: VariantId }
   | { type: "preview_path"; variant_id: VariantId }
   | { type: "request_preview"; variant_id: VariantId }
+  | { type: "focus_preview"; variant_id: VariantId | null }
   | { type: "regenerate_previews"; variant_ids: VariantId[] }
   | { type: "open_develop"; variant_id: VariantId }
   | { type: "develop_state" }
@@ -2559,6 +2582,8 @@ export type Command =
   | { type: "end_drag" }
   | { type: "upgrade_process_version" }
   | { type: "upgrade_process_versions"; variant_ids: VariantId[] }
+  // 選んだ写真の現像設定をまとめて初期化する（処理バージョンは保つ。すでに既定の写真・動画は飛ばす）。
+  | { type: "reset_develop_settings"; variant_ids: VariantId[] }
   // カメラプロファイル・ルック（DEV-17。genzo-api の profiles.rs）。
   | { type: "list_profiles"; camera?: string | null }
   | { type: "import_profiles"; paths: string[]; replace: boolean }
@@ -3144,7 +3169,25 @@ export type WarningCode =
   | "video_copy";
 
 export type CoreEvent =
-  | { type: "job_progress"; job_id: number; kind: JobKind; done: number; total: number }
+  | {
+      type: "job_progress";
+      job_id: number;
+      kind: JobKind;
+      /** 段階（done・total はこの段階の数。古いコアでは省かれる）。 */
+      stage?: JobStage | null;
+      /** いま処理している（最後に処理した）もの。取り込みではファイルの名前（古いコアでは省かれる）。 */
+      item?: string | null;
+      done: number;
+      total: number;
+    }
+  | {
+      /** 削除の実行の進捗（ゴミ箱へ移すとき。済んだ・全体の写真の数と、処理している写真のファイルの名前）。 */
+      type: "delete_progress";
+      plan_id: number;
+      done: number;
+      total: number;
+      item?: string | null;
+    }
   | {
       type: "job_finished";
       job_id: number;

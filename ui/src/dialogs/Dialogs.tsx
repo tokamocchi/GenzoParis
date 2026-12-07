@@ -36,7 +36,7 @@ import {
   KeywordDeleteDialog,
   KeywordDialog,
 } from "./OrganizeDialogs";
-import { PasteSettingsDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
+import { PasteSettingsDialog, ResetDevelopDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
 import { ExternalEditDialog } from "./ExternalEditDialog";
 import { SmartPreviewDialog } from "./SmartPreviewDialog";
 import { XmpSidecarDialog } from "./XmpSidecarDialog";
@@ -135,6 +135,9 @@ export function Dialogs() {
       break;
     case "upgrade_process":
       body = <UpgradeProcessDialog targets={dialog.targets} />;
+      break;
+    case "reset_develop":
+      body = <ResetDevelopDialog targets={dialog.targets} />;
       break;
     case "smart_preview":
       body = <SmartPreviewDialog mode={dialog.mode} targets={dialog.targets} />;

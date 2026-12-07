@@ -15,7 +15,7 @@ use parking_lot::{Condvar, Mutex};
 use crate::core::Inner;
 use crate::error::ApiError;
 use crate::events::Event;
-use crate::types::{JobInfo, JobKind, JobResult, JobState};
+use crate::types::{JobInfo, JobKind, JobResult, JobStage, JobState};
 
 /// 終わったジョブを、この件数まで覚えておく（**仮置き**: 256。UI が結果を取りに来るまで残す）。
 const FINISHED_JOBS_KEPT: usize = 256;
@@ -26,6 +26,8 @@ const WAIT_POLL: Duration = Duration::from_millis(50);
 struct Entry {
     kind: JobKind,
     state: JobState,
+    stage: Option<JobStage>,
+    item: Option<String>,
     done: u64,
     total: u64,
     result: Option<JobResult>,
@@ -40,6 +42,8 @@ impl Entry {
             job_id,
             kind: self.kind,
             state: self.state,
+            stage: self.stage,
+            item: self.item.clone(),
             done: self.done,
             total: self.total,
             result: self.result.clone(),
@@ -66,6 +70,8 @@ impl JobRegistry {
             Entry {
                 kind,
                 state: JobState::Running,
+                stage: None,
+                item: None,
                 done: 0,
                 total: 0,
                 result: None,
@@ -84,12 +90,21 @@ impl JobRegistry {
     }
 
     /// 進捗を記録する。記録したら `true`（終わったジョブには記録しない）。
-    fn progress(&self, id: u64, done: u64, total: u64) -> Option<JobKind> {
+    fn progress(
+        &self,
+        id: u64,
+        stage: Option<JobStage>,
+        item: Option<&str>,
+        done: u64,
+        total: u64,
+    ) -> Option<JobKind> {
         let mut entries = self.entries.lock();
         let e = entries.get_mut(&id)?;
         if e.state.is_finished() {
             return None;
         }
+        e.stage = stage;
+        e.item = item.map(str::to_owned);
         e.done = done;
         e.total = total;
         Some(e.kind)
@@ -258,12 +273,31 @@ impl JobCtx<'_> {
         self.token.is_cancelled()
     }
 
-    /// 進捗を知らせる。
+    /// 進捗を知らせる（本体の処理）。
     pub fn progress(&self, done: u64, total: u64) {
-        if let Some(kind) = self.inner.jobs.progress(self.id, done, total) {
+        self.progress_stage(None, done, total);
+    }
+
+    /// 段階 `stage` の進捗を知らせる（`None` は本体の処理。[`JobStage`]）。
+    pub fn progress_stage(&self, stage: Option<JobStage>, done: u64, total: u64) {
+        self.progress_item(stage, None, done, total);
+    }
+
+    /// 段階 `stage` の進捗を、いま処理している（最後に処理した）もの `item`（取り込みではファイルの名前）と
+    /// 一緒に知らせる。`item` は次に知らせるまで覚える（`None` で消す）。
+    pub fn progress_item(
+        &self,
+        stage: Option<JobStage>,
+        item: Option<&str>,
+        done: u64,
+        total: u64,
+    ) {
+        if let Some(kind) = self.inner.jobs.progress(self.id, stage, item, done, total) {
             self.inner.events.emit(Event::JobProgress {
                 job_id: self.id,
                 kind,
+                stage,
+                item: item.map(str::to_owned),
                 done,
                 total,
             });
@@ -388,16 +422,25 @@ mod tests {
         let r = JobRegistry::default();
         let id = r.register(JobKind::Import, CancellationToken::new());
         assert_eq!(r.info(id).unwrap().state, JobState::Running);
-        assert_eq!(r.progress(id, 1, 4), Some(JobKind::Import));
+        assert_eq!(r.progress(id, None, None, 1, 4), Some(JobKind::Import));
         let info = r.info(id).unwrap();
         assert_eq!((info.done, info.total), (1, 4));
+        assert_eq!((info.stage, info.item), (None, None));
+        // 段階と処理中の名前は、次の進捗で置き換える（`None` で消す）。
+        r.progress(id, Some(JobStage::Prepare), Some("DSC00001.ARW"), 2, 4);
+        let info = r.info(id).unwrap();
+        assert_eq!(info.stage, Some(JobStage::Prepare));
+        assert_eq!(info.item.as_deref(), Some("DSC00001.ARW"));
+        r.progress(id, None, None, 1, 4);
+        let info = r.info(id).unwrap();
+        assert_eq!((info.stage, info.item, info.done), (None, None, 1));
         assert_eq!(r.running_count(), 1);
         assert!(r.cancel(id));
         assert!(!r.cancel(id + 100));
         r.finish(id, JobState::Cancelled, None, None);
         assert_eq!(r.info(id).unwrap().state, JobState::Cancelled);
         // 終わった後の進捗・2 回目の終了は記録しない。
-        assert!(r.progress(id, 2, 4).is_none());
+        assert!(r.progress(id, None, None, 2, 4).is_none());
         assert!(r.finish(id, JobState::Succeeded, None, None).is_none());
         assert_eq!(r.running_count(), 0);
     }

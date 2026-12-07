@@ -407,6 +407,10 @@ export const setAsMaster = async (variant_id: VariantId) =>
 // --- サムネイル・プレビュー ---
 export const requestPreview = async (variant_id: VariantId) =>
   (await execute({ type: "request_preview", variant_id }, "path")).path;
+/** ルーペに表示中の写真を知らせる（その写真の標準プレビューの作成を先にする。null なら表示中の写真はない）。 */
+export const focusPreview = async (variant_id: VariantId | null) => {
+  await execute({ type: "focus_preview", variant_id }, "ok");
+};
 export const regeneratePreviews = async (variant_ids: VariantId[]) =>
   (await execute({ type: "regenerate_previews", variant_ids }, "job_started")).job_id;
 
@@ -613,6 +617,9 @@ export const prepareExternalEdit = async (variant_id: VariantId): Promise<Extern
 /** 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。すでに最新の写真・動画は飛ばす）。更新した数。 */
 export const upgradeProcessVersions = async (variant_ids: VariantId[]) =>
   (await execute({ type: "upgrade_process_versions", variant_ids }, "updated")).count;
+/** 選んだ写真の現像設定をまとめて初期化する（処理バージョンは保つ）。初期化した数を返す。 */
+export const resetDevelopSettings = async (variant_ids: VariantId[]) =>
+  (await execute({ type: "reset_develop_settings", variant_ids }, "updated")).count;
 export const createVirtualCopy = async (variant_id: VariantId, name: string | null = null) =>
   (await execute({ type: "create_virtual_copy", variant_id, name }, "variant_created")).variant_id;
 /**

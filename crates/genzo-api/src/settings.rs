@@ -19,7 +19,7 @@ use crate::core::{Core, Inner, SettingsUpdateStage};
 use crate::error::ApiError;
 use crate::events::{CatalogChange, Event, EventHub, WarningCode};
 use crate::jobs::spawn_job;
-use crate::types::{CoreSettings, JobKind, JobResult, SettingsUpdate};
+use crate::types::{CoreSettings, JobKind, JobResult, PairFiles, SettingsUpdate};
 
 /// 設定テーブルのキー: L1 プレビューのキャッシュの場所。
 pub const KEY_PREVIEW_CACHE_DIR: &str = "api.preview_cache_dir";
@@ -33,6 +33,9 @@ pub const KEY_DEFAULT_UTC_OFFSET_MINUTES: &str = "api.default_utc_offset_minutes
 pub const KEY_IMPORT_SKIP_DUPLICATES: &str = "api.import_skip_duplicates";
 /// 設定テーブルのキー: 取り込みの既定で、RAW と同時記録の JPEG を別々の写真として取り込む（`true` / `false`）。
 pub const KEY_IMPORT_SEPARATE_RAW_JPEG: &str = "api.import_separate_raw_jpeg";
+
+/// 設定テーブルのキー: 取り込みの既定の、RAW と JPEG の組のどちらを取り込むか（`both`・`raw_only`・`jpeg_only`）。
+pub const KEY_IMPORT_PAIR_FILES: &str = "api.import_pair_files";
 /// 設定テーブルのキー: ファイルの内容のハッシュをバックグラウンドで計算する（`true` / `false`）。
 pub const KEY_HASH_IN_BACKGROUND: &str = "api.hash_in_background";
 /// 設定テーブルのキー: バックグラウンドの計算で、ネットワークのボリュームのファイルも読む（`true` / `false`）。
@@ -124,6 +127,13 @@ pub(crate) fn load(
         default_utc_offset_minutes,
         import_skip_duplicates: flag(KEY_IMPORT_SKIP_DUPLICATES, true)?,
         import_separate_raw_jpeg: flag(KEY_IMPORT_SEPARATE_RAW_JPEG, false)?,
+        import_pair_files: match catalog.setting(KEY_IMPORT_PAIR_FILES)? {
+            Some(v) => PairFiles::parse(&v).unwrap_or_else(|| {
+                bad(KEY_IMPORT_PAIR_FILES, &v);
+                PairFiles::Both
+            }),
+            None => PairFiles::Both,
+        },
         hash_in_background: flag(KEY_HASH_IN_BACKGROUND, true)?,
         hash_network_volumes: flag(KEY_HASH_NETWORK_VOLUMES, false)?,
         video_proxy_cache_bytes,
@@ -293,6 +303,9 @@ impl Core {
         if let Some(m) = update.default_utc_offset_minutes {
             entries.push((KEY_DEFAULT_UTC_OFFSET_MINUTES, m.to_string()));
         }
+        if let Some(p) = update.import_pair_files {
+            entries.push((KEY_IMPORT_PAIR_FILES, p.as_str().to_owned()));
+        }
         for (key, value) in [
             (KEY_IMPORT_SKIP_DUPLICATES, update.import_skip_duplicates),
             (
@@ -344,6 +357,9 @@ impl Core {
             }
             if let Some(v) = update.import_separate_raw_jpeg {
                 s.import_separate_raw_jpeg = v;
+            }
+            if let Some(v) = update.import_pair_files {
+                s.import_pair_files = v;
             }
             if let Some(v) = update.hash_in_background {
                 s.hash_in_background = v;

@@ -18,25 +18,34 @@ import {
 
 describe("取り込みの設定（IMP-04・IMP-06）", () => {
   it("初めの値はカタログの設定（古いコアでは genzo-api の既定）", () => {
-    expect(importChoiceFrom(MOCK_CORE_SETTINGS)).toEqual({ skipDuplicates: true, separateRawJpeg: false });
+    expect(importChoiceFrom(MOCK_CORE_SETTINGS)).toEqual({ skipDuplicates: true, separateRawJpeg: false, pairFiles: "both" });
     expect(importChoiceFrom({ ...MOCK_CORE_SETTINGS, import_skip_duplicates: false, import_separate_raw_jpeg: true })).toEqual({
       skipDuplicates: false,
       separateRawJpeg: true,
+      pairFiles: "both",
     });
-    expect(importChoiceFrom(null)).toEqual({ skipDuplicates: true, separateRawJpeg: false });
-    expect(importChoiceFrom({})).toEqual({ skipDuplicates: true, separateRawJpeg: false });
+    expect(importChoiceFrom({ ...MOCK_CORE_SETTINGS, import_pair_files: "raw_only" }).pairFiles).toBe("raw_only");
+    expect(importChoiceFrom(null)).toEqual({ skipDuplicates: true, separateRawJpeg: false, pairFiles: "both" });
+    expect(importChoiceFrom({})).toEqual({ skipDuplicates: true, separateRawJpeg: false, pairFiles: "both" });
   });
 
   it("指定は省かずに渡し、変えた項目だけを既定として保存する", () => {
-    const same = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: true, separateRawJpeg: false });
-    expect(same).toEqual({ options: { skip_duplicates: true, separate_raw_jpeg: false }, update: null });
-    const changed = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: false, separateRawJpeg: false });
+    const same = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: true, separateRawJpeg: false, pairFiles: "both" });
+    expect(same).toEqual({ options: { skip_duplicates: true, separate_raw_jpeg: false, pair_files: "both" }, update: null });
+    const changed = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: false, separateRawJpeg: false, pairFiles: "both" });
     expect(changed).toEqual({
-      options: { skip_duplicates: false, separate_raw_jpeg: false },
+      options: { skip_duplicates: false, separate_raw_jpeg: false, pair_files: "both" },
       update: { import_skip_duplicates: false },
     });
-    const both = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: false, separateRawJpeg: true });
+    const both = importChoiceRequest(MOCK_CORE_SETTINGS, { skipDuplicates: false, separateRawJpeg: true, pairFiles: "both" });
     expect(both.update).toEqual({ import_skip_duplicates: false, import_separate_raw_jpeg: true });
+    const rawOnly = importChoiceRequest(MOCK_CORE_SETTINGS, {
+      skipDuplicates: true,
+      separateRawJpeg: false,
+      pairFiles: "raw_only",
+    });
+    expect(rawOnly.options.pair_files).toBe("raw_only");
+    expect(rawOnly.update).toEqual({ import_pair_files: "raw_only" });
   });
 });
 
@@ -48,6 +57,10 @@ describe("取り込みの結果の知らせ", () => {
     expect(n.detail).toContain("取り込まなかったファイル（2 件）");
     expect(n.detail).toContain("・/p/SD/DSC00001.ARW（同じ内容: /p/2024/DSC00001.ARW）");
     expect(n.detail).toContain("RAW と同時記録の JPEG 3 件を、RAW と 1 枚の写真にまとめました");
+    const raw = describeImportReport({ ...MOCK_IMPORT_REPORT, pair_files: "raw_only", skipped_pair_files: 4 });
+    expect(raw.detail).toContain("RAW と JPEG の両方があったため、JPEG 4 件は取り込みませんでした（設定）");
+    const jpeg = describeImportReport({ ...MOCK_IMPORT_REPORT, pair_files: "jpeg_only", skipped_pair_files: 1 });
+    expect(jpeg.detail).toContain("RAW 1 件は取り込みませんでした");
   });
 
   it("登録できなかったものがあれば注意。設定により登録した重複は別に挙げる", () => {

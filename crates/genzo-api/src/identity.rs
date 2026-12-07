@@ -168,10 +168,14 @@ pub(crate) struct ContentCheck {
 /// （記録になければ候補のファイルを読んで求め、記録する）と比べる。新しいファイルを読めない・途中で
 /// 変わった場合と、候補を読めない場合は、同じとはみなさない（取り込む）。取り消されたら
 /// [`ApiError::Cancelled`]。
+///
+/// `known_full_hash` は、新しいファイルの全体のハッシュが分かっていればその値（コピー取り込みで、コピーしながら
+/// 求めたもの）。渡せば新しいファイルを読まない。
 pub(crate) fn check_catalog_duplicate(
     inner: &Inner,
     path: &Path,
     facts: &FileFacts,
+    known_full_hash: Option<&str>,
     token: &CancellationToken,
 ) -> Result<ContentCheck, ApiError> {
     let candidates: Vec<(FileRecord, Option<PathBuf>, VariantId)> = inner.with_catalog(|c| {
@@ -189,10 +193,13 @@ pub(crate) fn check_catalog_duplicate(
     if candidates.is_empty() {
         return Ok(ContentCheck::default());
     }
-    let own = match verified_full_hash(path, facts, token) {
-        Ok(Some(h)) => h,
-        Ok(None) | Err(HashFailure::Io(_)) => return Ok(ContentCheck::default()),
-        Err(HashFailure::Cancelled) => return Err(ApiError::Cancelled),
+    let own = match known_full_hash {
+        Some(h) => h.to_owned(),
+        None => match verified_full_hash(path, facts, token) {
+            Ok(Some(h)) => h,
+            Ok(None) | Err(HashFailure::Io(_)) => return Ok(ContentCheck::default()),
+            Err(HashFailure::Cancelled) => return Err(ApiError::Cancelled),
+        },
     };
     for (rec, cand_path, variant_id) in candidates {
         let theirs = match &rec.full_hash {

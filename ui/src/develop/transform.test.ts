@@ -11,6 +11,7 @@ import type { DevelopState } from "../api/types";
 import { DEFAULT_PASTE_SELECTION, PASTE_GROUP_ITEMS, restorePasteSelection, toSettingGroups } from "../dialogs/pasteLogic";
 import { appStore } from "../state/app";
 import { applySettings, developStore, openDevelopFor } from "../state/develop";
+import { gBoxSize, refitCropForAngle } from "./cropMath";
 import { DevelopPanel } from "./DevelopPanel";
 import {
   TRANSFORM_PROCESS_VERSION,
@@ -133,6 +134,39 @@ describe("自動の遠近補正（Upright）の送信", () => {
     expect(appStore.get().toasts.some((t) => t.message.includes("自動の補正（垂直）"))).toBe(true);
   });
 
+  it("水平（角度を自動補正）で縦横比を固定していれば、切り抜きの枠もその比に合わせ直す", async () => {
+    await openDevelopFor(7);
+    const s = developStore.get().settings!;
+    const aspect = { ratio: { w: 1, h: 1 } };
+    const crop = { left: 0.25, top: 0, right: 0.75, bottom: 0.75 };
+    developStore.set({ settings: { ...s, geometry: { crop, angle_deg: 0, aspect } } });
+    const size = { ow: 6000, oh: 4000, gw: 6000, gh: 4000 };
+    await applyUpright("level", size);
+    const g = developStore.get().settings!.geometry;
+    expect(g.angle_deg).toBe(-0.75);
+    expect(g.crop).toEqual(refitCropForAngle(crop, aspect, size, 0, -0.75));
+    expect(g.crop).not.toEqual(crop);
+    // 回転した後の外接矩形の上でも、画素の縦横比は 1 : 1 のまま。
+    const box = gBoxSize(size.ow, size.oh, -0.75, null);
+    const ratio = ((g.crop.right - g.crop.left) * box.width) / ((g.crop.bottom - g.crop.top) * box.height);
+    expect(ratio).toBeCloseTo(1, 6);
+    expect(developStore.get().settings!.transform).toEqual(s.transform);
+    expect(appStore.get().toasts.some((t) => t.message.includes("自動の補正（水平）: 角度 -0.75°"))).toBe(true);
+  });
+
+  it("大きさが分からない・縦横比が自由なら、角度だけを入れる", async () => {
+    await openDevelopFor(8);
+    const s = developStore.get().settings!;
+    const crop = { left: 0.25, top: 0, right: 0.75, bottom: 0.75 };
+    developStore.set({ settings: { ...s, geometry: { crop, angle_deg: 0, aspect: { ratio: { w: 1, h: 1 } } } } });
+    await applyUpright("level");
+    expect(developStore.get().settings!.geometry.crop).toEqual(crop);
+    developStore.set({ settings: { ...s, geometry: { crop, angle_deg: 0, aspect: null } } });
+    await applyUpright("level", { ow: 6000, oh: 4000, gw: 6000, gh: 4000 });
+    expect(developStore.get().settings!.geometry.crop).toEqual(crop);
+    expect(developStore.get().settings!.geometry.angle_deg).toBe(-0.75);
+  });
+
   it("縦横比・拡大縮小・ずらしは今のまま、水平では変形を変えない", () => {
     const cur = { ...defaultTransform(), scale: 110, offset_x: 12, vertical: 5 };
     const suggested = { ...defaultTransform(), vertical: -18, horizontal: 4 };
@@ -247,6 +281,8 @@ describe("変形のパネルを描く", () => {
     expect(html).toContain(">水平<");
     expect(html).toContain(">垂直<");
     expect(html).toContain(">完全<");
+    // 「切り抜きと角度」からも、角度だけの自動補正を使える。
+    expect(html).toContain(">角度を自動補正<");
     expect(html).toContain("X オフセット");
     expect(html).toContain("拡大・縮小");
     expect(html).not.toContain("変形（遠近補正）は使われません");

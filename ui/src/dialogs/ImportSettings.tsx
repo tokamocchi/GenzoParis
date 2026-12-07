@@ -7,12 +7,13 @@
 
 import { useRef } from "react";
 
-import type { MetadataField, NamePreview, PresetInfo } from "../api/types";
+import type { MetadataField, NamePreview, PairFiles, PresetInfo } from "../api/types";
 import { describeGroups, groupPresets } from "../develop/presetLogic";
 import { COPYRIGHT_STATUS_OPTIONS, MAX_METADATA_CHARS, METADATA_GROUPS } from "../library/metadataEdit";
 import {
   FOLDER_RULE_OPTIONS,
   type ImportChoice,
+  PAIR_FILES_OPTIONS,
   type ImportForm,
   TEMPLATE_PRESETS,
   TEMPLATE_TOKENS,
@@ -347,6 +348,23 @@ export function ImportSettings(props: {
           </span>
         </span>
       </label>
+      <div className="field">
+        <label htmlFor="import-pair-files">RAW と JPEG の両方があるとき</label>
+        <select
+          id="import-pair-files"
+          value={choice.pairFiles}
+          onChange={(e) => setChoice((c) => ({ ...c, pairFiles: e.target.value as PairFiles }))}
+        >
+          {PAIR_FILES_OPTIONS.map((o) => (
+            <option key={o.value} value={o.value}>
+              {o.label}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div className="dlg-note">
+        片方だけにすると、同じフォルダで拡張子だけが違うもう片方は取り込みません（片方しかない写真は取り込みます）
+      </div>
     </>
   );
 }

@@ -9,7 +9,9 @@
 // - 50 万件では内容の幅がブラウザの要素の大きさの上限を超えうるので、スクロールの領域の幅を
 //   MAX_FILMSTRIP_SCROLL_PX までに抑え、スクロールの位置（物理）と内容の位置（仮想）を比例させる
 //   （react-virtual の observeElementOffset・scrollToFn の間に入る。上限に収まるときは同じ値）。
-// - 表示中の写真（selection.current）を枠で強調し、見える位置に保つ（端に寄ったら中央に置く）。
+// - 表示中の写真（selection.current）を白い太い枠で強調し、見える位置に保つ（端に寄ったら中央に置く）。選択中の
+//   写真は明るい面と細い枠にする（グリッドと同じ見分け方。面だけでは Shift で選んだ範囲が分かりにくかった）。
+//   2 枚以上を選んでいれば、選んだ枚数を右上に出す。
 // - クリックでその写真を表示し、選択をその 1 枚にする。Ctrl / ⌘ + クリックは選択に足す・外す、Shift + クリックは
 //   表示中の写真からの範囲を選択に足す（どちらも表示中の写真は変えない。Lightroom と同じ。state/app.ts の
 //   selectIndex の keepCurrent）。縦のホイールで横に送る。
@@ -26,6 +28,7 @@ import { type MouseEvent, type WheelEvent, memo, useEffect, useLayoutEffect, use
 import type { VariantId, VariantSummary } from "../api/types";
 import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
+import { formatCount } from "../dialogs/dialogFormat";
 import { formatCaptureTime } from "../format";
 import { FastScrollDetector } from "../library/scrollMapper";
 import { StackBadgeButton } from "../library/StackBadge";
@@ -210,6 +213,7 @@ export function Filmstrip() {
         </div>
       </div>
       {count === 0 && <div className="filmstrip-empty">表示する写真・動画がありません</div>}
+      {ids.length > 1 && <div className="filmstrip-count">{formatCount(ids.length)} 枚を選択中</div>}
     </div>
   );
 }

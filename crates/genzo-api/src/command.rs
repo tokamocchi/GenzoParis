@@ -479,6 +479,13 @@ pub enum Command {
         /// variant。
         variant_id: VariantId,
     },
+    /// ルーペに表示中の写真を知らせる（その写真の L1 の作成を先にする。[`crate::Core::focus_preview`]）。
+    /// → [`Response::Ok`]
+    FocusPreview {
+        /// 表示中の写真（`null` なら表示中の写真はない）。
+        #[serde(default)]
+        variant_id: Option<VariantId>,
+    },
     /// 取り込み元のフォルダを走査して、取り込める写真・動画の一覧を返す（取り込む前の選択。何も登録しない。
     /// [`crate::Core::scan_import_source`]）。サムネイルは [`crate::Core::import_source_thumbnail`]（UI では
     /// アプリの `genzo://` の配信）で取る。→ [`Response::ImportSource`]
@@ -598,6 +605,12 @@ pub enum Command {
     /// 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。[`crate::Core::upgrade_process_versions`]。
     /// すでに最新の写真・動画は飛ばす）。→ [`Response::Updated`]（更新した数）
     UpgradeProcessVersions {
+        /// 対象。
+        variant_ids: Vec<VariantId>,
+    },
+    /// 選んだ写真の現像設定をまとめて初期化する（[`crate::Core::reset_develop_settings`]。処理バージョンは
+    /// 保つ。すでに既定の写真・動画は飛ばす）。→ [`Response::Updated`]（初期化した数）
+    ResetDevelopSettings {
         /// 対象。
         variant_ids: Vec<VariantId>,
     },
@@ -2013,6 +2026,10 @@ impl Core {
             C::RequestPreview { variant_id } => R::Path {
                 path: self.request_preview(variant_id)?,
             },
+            C::FocusPreview { variant_id } => {
+                self.focus_preview(variant_id)?;
+                R::Ok
+            }
             C::ScanImportSource { path, recursive } => {
                 R::ImportSource(Box::new(self.scan_import_source(&path, recursive)?))
             }
@@ -2078,6 +2095,9 @@ impl Core {
             C::UpgradeProcessVersion => R::Develop(Box::new(self.upgrade_process_version()?)),
             C::UpgradeProcessVersions { variant_ids } => R::Updated {
                 count: self.upgrade_process_versions(&variant_ids)? as u64,
+            },
+            C::ResetDevelopSettings { variant_ids } => R::Updated {
+                count: self.reset_develop_settings(&variant_ids)? as u64,
             },
             C::RenderDevelop => R::Frame(Box::new(self.render_develop()?)),
             C::RenderRegion { request } => R::Region(Box::new(self.render_region(&request)?.info)),
@@ -3362,6 +3382,9 @@ mod tests {
                 auto_sync: false,
             },
             Command::UpgradeProcessVersions {
+                variant_ids: vec![VariantId::new(1), VariantId::new(2)],
+            },
+            Command::ResetDevelopSettings {
                 variant_ids: vec![VariantId::new(1), VariantId::new(2)],
             },
             Command::Export {

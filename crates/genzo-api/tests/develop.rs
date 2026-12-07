@@ -7,7 +7,8 @@ mod common;
 use common::{Env, WAIT_LIMIT, all_items, by_name, drain, hashes, import, wait_until, write_jpeg};
 use genzo_api::{
     ApiError, DevelopSettings, Event, GpuMode, HISTORY_LABEL_BLACK_WHITE, HISTORY_LABEL_PASTE,
-    JobResult, PasteReport, PasteVersion, RenderBackend, RenderQuality, SettingGroups, VariantId,
+    HISTORY_LABEL_RESET_ALL, JobResult, PasteReport, PasteVersion, RenderBackend, RenderQuality,
+    SettingGroups, VariantId,
 };
 use genzo_model::{CropRect, WhiteBalance};
 
@@ -798,6 +799,88 @@ fn upgrade_process_versions_updates_only_older_photos() {
     // コマンドの形。
     let json = core.execute_json(
         &serde_json::json!({"type": "upgrade_process_versions", "variant_ids": [b]}).to_string(),
+    );
+    let value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    assert_eq!(
+        value["ok"],
+        serde_json::json!({"type": "updated", "count": 1})
+    );
+    core.close().unwrap();
+}
+
+/// 選んだ写真の現像設定をまとめて初期化する（グリッドの右クリックのメニュー）: 処理バージョンと外部データは
+/// 保ち、ほかを既定に戻して履歴に残す（Undo で戻せる）。すでに既定の写真と動画は飛ばす。現像中の写真は
+/// 保存待ちの変更を先に保存してから初期化し、セッションの設定も初期化する。
+#[test]
+fn reset_develop_settings_resets_selected_photos() {
+    let env = Env::new();
+    for (i, name) in ["A.jpg", "B.jpg", "C.jpg"].into_iter().enumerate() {
+        write_jpeg(&env.photos.join(name), (48, 32), i as u8 + 1, None);
+    }
+    let has_video = common::make_video(&env.photos.join("V.mp4"), "2024-05-01T09:00:00Z");
+    let core = env.open();
+    import(&core, &env.photos);
+    let items = all_items(&core);
+    let id = |n: &str| by_name(&items, n).variant_id;
+    let (a, b, c) = (id("A.jpg"), id("B.jpg"), id("C.jpg"));
+    let version_c = core.develop_settings(c).unwrap().process_version;
+    let edited = DevelopSettings {
+        process_version: 1,
+        exposure_ev: 0.75,
+        ..core.develop_settings(b).unwrap()
+    };
+    core.paste_settings_with(
+        &edited,
+        &[b],
+        SettingGroups::ALL,
+        PasteVersion::Source,
+        "編集",
+    )
+    .unwrap();
+    // A を現像中にして、保存待ちの変更を作る。
+    let state = core.open_develop(a).unwrap();
+    let mut pending = state.settings.clone();
+    pending.contrast = 15.0;
+    core.set_settings(&pending, false).unwrap();
+
+    let mut targets = vec![a, b, c, b];
+    if has_video {
+        targets.push(id("V.mp4"));
+    }
+    assert_eq!(
+        core.reset_develop_settings(&targets).unwrap(),
+        2,
+        "C は既定のまま"
+    );
+    for v in [a, b, c] {
+        let s = core.develop_settings(v).unwrap();
+        assert_eq!(s.exposure_ev, 0.0, "{v}");
+        assert_eq!(s.contrast, 0.0, "{v}");
+    }
+    assert_eq!(
+        core.develop_settings(b).unwrap().process_version,
+        1,
+        "処理バージョンは保つ"
+    );
+    assert_eq!(core.develop_settings(c).unwrap().process_version, version_c);
+    assert_eq!(labels(&core, a).last().unwrap(), HISTORY_LABEL_RESET_ALL);
+    assert_eq!(labels(&core, b).last().unwrap(), HISTORY_LABEL_RESET_ALL);
+    assert_ne!(
+        labels(&core, c).last().map(String::as_str),
+        Some(HISTORY_LABEL_RESET_ALL),
+        "既定の写真は記録しない"
+    );
+    // 現像のセッションの設定も初期化した。
+    assert_eq!(
+        core.develop_state().unwrap().unwrap().settings.contrast,
+        0.0
+    );
+    // もう一度は何もしない。Undo で戻せる。
+    assert_eq!(core.reset_develop_settings(&[a, b, c]).unwrap(), 0);
+    assert_eq!(core.undo(b).unwrap().unwrap().exposure_ev, 0.75);
+    // コマンドの形。
+    let json = core.execute_json(
+        &serde_json::json!({"type": "reset_develop_settings", "variant_ids": [b]}).to_string(),
     );
     let value: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(

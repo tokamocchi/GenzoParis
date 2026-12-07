@@ -50,6 +50,8 @@ if (sections) {
 
 const N = 30;
 const VIDEOS = new URLSearchParams(location.search).get("videos") !== null;
+// `?pairs` を付けると、3 件に 1 件を RAW と同時記録の JPEG の組にする（削除の「RAW だけ・JPEG だけ」の確認用）。
+const PAIRS = new URLSearchParams(location.search).get("pairs") !== null;
 const TITLES = ["夕景", "山と湖", "夜景", "森", "砂丘", "オーロラ", "花畑", "霧", "桜", "海岸"];
 const CAMERAS = ["SONY ILCE-7M4", "SONY ILCE-7CM2", "SONY ILCE-7RM5"];
 const LENSES = ["FE 24-70mm F2.8 GM II", "FE 70-200mm F2.8 GM OSS II", "FE 20mm F1.8 G"];
@@ -77,6 +79,7 @@ const items = Array.from({ length: N }, (_, i) => {
     height: 4672,
     capture: { raw, offset: "+09:00", tz_source: "exif", tz_assumed: "+09:00", correction_s: 0, utc: utc.toISOString() } as Any,
     thumb_rev: "r1",
+    has_sidecar_jpeg: PAIRS && i % 3 === 0,
     // `?videos` を付けると、2 件目を横長の動画、5 件目を縦長の動画にする（グリッドの動画の印・スクラブ表示の確認用。
     // README の画像には使わない）。
     ...(VIDEOS && i === 1
@@ -441,6 +444,8 @@ function core(c: Any): Any {
         years: part(["2024", "2025", "2026"]),
       };
     }
+    case "reset_develop_settings":
+      return { type: "updated", count: new Set(c.variant_ids as number[]).size };
     case "culling_assist":
     case "auto_tone_variants":
       return { type: "job_started", job_id: 901 };
@@ -540,6 +545,29 @@ function core(c: Any): Any {
       return { type: "variant_collections", collection_ids: [] };
     case "variant_stacks":
       return { type: "stacks", stacks: [] };
+    case "plan_delete": {
+      const chosen = items.filter((v) => (c.variant_ids as number[]).includes(v.variant_id));
+      const pair = c.kind === "trash_raw" || c.kind === "trash_jpeg";
+      const targets = pair ? chosen.filter((v) => v.has_sidecar_jpeg) : chosen;
+      if (pair && targets.length === 0) {
+        throw { kind: "invalid_input", message: "選んだ写真に、RAW と JPEG の両方がある写真がありません" };
+      }
+      return {
+        type: "delete_plan",
+        ...{
+          plan_id: 1,
+          kind: c.kind,
+          assets: targets.map((v) => v.asset_id),
+          variants: pair ? [] : targets.map((v) => ({ variant_id: v.variant_id, asset_id: v.asset_id, is_master: true, name: null })),
+          files: targets.map((v) => ({
+            file_id: v.file_id,
+            asset_id: v.asset_id,
+            role: c.kind === "trash_jpeg" ? "sidecar_jpeg" : "primary",
+            path: `/Users/me/Pictures/2026/${c.kind === "trash_jpeg" ? v.file_name.replace(".ARW", ".JPG") : v.file_name}`,
+          })),
+        },
+      };
+    }
     case "metadata_summary":
       return { type: "metadata", assets: c.variant_ids.length, fields: [] };
     case "open_develop":

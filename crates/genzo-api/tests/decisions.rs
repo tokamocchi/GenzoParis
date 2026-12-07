@@ -503,6 +503,76 @@ fn repeated_preview_requests_do_not_restart_regeneration() {
     core.close().unwrap();
 }
 
+/// ルーペで写真を次々に送ったとき: 表示中の写真（`focus_preview`）の L1 を、先に要求された（通り過ぎた）写真
+/// より先に作る（通り過ぎた写真の要求が先に並び、表示中の写真の L1 がいつまでもできなかった）。通り過ぎた
+/// 写真の要求は取り消さず、後で作る。
+#[test]
+fn the_focused_photo_is_rendered_before_passed_photos() {
+    use std::sync::{Arc, Mutex};
+
+    let env = Env::new();
+    for (i, name) in ["A.jpg", "B.jpg", "C.jpg", "D.jpg"].iter().enumerate() {
+        common::write_jpeg(&env.photos.join(name), (120, 80), i as u8 + 1, None);
+    }
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let (release_tx, release_rx) = crossbeam_channel::bounded::<()>(0);
+    let core = {
+        let order = Arc::clone(&order);
+        env.open_with_hooks(move |h| {
+            h.on_regenerate_start = Some(Arc::new(move |v| {
+                let first = {
+                    let mut o = order.lock().unwrap();
+                    o.push(v);
+                    o.len() == 1
+                };
+                // 1 枚目は、テストが要求を送り終えるまで止める（残りを待たせる）。
+                if first {
+                    let _ = release_rx.recv_timeout(Duration::from_secs(30));
+                }
+            }));
+        })
+    };
+    common::import(&core, &env.photos);
+    core.wait_idle();
+    let items = all_items(&core);
+    let ids: Vec<_> = ["A.jpg", "B.jpg", "C.jpg", "D.jpg"]
+        .iter()
+        .map(|n| by_name(&items, n).variant_id)
+        .collect();
+    // A を表示して作り始め、B・C を通り過ぎて D で止まる。
+    core.focus_preview(Some(ids[0])).unwrap();
+    assert!(core.request_preview(ids[0]).unwrap().is_none());
+    wait_until("A の作成が始まる", || {
+        order.lock().unwrap().len() == 1
+    });
+    for &v in &ids[1..] {
+        core.focus_preview(Some(v)).unwrap();
+        assert!(core.request_preview(v).unwrap().is_none());
+    }
+    // D の表示の後に、前後の写真の先読みの要求が来ても、D が先。
+    assert!(core.request_preview(ids[2]).unwrap().is_none());
+    release_tx.send(()).unwrap();
+    wait_until("すべての L1 ができる", || {
+        ids.iter().all(|&v| core.preview_path(v).unwrap().is_some())
+    });
+    core.wait_idle();
+    let order = order.lock().unwrap().clone();
+    assert_eq!(order.len(), 4, "{order:?}");
+    assert_eq!(order[0], ids[0]);
+    assert_eq!(order[1], ids[3], "表示中の写真が先: {order:?}");
+    // 先読み（P2）は、通り過ぎた写真（P3）より先。
+    assert_eq!(order[2], ids[2], "{order:?}");
+    assert_eq!(order[3], ids[1], "{order:?}");
+    core.focus_preview(None).unwrap();
+    // JSON のコマンドでも知らせられる。
+    let out = core.execute_json(&format!(
+        r#"{{"type":"focus_preview","variant_id":{}}}"#,
+        ids[0].get()
+    ));
+    assert!(out.contains(r#""ok""#), "{out}");
+    core.close().unwrap();
+}
+
 /// No.31: 動画の variant には現像設定を保存しない（一括適用・Undo / Redo はエラーで、何も保存しない）。
 #[test]
 fn develop_settings_cannot_be_saved_for_videos() {

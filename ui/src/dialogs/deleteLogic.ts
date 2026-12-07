@@ -1,9 +1,9 @@
 // 削除のダイアログ（FILE-01）の説明・計画の要約・結果のまとめ（DOM を使わない純粋な計算）。
 //
-// 削除は 3 つの別々の操作（genzo-api の delete.rs）。どれも計画（影響の一覧）を見せてから実行し、計画の後に
+// 削除は 3 つの別々の操作と、RAW と JPEG の組の片方だけをゴミ箱へ移す操作（genzo-api の delete.rs）。どれも計画（影響の一覧）を見せてから実行し、計画の後に
 // カタログが変わっていれば、コアは実行せずに PlanOutdated（kind は conflict）を返す。
 
-import type { DeleteKind, DeletePlan, DeleteReport, ErrorInfo, FileIssue } from "../api/types";
+import type { DeleteKind, DeletePlan, DeleteReport, ErrorInfo, FileIssue, VariantId, VariantSummary } from "../api/types";
 import { type Notice, baseName, formatCount } from "./dialogFormat";
 
 export interface DeleteKindOption {
@@ -12,6 +12,8 @@ export interface DeleteKindOption {
   description: string;
   /** 元のファイルに触れるか（危険の色で示す）。 */
   danger: boolean;
+  /** RAW と JPEG の組の片方だけを移す種類（組の写真を選んでいるときだけ出す）。 */
+  pairOnly?: boolean;
 }
 
 export const DELETE_KIND_OPTIONS: DeleteKindOption[] = [
@@ -30,12 +32,52 @@ export const DELETE_KIND_OPTIONS: DeleteKindOption[] = [
     danger: true,
   },
   {
+    kind: "trash_jpeg",
+    label: "JPEG だけをゴミ箱に移す",
+    description:
+      "RAW と同時記録の JPEG の両方がある写真の、JPEG のファイルだけを OS のゴミ箱へ移します。写真は RAW のまま残り、評価・現像設定・仮想コピーなどもそのままです。両方がない写真は対象にしません。",
+    danger: true,
+    pairOnly: true,
+  },
+  {
+    kind: "trash_raw",
+    label: "RAW だけをゴミ箱に移す",
+    description:
+      "RAW と同時記録の JPEG の両方がある写真の、RAW のファイルだけを OS のゴミ箱へ移します。写真は残り、JPEG を元に表示・現像します（評価・現像設定・仮想コピーなどはそのまま。RAW 向けの調整は JPEG では見え方が変わることがあります）。両方がない写真は対象にしません。",
+    danger: true,
+    pairOnly: true,
+  },
+  {
     kind: "virtual_copies",
     label: "仮想コピーだけを削除",
     description: "選んだ仮想コピーを削除します。マスター（元の写真）と元のファイルはそのままです。",
     danger: false,
   },
 ];
+
+/** RAW と JPEG の組の片方だけを移す種類か。 */
+export function isPairKind(kind: DeleteKind): boolean {
+  return kind === "trash_raw" || kind === "trash_jpeg";
+}
+
+/** ゴミ箱へファイルを移す種類か（実行中に進捗を出す）。 */
+export function movesToTrash(kind: DeleteKind): boolean {
+  return kind === "trash" || isPairKind(kind);
+}
+
+/**
+ * 選んだ写真に RAW と JPEG の組があるかもしれないか（組の片方だけを移す選択肢を出すか）。読み込み済みの
+ * 項目で組と分かるものがあれば真。読み込んでいない（分からない）項目があれば、コアに確かめさせるため真。
+ */
+export function mayHavePairs(
+  ids: readonly VariantId[],
+  lookup: (id: VariantId) => Pick<VariantSummary, "has_sidecar_jpeg"> | undefined,
+): boolean {
+  return ids.some((id) => {
+    const s = lookup(id);
+    return s === undefined || s.has_sidecar_jpeg;
+  });
+}
 
 export function deleteKindLabel(kind: DeleteKind): string {
   return DELETE_KIND_OPTIONS.find((o) => o.kind === kind)?.label ?? kind;
@@ -105,8 +147,19 @@ export function describeDeletePlan(kind: DeleteKind, s: DeletePlanSummary): stri
     case "virtual_copies":
       lines.push(`${formatCount(s.variants)} 件の仮想コピーを削除します。元のファイルは変わりません。`);
       break;
+    case "trash_raw":
+    case "trash_jpeg": {
+      const side = kind === "trash_raw" ? "RAW" : "JPEG";
+      const rest = kind === "trash_raw" ? "JPEG" : "RAW";
+      lines.push(
+        `RAW と JPEG の両方がある ${formatCount(s.assets)} 枚の、${side} のファイル ${formatCount(s.trashableFiles)} 個を OS のゴミ箱へ移します。`,
+      );
+      lines.push(`写真はカタログに残り、${rest} を元に表示します（評価・現像設定・仮想コピーなどはそのままです）。`);
+      lines.push("移す前にファイルを確かめ、元の場所が見えない（ドライブが外れているなど）写真は移しません。");
+      break;
+    }
   }
-  if (s.pairedJpegs > 0 && kind !== "virtual_copies") {
+  if (s.pairedJpegs > 0 && (kind === "trash" || kind === "remove_from_catalog")) {
     lines.push(
       kind === "trash"
         ? `RAW と同時記録の JPEG（${formatCount(s.pairedJpegs)} 組）は 1 枚の写真なので、RAW と JPEG の両方のファイルをゴミ箱へ移します（一覧に両方を挙げています）。`
@@ -116,7 +169,7 @@ export function describeDeletePlan(kind: DeleteKind, s: DeletePlanSummary): stri
   if (s.includesUnselected && kind !== "virtual_copies") {
     lines.push("選んだ写真と同じ元ファイルのマスター・仮想コピーも、まとめて対象になります。");
   }
-  if (s.assetsWithoutPath > 0 && kind === "trash") {
+  if (s.assetsWithoutPath > 0 && movesToTrash(kind)) {
     lines.push(
       `${formatCount(s.assetsWithoutPath)} 枚は、場所の分からないファイル（${formatCount(
         s.filesWithoutPath,
@@ -208,10 +261,18 @@ export function describeDeleteReport(kind: DeleteKind, r: DeleteReport): Notice 
         r.removed_assets.length,
       )} 枚をカタログから除去しました`;
       break;
+    case "trash_raw":
+    case "trash_jpeg":
+      message = `${kind === "trash_raw" ? "RAW" : "JPEG"} のファイル ${formatCount(
+        r.trashed_files.length,
+      )} 個をゴミ箱へ移しました（写真はカタログに残っています）`;
+      break;
   }
   if (r.skipped_missing.length > 0) {
     lines.push(
-      `見つからなかったファイル ${formatCount(r.skipped_missing.length)} 個は移さずに、カタログから除去しました:`,
+      isPairKind(kind)
+        ? `見つからなかったファイル ${formatCount(r.skipped_missing.length)} 個は移さずに、写真の登録から外しました:`
+        : `見つからなかったファイル ${formatCount(r.skipped_missing.length)} 個は移さずに、カタログから除去しました:`,
       ...r.skipped_missing.slice(0, 3).map((p) => `・${baseName(p)}`),
     );
     if (r.skipped_missing.length > 3) lines.push(`・ほか ${formatCount(r.skipped_missing.length - 3)} 個`);
@@ -224,7 +285,10 @@ export function describeDeleteReport(kind: DeleteKind, r: DeleteReport): Notice 
     );
   }
   let level: Notice["level"] = "success";
-  if (r.failed.length > 0) level = r.removed_variants.length > 0 ? "warning" : "error";
+  if (r.failed.length > 0) {
+    const done = isPairKind(kind) ? r.trashed_files.length + r.skipped_missing.length : r.removed_variants.length;
+    level = done > 0 ? "warning" : "error";
+  }
   else if (r.skipped_missing.length > 0) level = "warning";
   return { level, message, detail: lines.length > 0 ? lines.join("\n") : undefined };
 }
