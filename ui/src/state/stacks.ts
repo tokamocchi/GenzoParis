@@ -309,6 +309,11 @@ export async function runPhotoMenu(action: PhotoMenuAction): Promise<void> {
       if (targets.length > 0) actions.openDialog({ kind: "upgrade_process", targets });
       return;
     }
+    case "reset_develop": {
+      const targets = actions.targets();
+      if (targets.length > 0) actions.openDialog({ kind: "reset_develop", targets });
+      return;
+    }
     case "build_smart_preview":
     case "discard_smart_preview": {
       const targets = actions.targets();

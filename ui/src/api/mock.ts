@@ -398,6 +398,10 @@ export function mockPasteCommands(
         }
         return { type: "pasted", count: ids.length, upgraded, needs_upgrade: needs };
       }
+      case "reset_develop_settings": {
+        sent.push(c);
+        return { type: "updated", count: new Set(c.variant_ids as number[]).size };
+      }
       case "upgrade_process_versions": {
         sent.push(c);
         let count = 0;

@@ -76,6 +76,8 @@ pub const HISTORY_LABEL_BLACK_WHITE: &str = "白黒に変換";
 pub const HISTORY_LABEL_AUTO_TONE: &str = "自動補正";
 /// 白黒からカラーに戻したときの履歴の名前（DEV-25）。
 pub const HISTORY_LABEL_COLOR: &str = "カラーに変換";
+/// 現像設定をまとめて初期化した（[`Core::reset_develop_settings`]）ときの履歴の名前。
+pub const HISTORY_LABEL_RESET_ALL: &str = "すべてリセット";
 /// 処理バージョンの更新（[`Core::upgrade_process_version`]）の履歴の名前の前半（後に「2 に更新」が付く。
 /// [`upgrade_process_label`]）。
 pub const HISTORY_LABEL_UPGRADE_PROCESS: &str = "処理バージョンを";
@@ -1883,6 +1885,26 @@ impl Core {
                     label.clone(),
                 )
             }))
+        })?;
+        Ok(ids.len())
+    }
+
+    /// 選んだ写真の現像設定をまとめて初期化する（ライブラリの写真の右クリックのメニューの「現像設定をすべて
+    /// リセット…」）。初期化した variant の数を返す。
+    ///
+    /// - 現像の画面の「すべてリセット」と同じく、処理バージョンと外部データ（`render_deps`）は保ち、ほかの値
+    ///   （切り抜き・マスク・スポット修正を含む）を既定（[`DevelopSettings::default`]）に戻す。
+    /// - 1 つのトランザクションで、それぞれの履歴に [`HISTORY_LABEL_RESET_ALL`] を 1 件記録する（Undo で戻せる）。
+    /// - すでに既定の写真・動画（現像設定がない）は飛ばす（数に入れない。エラーにしない）。
+    /// - 現像中の写真が含まれていれば、保存待ちの変更を先に保存し、初期化した設定で描き直す。
+    pub fn reset_develop_settings(&self, targets: &[VariantId]) -> Result<usize, ApiError> {
+        let ids = self.apply_to_variants(targets, true, |_, current| {
+            let reset = DevelopSettings {
+                process_version: current.process_version,
+                render_deps: current.render_deps.clone(),
+                ..DevelopSettings::default()
+            };
+            Ok((reset != *current).then(|| (reset, HISTORY_LABEL_RESET_ALL.to_owned())))
         })?;
         Ok(ids.len())
     }

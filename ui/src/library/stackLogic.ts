@@ -138,6 +138,7 @@ export type PhotoMenuAction =
   | "upgrade_process"
   | "apply_preset"
   | "auto_tone"
+  | "reset_develop"
   | "move_to_folder"
   | "rename_files"
   | "relink"
@@ -200,7 +201,7 @@ const PHOTO_MENU_GROUPS: { group: string; actions: (PhotoMenuAction | null)[] }[
     actions: ["collection_first", "collection_up", "collection_down", "collection_last"],
   },
   { group: "撮影情報", actions: ["edit_capture_time", "edit_location", "gpx_location"] },
-  { group: "現像", actions: ["apply_preset", "auto_tone", "upgrade_process"] },
+  { group: "現像", actions: ["apply_preset", "auto_tone", "upgrade_process", null, "reset_develop"] },
   { group: "合成", actions: ["composite_lighten", "composite_darken", "composite_average"] },
   { group: "ファイル", actions: ["move_to_folder", "rename_files", "relink", null, "edit_external", "write_xmp", "read_xmp", null, "build_smart_preview", "discard_smart_preview"] },
 ];
@@ -334,6 +335,8 @@ export function photoMenuEntries(
     // 一括の自動補正（DEV-32）: 選んだ写真のそれぞれに、現像の「自動」と同じ値を入れる（動画はコアが飛ばす）。
     { action: "auto_tone", label: "自動補正を当てる…", enabled: any && !(targets <= 1 && isVideo) },
     { action: "upgrade_process", label: "処理バージョンを最新に更新…", enabled: any && !(targets <= 1 && isVideo) },
+    // 現像設定をまとめて初期化する（現像の画面の「すべてリセット」と同じ。確かめるダイアログを出す）。
+    { action: "reset_develop", label: "現像設定をすべてリセット…", enabled: any && !(targets <= 1 && isVideo) },
     PHOTO_MENU_SEPARATOR,
     { action: "move_to_folder", label: "フォルダへ移動…", enabled: any },
     { action: "rename_files", label: "ファイルの名前を変える…", keys: "F2", enabled: any },

@@ -2574,6 +2574,8 @@ export type Command =
   | { type: "end_drag" }
   | { type: "upgrade_process_version" }
   | { type: "upgrade_process_versions"; variant_ids: VariantId[] }
+  // 選んだ写真の現像設定をまとめて初期化する（処理バージョンは保つ。すでに既定の写真・動画は飛ばす）。
+  | { type: "reset_develop_settings"; variant_ids: VariantId[] }
   // カメラプロファイル・ルック（DEV-17。genzo-api の profiles.rs）。
   | { type: "list_profiles"; camera?: string | null }
   | { type: "import_profiles"; paths: string[]; replace: boolean }

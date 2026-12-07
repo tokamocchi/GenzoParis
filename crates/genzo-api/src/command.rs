@@ -608,6 +608,12 @@ pub enum Command {
         /// 対象。
         variant_ids: Vec<VariantId>,
     },
+    /// 選んだ写真の現像設定をまとめて初期化する（[`crate::Core::reset_develop_settings`]。処理バージョンは
+    /// 保つ。すでに既定の写真・動画は飛ばす）。→ [`Response::Updated`]（初期化した数）
+    ResetDevelopSettings {
+        /// 対象。
+        variant_ids: Vec<VariantId>,
+    },
     /// 現在の設定で同期で描く。→ [`Response::Frame`]
     RenderDevelop,
     /// 現像中の写真の表示範囲を描く（ルーペの等倍表示・拡大とパン。P0 の最新の 1 件だけ。
@@ -2090,6 +2096,9 @@ impl Core {
             C::UpgradeProcessVersions { variant_ids } => R::Updated {
                 count: self.upgrade_process_versions(&variant_ids)? as u64,
             },
+            C::ResetDevelopSettings { variant_ids } => R::Updated {
+                count: self.reset_develop_settings(&variant_ids)? as u64,
+            },
             C::RenderDevelop => R::Frame(Box::new(self.render_develop()?)),
             C::RenderRegion { request } => R::Region(Box::new(self.render_region(&request)?.info)),
             C::CancelRegion => {
@@ -3368,6 +3377,9 @@ mod tests {
                 auto_sync: false,
             },
             Command::UpgradeProcessVersions {
+                variant_ids: vec![VariantId::new(1), VariantId::new(2)],
+            },
+            Command::ResetDevelopSettings {
                 variant_ids: vec![VariantId::new(1), VariantId::new(2)],
             },
             Command::Export {

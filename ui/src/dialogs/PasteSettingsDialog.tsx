@@ -1,5 +1,6 @@
 // 現像設定の貼り付け（一括適用。DEV-30）のダイアログ: コピーした設定のうち、選んだ項目を選んだ写真へ写す。
-// 処理バージョンをまとめて更新するダイアログ（DATA-09。写真の右クリックのメニュー）も置く。
+// 処理バージョンをまとめて更新するダイアログ（DATA-09。写真の右クリックのメニュー）と、現像設定をまとめて
+// 初期化するダイアログ（同じメニューの「現像設定をすべてリセット…」）も置く。
 //
 // 選んだ項目はブラウザに保存して次に使う。現像中の写真が貼り付け先に入っていれば、現像の送信の列に入れて
 // 順序を保ち（送信待ちの値で上書きしない）、貼り付けた後にコアの状態を読み直す。貼り付けは貼り付け先の処理
@@ -21,6 +22,7 @@ import {
   type PasteSelection,
   anySelected,
   canOfferProcessUpgrade,
+  describeDevelopReset,
   describePasteReport,
   describeProcessUpgrade,
   preparePasteTargets,
@@ -259,6 +261,76 @@ export function UpgradeProcessDialog(props: { targets: VariantId[] }) {
         元のファイルは変更しません。
       </div>
       <ErrorBox error={error} title="更新できません" />
+    </Dialog>
+  );
+}
+
+/**
+ * 選んだ写真の現像設定をまとめて初期化するダイアログ（写真の右クリックのメニューの「現像設定をすべてリセット…」）。
+ * 現像の画面の「すべてリセット」と同じく、処理バージョンは保つ。すでに既定の写真・動画はコアが飛ばす。現像中の
+ * 写真が含まれていれば、送信の列に入れて順序を保ち、初期化した後にコアの状態を読み直す。
+ */
+export function ResetDevelopDialog(props: { targets: VariantId[] }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<ErrorInfo | null>(null);
+  const ids = useMemo(() => [...new Set(props.targets)], [props.targets]);
+
+  const ok = async () => {
+    if (ids.length === 0) return;
+    setBusy(true);
+    setError(null);
+    const developing = developStore.get().variantId;
+    const includesDeveloping = developing !== null && ids.includes(developing);
+    try {
+      let reset = 0;
+      let failure: unknown = null;
+      const run = async () => {
+        try {
+          reset = await core.resetDevelopSettings(ids);
+        } catch (e) {
+          failure = e;
+        }
+      };
+      if (includesDeveloping) await enqueue(run);
+      else await run();
+      if (failure !== null) throw failure;
+      if (includesDeveloping) await reloadState();
+      actions.closeDialog();
+      const done = describeDevelopReset(reset, ids.length);
+      actions.notify(done.level, done.message);
+    } catch (e) {
+      setError(toApiError(e).info);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Dialog
+      title={`現像設定をすべてリセット（${formatCount(ids.length)} 枚）`}
+      width={520}
+      onClose={actions.closeDialog}
+      busy={busy}
+      actions={
+        <>
+          <button className="btn" onClick={actions.closeDialog} disabled={busy}>
+            キャンセル
+          </button>
+          <button className="btn primary" onClick={() => void ok()} disabled={busy || ids.length === 0}>
+            {busy ? "リセット中…" : "リセットする"}
+          </button>
+        </>
+      }
+    >
+      <p style={{ marginTop: 0 }}>
+        {"選んだ写真の現像設定を、取り込んだときの状態に戻します。切り抜き・マスク・スポット修正を含むすべての調整を" +
+          "元に戻します（現像の画面の「すべてリセット」と同じ）。処理バージョンは変えません。"}
+      </p>
+      <div className="dlg-note">
+        {"それぞれの写真の履歴に「すべてリセット」を 1 件記録します（現像の画面の履歴から元に戻せます）。" +
+          "調整していない写真と動画はそのままです。元のファイルは変更しません。"}
+      </div>
+      <ErrorBox error={error} title="リセットできません" />
     </Dialog>
   );
 }

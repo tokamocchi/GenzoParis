@@ -441,6 +441,8 @@ function core(c: Any): Any {
         years: part(["2024", "2025", "2026"]),
       };
     }
+    case "reset_develop_settings":
+      return { type: "updated", count: new Set(c.variant_ids as number[]).size };
     case "culling_assist":
     case "auto_tone_variants":
       return { type: "job_started", job_id: 901 };

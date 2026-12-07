@@ -74,6 +74,8 @@ export type DialogState =
   | { kind: "paste_settings"; targets: VariantId[] }
   // 処理バージョンをまとめて最新に更新する（DATA-09。写真の右クリックのメニュー）。
   | { kind: "upgrade_process"; targets: VariantId[] }
+  // 選んだ写真の現像設定をまとめて初期化する（写真の右クリックのメニュー）。
+  | { kind: "reset_develop"; targets: VariantId[] }
   // XMP サイドカーの書き出し・読み込み（FILE-06。写真の右クリックのメニュー）。
   | { kind: "xmp_sidecar"; mode: "write" | "read"; targets: VariantId[] }
   // 外部エディタで編集（FILE-05。16bit TIFF を作って取り込み、OS の既定のアプリで開く）。

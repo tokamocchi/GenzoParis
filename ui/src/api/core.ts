@@ -617,6 +617,9 @@ export const prepareExternalEdit = async (variant_id: VariantId): Promise<Extern
 /** 選んだ写真の処理バージョンをまとめて最新に更新する（DATA-09。すでに最新の写真・動画は飛ばす）。更新した数。 */
 export const upgradeProcessVersions = async (variant_ids: VariantId[]) =>
   (await execute({ type: "upgrade_process_versions", variant_ids }, "updated")).count;
+/** 選んだ写真の現像設定をまとめて初期化する（処理バージョンは保つ）。初期化した数を返す。 */
+export const resetDevelopSettings = async (variant_ids: VariantId[]) =>
+  (await execute({ type: "reset_develop_settings", variant_ids }, "updated")).count;
 export const createVirtualCopy = async (variant_id: VariantId, name: string | null = null) =>
   (await execute({ type: "create_virtual_copy", variant_id, name }, "variant_created")).variant_id;
 /**
