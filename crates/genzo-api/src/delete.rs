@@ -571,14 +571,22 @@ impl Core {
             return;
         }
         let inner = &self.inner;
-        let variants: Vec<VariantId> = match inner.with_catalog(|c| c.trash_plan(assets)) {
-            Ok(p) => p.variants.into_iter().map(|v| v.id).collect(),
+        let planned = match inner.with_catalog(|c| c.trash_plan(assets)) {
+            Ok(p) => p.variants,
             Err(e) => {
                 tracing::warn!(error = %e, "組の片方を移した写真を読めない");
                 return;
             }
         };
+        let variants: Vec<VariantId> = planned.iter().map(|v| v.id).collect();
         if kind == DeleteKind::TrashRaw {
+            // 主になった JPEG から、画像の大きさと向きを読み直す（RAW と JPEG で大きさが違うことがある。
+            // 撮影日時の修正やキャプションなど、ほかの値は変えない）。
+            for &asset in assets {
+                if let Some(v) = planned.iter().find(|v| v.asset_id == asset) {
+                    refresh_image_size(inner, asset, v.id);
+                }
+            }
             let developing = inner
                 .develop
                 .state
@@ -790,5 +798,33 @@ fn decide(op: &FileOpRecord) -> (FileOpState, String) {
             FileOpState::Executing,
             "移動・名前の変更は別の経路で確定します".to_owned(),
         ),
+    }
+}
+
+/// asset の主のファイルから、画像の大きさと向きを読み直してカタログに入れる（RAW と JPEG の組の RAW を
+/// ゴミ箱へ移して、JPEG が主になった後）。読めなければ、もとの値のまま（ログに残す）。
+fn refresh_image_size(
+    inner: &std::sync::Arc<crate::core::Inner>,
+    asset: AssetId,
+    variant: VariantId,
+) {
+    let result = (|| -> Result<(), ApiError> {
+        let file = inner.with_catalog_api(|c| crate::previews::variant_file(c, variant))?;
+        let Some(path) = file.path else {
+            return Ok(());
+        };
+        let pool = inner.pool()?;
+        let probed = pool
+            .probe_photo(
+                genzo_worker::Lane::Light,
+                &path,
+                &genzo_jobs::CancellationToken::new(),
+            )
+            .map_err(ApiError::from)?;
+        let metadata = genzo_catalog::MediaMetadata::Photo(probed.metadata);
+        inner.with_catalog(|c| c.refresh_asset_image_size(asset, &metadata))
+    })();
+    if let Err(e) = result {
+        tracing::warn!(error = %e, asset = %asset, "主になったファイルの大きさを読み直せない");
     }
 }

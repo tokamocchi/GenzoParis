@@ -366,6 +366,32 @@ pub struct RegisterOutcome {
 }
 
 impl Catalog {
+    /// asset の画像の大きさ（幅・高さ）と向きを、`metadata`（主のファイルから読み直したもの）で更新する。
+    /// 主のファイルが替わったとき（RAW と JPEG の組の RAW をゴミ箱へ移して JPEG が主になったなど）に使う。
+    /// 撮影日時（とその修正）・機材・位置・キャプションなど、ほかの値は変えない。`metadata` が写真の
+    /// ものでなければ何もしない。存在しない asset は無視する。
+    pub fn refresh_asset_image_size(
+        &mut self,
+        asset_id: AssetId,
+        metadata: &MediaMetadata,
+    ) -> Result<()> {
+        if !matches!(metadata, MediaMetadata::Photo(_)) {
+            return Ok(());
+        }
+        let cols = AssetColumns::from_metadata(metadata);
+        self.conn
+            .prepare_cached(
+                "UPDATE asset SET width = ?2, height = ?3, orientation = ?4 WHERE id = ?1",
+            )?
+            .execute(params![
+                asset_id.get(),
+                cols.width,
+                cols.height,
+                cols.orientation
+            ])?;
+        Ok(())
+    }
+
     /// ボリュームを確保する（なければ作る）。ラベルとマウント先は与えたもので更新する。
     pub fn ensure_volume(
         &mut self,
