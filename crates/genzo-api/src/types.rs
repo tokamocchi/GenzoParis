@@ -250,8 +250,43 @@ pub struct VariantIssue {
 // 取り込み
 // ---------------------------------------------------------------------------
 
-/// 取り込みの設定（IMP-02〜IMP-06）。`skip_duplicates`・`separate_raw_jpeg` の `None` は、カタログの設定
-/// （[`CoreSettings`] の `import_skip_duplicates`・`import_separate_raw_jpeg`）に従う。
+/// RAW と JPEG の組（同じフォルダで、拡張子を除いた名前が同じ RAW と JPEG。IMP-06）のどちらを取り込むか。
+/// 組でない RAW・JPEG（片方しかないもの）は、どれでも取り込む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairFiles {
+    /// 両方を取り込む（既定）。
+    #[default]
+    Both,
+    /// RAW だけを取り込む（組の JPEG は取り込まない）。
+    RawOnly,
+    /// JPEG だけを取り込む（組の RAW は取り込まない）。
+    JpegOnly,
+}
+
+impl PairFiles {
+    /// カタログの設定の値（`both`・`raw_only`・`jpeg_only`）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PairFiles::Both => "both",
+            PairFiles::RawOnly => "raw_only",
+            PairFiles::JpegOnly => "jpeg_only",
+        }
+    }
+
+    /// [`PairFiles::as_str`] の逆（ほかの値は `None`）。
+    pub fn parse(s: &str) -> Option<PairFiles> {
+        match s {
+            "both" => Some(PairFiles::Both),
+            "raw_only" => Some(PairFiles::RawOnly),
+            "jpeg_only" => Some(PairFiles::JpegOnly),
+            _ => None,
+        }
+    }
+}
+
+/// 取り込みの設定（IMP-02〜IMP-06）。`skip_duplicates`・`separate_raw_jpeg`・`pair_files` の `None` は、カタログの
+/// 設定（[`CoreSettings`] の `import_skip_duplicates`・`import_separate_raw_jpeg`・`import_pair_files`）に従う。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImportOptions {
@@ -260,6 +295,9 @@ pub struct ImportOptions {
     pub skip_duplicates: Option<bool>,
     /// 同じフォルダで拡張子だけが違う RAW と JPEG を、別々の写真として取り込む（`false` なら 1 枚にまとめる）。
     pub separate_raw_jpeg: Option<bool>,
+    /// RAW と JPEG の組のどちらを取り込むか（片方だけなら、もう片方は見つけたファイルから外し、
+    /// [`ImportReport::skipped_pair_files`] に数える）。
+    pub pair_files: Option<PairFiles>,
     /// コピー取り込み（IMP-02・IMP-03）。`None` なら、今の場所のまま登録する（コピーしない。IMP-01）。
     pub copy: Option<CopySettings>,
     /// 取り込んだ（新しく登録した）写真にまとめて付けるキーワード・説明のメタデータ（IMP-05）。
@@ -608,6 +646,13 @@ pub struct ImportReport {
     /// RAW と JPEG を別々の写真として取り込む設定だったか。
     #[serde(default)]
     pub separate_raw_jpeg: bool,
+    /// RAW と JPEG の組のどちらを取り込む設定だったか。
+    #[serde(default)]
+    pub pair_files: PairFiles,
+    /// RAW と JPEG の組の片方だけを取り込む設定で、取り込まなかったもう片方のファイルの数（見つけたファイルの
+    /// 数 `files_found` には含めない）。
+    #[serde(default)]
+    pub skipped_pair_files: u64,
     /// コピー取り込みの結果（コピーしない取り込みでは `None`。IMP-02）。
     #[serde(default)]
     pub copy: Option<Box<CopyReport>>,
@@ -2970,6 +3015,9 @@ pub struct CoreSettings {
     /// まとめる）。
     #[serde(default)]
     pub import_separate_raw_jpeg: bool,
+    /// 取り込みの既定: RAW と JPEG の組のどちらを取り込むか（IMP-06。既定は両方）。
+    #[serde(default)]
+    pub import_pair_files: PairFiles,
     /// ファイルの内容のハッシュ（全体）をバックグラウンドで計算する（ORG-03。既定は `true`。アプリが起動の
     /// 設定で許したときだけ動く。CLI は動かさない）。
     #[serde(default = "default_true")]
@@ -3008,6 +3056,8 @@ pub struct SettingsUpdate {
     pub import_skip_duplicates: Option<bool>,
     /// 取り込みの既定: RAW と同時記録の JPEG を別々の写真として取り込む。
     pub import_separate_raw_jpeg: Option<bool>,
+    /// 取り込みの既定: RAW と JPEG の組のどちらを取り込むか。
+    pub import_pair_files: Option<PairFiles>,
     /// ファイルの内容のハッシュをバックグラウンドで計算する（`false` にすると実行中の計算を取り消す）。
     pub hash_in_background: Option<bool>,
     /// バックグラウンドの計算で、ネットワークのボリュームのファイルも読む。

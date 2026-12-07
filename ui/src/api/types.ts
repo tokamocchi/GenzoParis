@@ -1099,9 +1099,14 @@ export interface VariantIssue {
  * 取り込みの設定（IMP-02〜IMP-06。genzo-api の ImportOptions）。skip_duplicates・separate_raw_jpeg を省くと
  * カタログの設定に従う。copy があればコピー取り込み、なければその場で登録する。
  */
+/** RAW と JPEG の組（同じフォルダで拡張子だけが違う）のどちらを取り込むか（IMP-06。組でないものは取り込む）。 */
+export type PairFiles = "both" | "raw_only" | "jpeg_only";
+
 export interface ImportOptions {
   skip_duplicates?: boolean | null;
   separate_raw_jpeg?: boolean | null;
+  /** RAW と JPEG の組のどちらを取り込むか（省くとカタログの設定）。 */
+  pair_files?: PairFiles | null;
   /** コピー取り込み（IMP-02・IMP-03）。 */
   copy?: CopySettings | null;
   /** 新しく登録した写真にまとめて付けるキーワード・説明のメタデータ（IMP-05）。 */
@@ -1359,6 +1364,10 @@ export interface ImportReport {
   paired?: number;
   skip_duplicates?: boolean;
   separate_raw_jpeg?: boolean;
+  /** RAW と JPEG の組のどちらを取り込む設定だったか（古いコアでは無い）。 */
+  pair_files?: PairFiles;
+  /** 組の片方だけを取り込む設定で、取り込まなかったもう片方のファイルの数（古いコアでは無い）。 */
+  skipped_pair_files?: number;
   /** コピー取り込みの結果（コピーしない取り込み・古いコアでは無い。IMP-02）。 */
   copy?: CopyReport | null;
   /** キーワード・説明のメタデータを付けた写真の数（IMP-05）。 */
@@ -2233,6 +2242,8 @@ export interface CoreSettings {
   import_skip_duplicates: boolean;
   /** 取り込みの既定: RAW と同時記録の JPEG を別々の写真として取り込む（IMP-06）。 */
   import_separate_raw_jpeg: boolean;
+  /** 取り込みの既定: RAW と JPEG の組のどちらを取り込むか（古いコアでは省かれる）。 */
+  import_pair_files?: PairFiles;
   /** ファイルの内容のハッシュをバックグラウンドで計算する（ORG-03）。 */
   hash_in_background: boolean;
   /** バックグラウンドの計算で、ネットワークのボリュームのファイルも読む。 */
@@ -2248,6 +2259,7 @@ export interface SettingsUpdate {
   default_utc_offset_minutes?: number | null;
   import_skip_duplicates?: boolean | null;
   import_separate_raw_jpeg?: boolean | null;
+  import_pair_files?: PairFiles | null;
   hash_in_background?: boolean | null;
   hash_network_volumes?: boolean | null;
   video_proxy_cache_bytes?: number | null;

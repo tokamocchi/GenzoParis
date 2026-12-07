@@ -201,6 +201,16 @@ pub fn import(g: &GlobalArgs, out: Output, a: ImportArgs) -> CliResult<Status> {
                 report.paired
             ));
         }
+        if report.skipped_pair_files > 0 {
+            let side = match report.pair_files {
+                genzo_api::PairFiles::JpegOnly => "RAW",
+                _ => "JPEG",
+            };
+            out.line(format!(
+                "  RAW と JPEG の両方があり、取り込まなかった {side}: {} 件",
+                report.skipped_pair_files
+            ));
+        }
         for d in &report.duplicates {
             let existing = d
                 .existing_path

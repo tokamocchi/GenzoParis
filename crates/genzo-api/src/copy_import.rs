@@ -1622,6 +1622,7 @@ pub(crate) fn run_copy_import(
         root: root.clone(),
         skip_duplicates: options.skip_duplicates,
         separate_raw_jpeg: options.separate_raw_jpeg,
+        pair_files: options.pair_files,
         develop_preset: apply.preset_report(),
         copy: Some(Box::new(CopyReport {
             destination: plan.destination.clone(),
@@ -1632,6 +1633,8 @@ pub(crate) fn run_copy_import(
     };
     let mut scanned = scan(&root, &src_vol.rel, recursive, &excluded, ctx.token());
     apply.select(&root, &mut scanned, &mut report.not_registered);
+    report.skipped_pair_files =
+        crate::import::drop_pair_partners(&mut scanned.files, options.pair_files);
     report.files_found = scanned.files.len() as u64;
     report.skipped_links = scanned.skipped_links;
     report.not_registered.extend(scanned.unreadable);

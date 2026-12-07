@@ -655,6 +655,7 @@ export const MOCK_CORE_SETTINGS: CoreSettings = {
   default_utc_offset_minutes: 540,
   import_skip_duplicates: true,
   import_separate_raw_jpeg: false,
+  import_pair_files: "both",
   hash_in_background: true,
   hash_network_volumes: false,
   video_proxy_cache_bytes: 5_000_000_000,

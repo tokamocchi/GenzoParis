@@ -16,7 +16,8 @@ use common::{
 };
 use genzo_api::{
     Command, CopyImportStage, CopySettings, Core, ErrorKind, Event, FolderRule, ImportMetadata,
-    ImportOptions, ImportReport, JobResult, JobStage, JobState, RenameRule, Response,
+    ImportOptions, ImportReport, JobResult, JobStage, JobState, PairFiles, RenameRule, Response,
+    SettingsUpdate,
 };
 use genzo_model::{FileRole, MetadataField};
 
@@ -143,6 +144,63 @@ fn progress_of(events: &[Event], job: u64) -> Vec<(Option<JobStage>, Option<Stri
             _ => None,
         })
         .collect()
+}
+
+/// RAW と JPEG の両方があるときに片方だけを取り込む（コピー取り込み・その場の取り込み）。組でない JPEG は
+/// 取り込む。取り込まなかったファイルは見つけたファイルに数えず、`skipped_pair_files` に数える。設定は
+/// カタログに覚えられ、省いたときの既定になる。
+#[test]
+fn only_raw_or_only_jpeg_of_a_pair_can_be_imported() {
+    let env = Env::new();
+    let card = env.dir.path().join("card");
+    make_card(&card);
+    let core = env.open();
+
+    // コピー取り込みで RAW だけ。
+    let dest = env.photos.join("raw");
+    std::fs::create_dir_all(&dest).unwrap();
+    let r = import_with(
+        &core,
+        &card,
+        &ImportOptions {
+            pair_files: Some(PairFiles::RawOnly),
+            ..copy_to(&dest, FolderRule::Single, None)
+        },
+    );
+    assert_eq!(r.pair_files, PairFiles::RawOnly);
+    assert_eq!(r.skipped_pair_files, 1);
+    assert_eq!(r.files_found, 3);
+    let mut names = files_under(&dest);
+    names.sort();
+    assert_eq!(names, vec!["DSC00001.ARW", "DSC00002.JPG", "DSC00003.JPG"]);
+    assert!(r.not_registered.is_empty(), "{:?}", r.not_registered);
+
+    // その場の取り込みで JPEG だけ（カタログの設定を既定にする）。
+    core.update_settings(&SettingsUpdate {
+        import_pair_files: Some(PairFiles::JpegOnly),
+        ..SettingsUpdate::default()
+    })
+    .unwrap();
+    assert_eq!(core.settings().import_pair_files, PairFiles::JpegOnly);
+    let r = import_with(&core, &card, &ImportOptions::default());
+    assert_eq!(r.pair_files, PairFiles::JpegOnly);
+    assert_eq!(r.skipped_pair_files, 1);
+    let mut in_card: Vec<String> = registered_paths(&core)
+        .iter()
+        .filter(|p| p.starts_with(&card))
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    in_card.sort();
+    // 組の JPEG だけを登録する（ほかの 2 枚は、1 回目にコピーしたものと同じ内容で、重複として取り込まない）。
+    assert_eq!(in_card, vec!["DSC00001.JPG"]);
+    let mut dups: Vec<String> = r
+        .duplicates
+        .iter()
+        .map(|d| d.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    dups.sort();
+    assert_eq!(dups, vec!["DSC00002.JPG", "DSC00003.JPG"]);
+    core.close().unwrap();
 }
 
 /// コピー取り込みは、まず作業用のフォルダへのコピーの段階として、走査の順にコピーしているファイルの数と名前を
