@@ -653,8 +653,13 @@ export function commitTransform(): void {
  * 送信待ちの設定を送った後に求める（コアが今の設定のレンズ補正で歪曲を補正した画像を調べるため）。求めている間に
  * 利用者が角度・変形・レンズ補正を変えたら、後からの操作を優先して適用せず、その旨を知らせる（自動補正（DEV-32）と
  * 同じ扱い）。
+ *
+ * 水平（角度だけ。「切り抜きと角度」の「角度を自動補正」もこれ）で縦横比を固定していれば、角度のスライダー
+ * （changeAngle）と同じく切り抜きの枠も合わせ直す（`size` は元の画像の大きさ。useGeometryInfo。分からなければ
+ * 合わせ直さない）。垂直・完全は変形も変わり、`size` の変形が古くなるので合わせ直さない（描画のときにコアが
+ * 画像の内側に制限する）。
  */
-export async function applyUpright(mode: UprightMode): Promise<void> {
+export async function applyUpright(mode: UprightMode, size: GeometryInfo | null = null): Promise<void> {
   const d = developStore.get();
   if (!d.state || !d.settings || d.variantId === null) return;
   const id = d.variantId;
@@ -676,10 +681,22 @@ export async function applyUpright(mode: UprightMode): Promise<void> {
         return;
       }
       const transform = withUprightTransform(latest.settings.transform, mode, s.transform);
-      applySettings(
-        { ...latest.settings, geometry: { ...latest.settings.geometry, angle_deg: s.angle_deg }, transform },
-        false,
-      );
+      const g = latest.settings.geometry;
+      const draft = viewStore.get().crop;
+      const editing = draft !== null && draft.variantId === id;
+      let crop = g.crop;
+      if (mode === "level") {
+        if (editing) {
+          if (draft.aspect) {
+            const fitted = refitCropForAngle(draft.crop, draft.aspect, size, g.angle_deg, s.angle_deg);
+            if (!sameCrop(fitted, draft.crop, 0)) setDraftCrop(fitted);
+          }
+        } else if (g.aspect) {
+          crop = refitCropForAngle(g.crop, g.aspect, size, g.angle_deg, s.angle_deg);
+        }
+      }
+      angleBase = null;
+      applySettings({ ...latest.settings, geometry: { ...g, angle_deg: s.angle_deg, crop }, transform }, false);
       actions.notify(
         "info",
         describeUpright(mode, s.angle_deg, transform, { vertical: s.vertical_lines, horizontal: s.horizontal_lines }),
