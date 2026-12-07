@@ -564,7 +564,8 @@ impl Core {
 
     /// RAW と JPEG の組の片方をゴミ箱へ移した後: 写真の印（同時記録の JPEG があるか）と、RAW を移した写真の
     /// プレビュー・サムネイル（主のファイルが JPEG に替わった。キャッシュのキーはファイルで変わる）を新しくする。
-    /// RAW を移した写真を現像中なら、JPEG で開き直す（展開済みの RAW で描き続けない）。
+    /// RAW を移した写真を現像中なら、JPEG で開き直し（展開済みの RAW で描き続けない）、画面に現像の状態を
+    /// 読み直させる（RAW だけの調整の可否などが変わる）。
     fn after_pair_side_trashed(&self, assets: &[AssetId], kind: DeleteKind) {
         if assets.is_empty() {
             return;
@@ -585,11 +586,20 @@ impl Core {
                 .as_ref()
                 .map(|s| s.variant_id)
                 .filter(|v| variants.contains(v));
-            if let Some(v) = developing
-                && let Err(e) = self.open_develop(v)
-            {
-                tracing::warn!(error = %e, "RAW を移した写真を開き直せない");
-                crate::develop::close_if_removed(inner, &[v]);
+            if let Some(v) = developing {
+                match self.open_develop(v) {
+                    // 画面に、元のファイル（RAW から JPEG へ）の変わった現像の状態を読み直させる（画面は現像の
+                    // 変更の知らせで状態を読み直す。プレビューの更新の知らせは絵だけを読み直す）。
+                    Ok(_) => inner.events.emit(Event::CatalogChanged {
+                        change: CatalogChange::Develop,
+                        variant_ids: vec![v],
+                        all: false,
+                    }),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "RAW を移した写真を開き直せない");
+                        crate::develop::close_if_removed(inner, &[v]);
+                    }
+                }
             }
             for &v in &variants {
                 crate::previews::schedule_regenerate(inner, v);
