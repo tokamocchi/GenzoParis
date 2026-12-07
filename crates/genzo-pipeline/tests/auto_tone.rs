@@ -237,3 +237,30 @@ fn auto_tone_leaves_a_well_exposed_photo_without_whites_alone() {
         assert!((-40.0..=0.0).contains(&v.blacks), "{name}: {pick:?}");
     }
 }
+
+/// 一様な灰色（シーンの 0.18）の写真: 中央値は中間より明るく、白飛びもないので、露光量は変えない。範囲が狭い写真
+/// として扱われ（コントラストは上限の +20）、白・黒の点は目標から遠いので、白レベル・黒レベルは動かさない
+/// （genzo-api の `tests/ui_commands.rs` の、合成の DNG での確認と同じ形）。
+#[test]
+fn auto_tone_on_a_uniform_gray_photo_only_adds_a_little_contrast() {
+    let e = engine(96, 64);
+    let scene = FloatImage::from_rgb_fn(96, 64, |_, _| [0.18; 3]).unwrap();
+    let source = raw_source(raw_from(&scene));
+    let r = e
+        .auto_tone(&source, &DevelopSettings::default(), 96)
+        .unwrap();
+    eprintln!("一様な灰色 {r:?}");
+    assert!(
+        (r.stats.white_log2 - r.stats.black_log2).abs() < 0.2
+            && (r.stats.median_log2 - 0.18f32.log2()).abs() < 0.2,
+        "{r:?}"
+    );
+    assert_eq!(
+        r.values,
+        AutoToneValues {
+            contrast: 20.0,
+            ..AutoToneValues::default()
+        },
+        "{r:?}"
+    );
+}

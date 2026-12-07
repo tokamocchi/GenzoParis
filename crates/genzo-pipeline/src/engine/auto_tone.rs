@@ -379,9 +379,9 @@ fn ratio(need: f32, reach: f32) -> f32 {
     }
 }
 
-/// スライダー（−1〜1）を整数のスライダーの値に丸める。
+/// スライダー（−1〜1）を整数のスライダーの値に丸める（`−0` は `0` にする。表示・JSON に `-0` を出さない）。
 fn slider(unit: f32) -> f32 {
-    ranges::SLIDER.clamp_or((unit * 100.0).round(), 0.0)
+    ranges::SLIDER.clamp_or((unit * 100.0).round(), 0.0) + 0.0
 }
 
 /// 差 `d`（0 以上）の、届く範囲 `reach` に対する近さ（モジュールの doc の「近さ」。1 = 近い、0 = 届かない）。
@@ -420,7 +420,7 @@ pub fn solve_auto_tone(targets: ToneTargets, stats: &AutoToneStats) -> AutoToneV
     } else {
         1.0
     };
-    let contrast = slider((gamma - 1.0) / CONTRAST_STRENGTH).max(0.0);
+    let contrast = slider((gamma - 1.0) / CONTRAST_STRENGTH).max(0.0) + 0.0;
     let gamma = 1.0 + CONTRAST_STRENGTH * contrast / 100.0;
     // 2. 露光量。`f32::max` / `min` は NaN でない方を返す（代表の明るさが NaN でも落ちない。`clamp` は NaN の
     //    境界で panic するので、境界が定数のところだけで使う）。
@@ -440,7 +440,7 @@ pub fn solve_auto_tone(targets: ToneTargets, stats: &AutoToneStats) -> AutoToneV
         // 明るい: 白の点が白飛びの明るさを超えた分の一部だけ下げる（超えていなければ 0）。
         (AUTO_EXPOSURE_DOWN_STRENGTH * e_mid.max(e_hi.min(0.0))).max(-AUTO_EXPOSURE_DOWN_LIMIT_EV)
     };
-    let exposure_ev = ranges::EXPOSURE_EV.clamp_or((ev * 100.0).round() / 100.0, 0.0);
+    let exposure_ev = ranges::EXPOSURE_EV.clamp_or((ev * 100.0).round() / 100.0, 0.0) + 0.0;
     let map = |x: f32| l0 + gamma * (x + exposure_ev - l0);
     let (hi2, q32, q12, lo2) = (map(hi), map(q3), map(q1), map(lo));
     // 3. ハイライト（白飛びの分を戻す。明るい部分が白の近くに広がっていれば、その一部も下げる）。
@@ -460,7 +460,7 @@ pub fn solve_auto_tone(targets: ToneTargets, stats: &AutoToneStats) -> AutoToneV
     } else {
         0.0
     };
-    let highlights = slider(-hard.max(soft)).min(0.0);
+    let highlights = slider(-hard.max(soft)).min(0.0) + 0.0;
     let h = highlights / 100.0;
     let after_h = |x: f32| x + h * highlights_reach(x - l0);
     let (hi3, q13, lo3) = (after_h(hi2), after_h(q12), after_h(lo2));
@@ -472,7 +472,7 @@ pub fn solve_auto_tone(targets: ToneTargets, stats: &AutoToneStats) -> AutoToneV
     } else {
         0.0
     };
-    let shadows = slider(s).max(0.0);
+    let shadows = slider(s).max(0.0) + 0.0;
     let s = shadows / 100.0;
     let after_s = |x: f32| x + s * shadows_reach(x - l0);
     let (hi4, lo4) = (after_s(hi3), after_s(lo3));
@@ -498,7 +498,7 @@ pub fn solve_auto_tone(targets: ToneTargets, stats: &AutoToneStats) -> AutoToneV
     } else {
         0.0
     };
-    let blacks = slider(bv).min(0.0);
+    let blacks = slider(bv).min(0.0) + 0.0;
     AutoToneValues {
         exposure_ev,
         contrast,
@@ -648,10 +648,19 @@ mod tests {
     #[test]
     fn a_photo_already_at_the_targets_gets_no_change() {
         for t in [T, D] {
-            assert_eq!(
-                solve_auto_tone(t, &at_targets(t)),
-                AutoToneValues::default()
-            );
+            let v = solve_auto_tone(t, &at_targets(t));
+            assert_eq!(v, AutoToneValues::default());
+            // 0 は `−0` ではない（CLI・JSON に `-0` を出さない）。
+            for x in [
+                v.exposure_ev,
+                v.contrast,
+                v.highlights,
+                v.shadows,
+                v.whites,
+                v.blacks,
+            ] {
+                assert!(x.is_sign_positive(), "{v:?}");
+            }
         }
     }
 
