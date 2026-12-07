@@ -349,7 +349,8 @@ export async function pickWhiteBalance(x: number, y: number): Promise<void> {
 
 /**
  * 自動補正（DEV-32）: 今の設定でコアに値を求め、設定に入れて送る（履歴に 1 件）。写真を開いていなければ何もしない。
- * 値がすべて今と同じなら送らず、その旨を知らせる。求めている間に利用者が 6 つの値のどれかを変えたら、後からの操作を
+ * 値がすべて今と同じなら送らず、その旨を知らせる（求めた値が 6 つとも 0 = 直すところが見つからない写真は、そう
+ * 知らせる。自動補正は、欠点の根拠がない写真を変えない）。求めている間に利用者が 6 つの値のどれかを変えたら、後からの操作を
  * 優先して適用せず、その旨を知らせる（自動補正の結果で上書きして消さないため）。
  */
 export async function applyAutoTone(): Promise<void> {
@@ -370,7 +371,17 @@ export async function applyAutoTone(): Promise<void> {
       }
       const next = withAutoTone(cur.settings, auto);
       if (next === cur.settings) {
-        actions.notify("info", "自動補正: 今の値と同じです");
+        const nothing =
+          auto.exposure_ev === 0 &&
+          auto.contrast === 0 &&
+          auto.highlights === 0 &&
+          auto.shadows === 0 &&
+          auto.whites === 0 &&
+          auto.blacks === 0;
+        actions.notify(
+          "info",
+          nothing ? "自動補正: 直すところが見つかりませんでした（今の値のままです）" : "自動補正: 今の値と同じです",
+        );
         return;
       }
       applySettings(next, false);

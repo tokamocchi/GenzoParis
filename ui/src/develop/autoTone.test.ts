@@ -85,6 +85,30 @@ describe("自動補正（DEV-32）", () => {
     expect(appStore.get().toasts.map((t) => t.message)).toContain("自動補正: 今の値と同じです");
   });
 
+  it("直すところのない写真（求めた値が 6 つとも 0）で、今の値も 0 なら送らず、そう知らせる", async () => {
+    settings = mockDevelopSettings({
+      exposure_ev: 0,
+      contrast: 0,
+      tone: { highlights: 0, shadows: 0, whites: 0, blacks: 0 },
+    });
+    mockAutoToneCommand(mock, {
+      ...MOCK_AUTO_TONE,
+      exposure_ev: 0,
+      contrast: 0,
+      highlights: 0,
+      shadows: 0,
+      whites: 0,
+      blacks: 0,
+    });
+    await openDevelopFor(1);
+    mock.calls.length = 0;
+    await applyAutoTone();
+    expect(mock.coreCommands().filter((t) => t === "set_settings")).toEqual([]);
+    expect(appStore.get().toasts.map((t) => t.message)).toContain(
+      "自動補正: 直すところが見つかりませんでした（今の値のままです）",
+    );
+  });
+
   it("求めている間に変えた露光量・トーンは上書きしない（後からの操作を優先し、知らせる）", async () => {
     mockAutoToneCommand(mock);
     await openDevelopFor(1);
