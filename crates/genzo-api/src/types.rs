@@ -1908,9 +1908,9 @@ pub struct AutoTone {
     pub highlights: f32,
     /// シャドウ（整数。0 以上）。
     pub shadows: f32,
-    /// 白レベル（整数。±100）。
+    /// 白レベル（整数）。
     pub whites: f32,
-    /// 黒レベル（整数。±100）。
+    /// 黒レベル（整数。0 以下）。
     pub blacks: f32,
     /// 決めるのに使った代表の明るさ（確認・CLI の表示用）。
     pub stats: AutoToneStats,
@@ -1930,7 +1930,9 @@ impl AutoTone {
             stats: AutoToneStats {
                 samples: pick.stats.samples,
                 black_log2: pick.stats.black_log2,
+                shadow_log2: pick.stats.shadow_log2,
                 median_log2: pick.stats.median_log2,
+                highlight_log2: pick.stats.highlight_log2,
                 white_log2: pick.stats.white_log2,
             },
         }
@@ -1969,8 +1971,12 @@ pub struct AutoToneStats {
     pub samples: u64,
     /// 黒の点（下から 0.5%）。
     pub black_log2: f32,
+    /// 暗い部分（下から 25%）。
+    pub shadow_log2: f32,
     /// 中央値。
     pub median_log2: f32,
+    /// 明るい部分（下から 95%）。
+    pub highlight_log2: f32,
     /// 白の点（下から 99.5%）。
     pub white_log2: f32,
 }

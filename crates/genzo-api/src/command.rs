@@ -2829,7 +2829,9 @@ mod tests {
             stats: crate::AutoToneStats {
                 samples: 1200,
                 black_log2: -8.5,
+                shadow_log2: -5.25,
                 median_log2: -3.75,
+                highlight_log2: -1.5,
                 white_log2: -0.25,
             },
         });
@@ -2838,7 +2840,10 @@ mod tests {
             json!({
                 "type": "auto_tone", "exposure_ev": 0.5, "contrast": 0.0, "highlights": -40.0,
                 "shadows": 25.0, "whites": 10.0, "blacks": -15.0,
-                "stats": {"samples": 1200, "black_log2": -8.5, "median_log2": -3.75, "white_log2": -0.25}
+                "stats": {
+                    "samples": 1200, "black_log2": -8.5, "shadow_log2": -5.25, "median_log2": -3.75,
+                    "highlight_log2": -1.5, "white_log2": -0.25
+                }
             })
         );
         let crop = Response::Crop {

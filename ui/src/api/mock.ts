@@ -424,7 +424,14 @@ export const MOCK_AUTO_TONE: AutoTone = {
   shadows: 25,
   whites: 10,
   blacks: -15,
-  stats: { samples: 1200, black_log2: -8.5, median_log2: -3.75, white_log2: -0.25 },
+  stats: {
+    samples: 1200,
+    black_log2: -8.5,
+    shadow_log2: -5.25,
+    median_log2: -3.75,
+    highlight_log2: -1.5,
+    white_log2: -0.25,
+  },
 };
 
 /**

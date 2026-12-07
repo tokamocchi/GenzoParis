@@ -234,8 +234,13 @@ fn auto(g: &GlobalArgs, out: Output, a: &AutoArgs) -> CliResult<Status> {
         signed(auto.blacks),
     ));
     out.line(format!(
-        "  代表の明るさ（露光量の前の輝度の log2）: 黒 {:.2}、中間 {:.2}、白 {:.2}（{} 画素）",
-        auto.stats.black_log2, auto.stats.median_log2, auto.stats.white_log2, auto.stats.samples
+        "  代表の明るさ（露光量の前の輝度の log2）: 黒 {:.2}、暗い部分 {:.2}、中間 {:.2}、明るい部分 {:.2}、白 {:.2}（{} 画素）",
+        auto.stats.black_log2,
+        auto.stats.shadow_log2,
+        auto.stats.median_log2,
+        auto.stats.highlight_log2,
+        auto.stats.white_log2,
+        auto.stats.samples
     ));
     if a.dry_run {
         out.line("--dry-run のため保存していません");

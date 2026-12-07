@@ -260,7 +260,14 @@ describe("自動補正（DEV-32）の値を設定に入れる", () => {
     presence: { texture: 0, clarity: 15, dehaze: 0 },
     white_balance: "as_shot",
   } as unknown as DevelopSettings;
-  const stats = { samples: 1200, black_log2: -8.5, median_log2: -3.75, white_log2: -0.25 };
+  const stats = {
+    samples: 1200,
+    black_log2: -8.5,
+    shadow_log2: -5.25,
+    median_log2: -3.75,
+    highlight_log2: -1.5,
+    white_log2: -0.25,
+  };
   it("6 つの値だけを置き換え、ほかは変えない", () => {
     const next = withAutoTone(base, {
       exposure_ev: -0.35,

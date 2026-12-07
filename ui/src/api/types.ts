@@ -813,7 +813,14 @@ export interface AutoTone {
   whites: number;
   blacks: number;
   /** 決めるのに使った代表の明るさ（露光量の前の輝度の log2。確認用）。 */
-  stats: { samples: number; black_log2: number; median_log2: number; white_log2: number };
+  stats: {
+    samples: number;
+    black_log2: number;
+    shadow_log2: number;
+    median_log2: number;
+    highlight_log2: number;
+    white_log2: number;
+  };
 }
 
 /** マスクの重ねて表示の画像の情報（genzo-api の MaskOverlayInfo。画素は mask_overlay_frame で取る）。 */
