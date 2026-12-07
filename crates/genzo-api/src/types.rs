@@ -139,8 +139,11 @@ impl JobState {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JobStage {
+    /// コピー（コピー取り込みの、取り込み元から作業用のフォルダへのコピー。済んだ数・全体の数はファイルの数。
+    /// 取り込み元を先頭から順に読むので、取り込み元の読み取りの速さで決まる）。
+    Copy,
     /// 準備（コピー取り込みの、重複の確認とメタデータの読み取り。済んだ数・全体の数は準備したファイルの数。
-    /// 取り込み元が SD カードなどの遅い装置だと、ここに時間がかかる）。
+    /// 作業用のコピーから読む。名前を決めるだけの確認（dry_run）では取り込み元から読む）。
     Prepare,
 }
 

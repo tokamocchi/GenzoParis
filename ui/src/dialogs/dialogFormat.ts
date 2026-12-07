@@ -87,10 +87,16 @@ export const JOB_STATE_LABEL: Record<JobState, string> = {
   cancelled: "取り消し",
 };
 
-/** ジョブの名前（段階があれば「取り込みの準備」のように付ける）。 */
+/** ジョブの段階の表示名。 */
+export const JOB_STAGE_LABEL: Record<JobStage, string> = {
+  copy: "コピー",
+  prepare: "準備",
+};
+
+/** ジョブの名前（段階があれば「取り込みのコピー」「取り込みの準備」のように付ける）。 */
 export function jobName(job: { kind: JobKind; stage?: JobStage | null }): string {
   const name = JOB_KIND_LABEL[job.kind];
-  return job.stage === "prepare" ? `${name}の準備` : name;
+  return job.stage ? `${name}の${JOB_STAGE_LABEL[job.stage]}` : name;
 }
 
 /**

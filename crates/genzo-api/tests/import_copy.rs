@@ -145,13 +145,14 @@ fn progress_of(events: &[Event], job: u64) -> Vec<(Option<JobStage>, Option<Stri
         .collect()
 }
 
-/// コピー取り込みの準備（重複の確認・メタデータの読み取り）の間も、準備の段階として、準備したファイルの数と
-/// 名前を知らせる（取り込み元が遅い装置だと準備に数分かかり、総数が 0 の「準備中…」だけでは止まっているのか
-/// 分からなかった）。準備の数は戻らずに総数まで進み、準備の知らせはコピー・登録の知らせより前にだけ来る。
-/// コピー・登録の間も、コピーしているファイルの名前を知らせる。コピーしない取り込みも、読んでいるファイルの
+/// コピー取り込みは、まず作業用のフォルダへのコピーの段階として、走査の順にコピーしているファイルの数と名前を
+/// 知らせ、続けて準備（重複の確認・メタデータの読み取り）の段階として、準備したファイルの数と名前を知らせる
+/// （取り込み元が遅い装置だと数分かかり、総数が 0 の「準備中…」だけでは止まっているのか分からなかった）。
+/// 準備の数は戻らずに総数まで進み、段階の知らせは公開・登録の知らせより前にだけ来る。作業用のフォルダは残らない。
+/// 公開・登録の間も、ファイルの名前を知らせる。コピーしない取り込みも、読んでいるファイルの
 /// 名前を知らせる。
 #[test]
-fn import_progress_reports_the_prepare_stage_and_file_names() {
+fn import_progress_reports_the_copy_and_prepare_stages_and_file_names() {
     let env = Env::new();
     let card = env.dir.path().join("card");
     make_card(&card);
@@ -170,6 +171,45 @@ fn import_progress_reports_the_prepare_stage_and_file_names() {
         .unwrap();
     wait_ok(&core, job);
     let progress = progress_of(&drain(&events), job);
+
+    // 先に作業用のフォルダへ、走査の順（名前の順）に 1 つずつコピーする。
+    let copy: Vec<_> = progress
+        .iter()
+        .filter(|p| p.0 == Some(JobStage::Copy))
+        .collect();
+    let copied: Vec<&str> = copy.iter().filter_map(|p| p.1.as_deref()).collect();
+    assert_eq!(
+        copied,
+        vec![
+            "DSC00001.ARW",
+            "DSC00001.JPG",
+            "DSC00002.JPG",
+            "DSC00003.JPG"
+        ],
+        "{progress:?}"
+    );
+    assert!(copy.iter().all(|p| p.3 == 4), "{progress:?}");
+    assert_eq!(copy.last().unwrap().2, 4, "{progress:?}");
+    let last_copy = progress
+        .iter()
+        .rposition(|p| p.0 == Some(JobStage::Copy))
+        .unwrap();
+    assert!(
+        progress[..last_copy]
+            .iter()
+            .all(|p| p.0 == Some(JobStage::Copy)),
+        "コピーは準備の前: {progress:?}"
+    );
+    // 作業用のフォルダは残らない。
+    assert!(
+        std::fs::read_dir(&dest).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".genzo-import-")),
+        "{:?}",
+        dirs_under(&dest)
+    );
 
     let prepare: Vec<_> = progress
         .iter()

@@ -1079,8 +1079,11 @@ export type JobKind =
   | "video_frame"
   | "culling_assist";
 export type JobState = "running" | "succeeded" | "failed" | "cancelled";
-/** ジョブの段階（"prepare": コピー取り込みの準備。null・省略（古いコア）は本体の処理）。 */
-export type JobStage = "prepare";
+/**
+ * ジョブの段階（"copy": コピー取り込みの、作業用のフォルダへのコピー。"prepare": コピー取り込みの準備（重複の確認・
+ * メタデータの読み取り）。null・省略（古いコア）は本体の処理）。
+ */
+export type JobStage = "copy" | "prepare";
 
 export interface FileIssue {
   path: string;

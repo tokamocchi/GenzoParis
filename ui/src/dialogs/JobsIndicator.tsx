@@ -12,6 +12,7 @@ import { type JobView, actions, useApp } from "../state/app";
 import "./dialogs.css";
 import {
   JOB_KIND_LABEL,
+  JOB_STAGE_LABEL,
   JOB_STATE_LABEL,
   formatCount,
   formatJobAmount,
@@ -50,7 +51,11 @@ function JobRow(props: { job: JobView }) {
       </div>
       {running && <Progress done={job.done} total={job.total} />}
       <div className="message">
-        {job.total > 0 ? `${job.stage === "prepare" ? "準備 " : ""}${formatJobAmount(job)}` : running ? "準備中…" : ""}
+        {job.total > 0
+          ? `${job.stage ? `${JOB_STAGE_LABEL[job.stage]} ` : ""}${formatJobAmount(job)}`
+          : running
+            ? "準備中…"
+            : ""}
         {job.message ? `\n${job.message}` : ""}
       </div>
       {running && job.item && (

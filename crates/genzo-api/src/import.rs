@@ -512,7 +512,7 @@ fn prepare(
     let check = if registered_here {
         ContentCheck::default()
     } else {
-        match check_catalog_duplicate(inner, &c.path, &facts, ctx.token()) {
+        match check_catalog_duplicate(inner, &c.path, &facts, None, ctx.token()) {
             Ok(check) => check,
             Err(e) if e.is_cancelled() => return Prepared::Cancelled,
             Err(e) => return Prepared::NotRegistered(e.to_string()),

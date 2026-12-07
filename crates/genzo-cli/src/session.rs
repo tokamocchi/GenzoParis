@@ -344,6 +344,7 @@ pub fn job_kind_text(kind: JobKind) -> &'static str {
 pub fn stage_text(stage: Option<JobStage>) -> &'static str {
     match stage {
         None => "",
+        Some(JobStage::Copy) => "（コピー）",
         Some(JobStage::Prepare) => "（準備）",
     }
 }

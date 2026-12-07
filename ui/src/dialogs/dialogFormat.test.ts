@@ -76,6 +76,9 @@ describe("ジョブ", () => {
       "取り込みの準備 128/2,500",
     );
     expect(formatJobProgress({ kind: "import", stage: "prepare", done: 0, total: 0 })).toBe("取り込みの準備…");
+    expect(formatJobProgress({ kind: "import", stage: "copy", done: 700, total: 2784 })).toBe(
+      "取り込みのコピー 700/2,784",
+    );
     expect(formatJobProgress({ kind: "import", stage: null, done: 3, total: 4 })).toBe("取り込み 3/4");
     // 動画の再生用のファイルは、進み具合が動画の位置（ミリ秒）なので割合で出す。
     expect(formatJobProgress({ kind: "video_proxy", done: 12_300, total: 75_200 })).toBe("再生用のファイルの作成 16%");

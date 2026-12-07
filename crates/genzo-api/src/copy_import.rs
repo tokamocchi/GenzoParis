@@ -4,9 +4,15 @@
 //! から、コピーしたファイルを登録する。**元のファイルは読み取り専用で開くだけで、移動・削除・変更しない**
 //! （DATA-01。元を消す機能は作らない）。
 //!
-//! 1. **準備**（並列）: フォルダを走査し（取り込みと同じ規則。コピー先が中にあれば、コピー先は走査しない）、
-//!    ファイルごとに、登録済みの写真との重複の確認（IMP-04）とメタデータの読み取り（ワーカー）をする。
-//!    重複と思われるものを取り込まない設定なら、ここで外す。
+//! 1. **コピーと準備**: フォルダを走査し（取り込みと同じ規則。コピー先が中にあれば、コピー先は走査しない）、
+//!    **コピー**（1 つずつ、走査の順に）: 元のファイルを、コピー先のフォルダの中の作業用のフォルダ
+//!    （[`TEMP_PREFIX`] で始まる隠しフォルダ）へ、4. と同じ手順で確かめながらコピーする。取り込み元は先頭から
+//!    順に 1 回だけ読む（SD カードなどは、並列に飛び飛びに読むと順に読むよりかなり遅いため）。
+//!    **準備**（並列）: 作業用のコピーから、登録済みの写真との重複の確認（IMP-04。コピーで求めた全体の
+//!    ハッシュを使う）とメタデータの読み取り（ワーカー）をする。重複と思われるものを取り込まない設定なら、
+//!    ここで外す（作業用のコピーは最後に消える）。
+//!    名前を決めるだけ（`dry_run`）のときはコピーせず、元のファイルを並列に読んで準備する。コピーに失敗した
+//!    ファイルは、RAW と JPEG の組ごと取り込まない。
 //! 2. **組と順序**: 同じフォルダで拡張子を除いた名前が同じ RAW と JPEG（IMP-06）は 1 つの組にし、同じ名前で
 //!    一緒にコピーする（別々に取り込む設定でも、名前はそろえる）。組を撮影日時の順に並べ、連番（`{seq}`）を
 //!    組ごとに 1 つ進める。撮影日時が分からなければ、ファイルの更新日時を既定のタイムゾーンで読んだ時刻を
@@ -19,7 +25,9 @@
 //!    登録で 1 枚の写真にまとめられ、削除で両方が対象になるため。IMP-06。別々に取り込む設定でも同じ）。ただし、コピー先に**同じ名前で同じ内容**（大きさと全体の BLAKE3 が同じ）の、登録して
 //!    いないファイルがあれば、コピーせずにそれを登録する（前の取り込みが公開の後・登録の前に終わった場合の
 //!    続き。[`crate::types::CopiedFile::existing`]）。
-//! 4. **コピー**（1 つずつ）: コピー先と同じフォルダの一時ファイル（[`TEMP_PREFIX`] で始まる隠しファイル）に、
+//! 4. **公開**（1 つずつ）: 作業用のコピーを、上書きしない名前の変更で決めた名前にする（同じボリュームの中なので
+//!    中身は書き直さない）。名前の変更で移せないとき（コピー先の中の別のボリュームのマウント先など）と、作業用の
+//!    コピーがないときは、次の手順でコピーする: コピー先と同じフォルダの一時ファイル（[`TEMP_PREFIX`] で始まる隠しファイル）に、
 //!    元を読みながら BLAKE3 を求めて書き、更新日時を元と同じにして、ディスクに確定（fsync。macOS は
 //!    `F_FULLFSYNC`）する。元のファイルがコピーの間に変わっていないこと（大きさ・更新日時・クイックハッシュ）と、
 //!    一時ファイルを先頭から読み直した BLAKE3 が元と同じことを確かめてから、**上書きしない名前の変更**
@@ -38,8 +46,10 @@
 //! 取り消されたら、登録の済んでいない完全な組を登録してから止める。最後に、このジョブが作ったフォルダのうち
 //! 空のものを消す。コピー先の空きが足りない（`StorageFull`）ときは、残りのファイルをコピーしない。
 //!
-//! **終了したときの残り**: プロセスが強制終了・電源断で止まると、一時ファイル（隠しファイル）が残ることがある。
-//! 次のコピー取り込みが同じフォルダに書くときに、[`STALE_TEMP_AGE`] より古いものを消す。公開した後・登録の前に
+//! 作業用のフォルダは、ジョブの終わり（成功・失敗・取り消し）に中身ごと消える。
+//!
+//! **終了したときの残り**: プロセスが強制終了・電源断で止まると、一時ファイル・作業用のフォルダ（隠しファイル）が
+//! 残ることがある。次のコピー取り込みが同じフォルダに書くときに、[`STALE_TEMP_AGE`] より古いものを消す。公開した後・登録の前に
 //! 止まったファイルは残る（登録していない完全なコピー）。同じフォルダを取り込み直すと、3. の規則で
 //! もう一度コピーせずに登録する。
 
@@ -196,6 +206,9 @@ struct Source {
     by_file_time: bool,
     /// カメラの機種。
     camera: Option<String>,
+    /// 作業用のフォルダに置いたコピー（名前を決めるだけのときと、公開した後は `None`。`None` なら公開のときに
+    /// 元からコピーする）。
+    staged: Option<StagedFile>,
 }
 
 /// 1 ファイルの準備の結果。
@@ -237,8 +250,8 @@ pub(crate) fn camera_of(request: &RegisterFile) -> Option<String> {
     }
 }
 
+/// 元のファイルを準備する（名前を決めるだけの確認。元を読む）。
 fn prepare_source(ctx: &JobCtx<'_>, c: &Candidate, options: ResolvedOptions) -> Prepared {
-    let inner = ctx.inner;
     if ctx.is_cancelled() {
         return Prepared::Cancelled;
     }
@@ -250,7 +263,57 @@ fn prepare_source(ctx: &JobCtx<'_>, c: &Candidate, options: ResolvedOptions) -> 
         Ok(t) => t,
         Err(e) => return Prepared::NotRegistered(format!("更新日時を読めません: {e}")),
     };
-    let check = match check_catalog_duplicate(inner, &c.path, &facts, ctx.token()) {
+    prepare_with(ctx, c, &c.path, facts, mtime, None, None, options)
+}
+
+/// 作業用のフォルダに置いたコピー `staged` を準備する（モジュールの doc の 1.。元は読まない）。`facts`・
+/// `full_hash` はコピーで求めた元の内容（= コピーの内容）。
+fn prepare_staged(
+    ctx: &JobCtx<'_>,
+    c: &Candidate,
+    staged: StagedFile,
+    facts: FileFacts,
+    full_hash: String,
+    mtime: SystemTime,
+    options: ResolvedOptions,
+) -> Prepared {
+    if ctx.is_cancelled() {
+        return Prepared::Cancelled;
+    }
+    let path = staged.path.clone();
+    prepare_with(
+        ctx,
+        c,
+        &path,
+        facts,
+        mtime,
+        Some(full_hash),
+        Some(staged),
+        options,
+    )
+}
+
+/// 準備の共通の部分（重複の確認・メタデータの読み取り）。`read_from` はメタデータを読むファイル（元か作業用の
+/// コピー。内容は同じ）。
+#[allow(clippy::too_many_arguments)]
+fn prepare_with(
+    ctx: &JobCtx<'_>,
+    c: &Candidate,
+    read_from: &Path,
+    facts: FileFacts,
+    mtime: SystemTime,
+    known_full_hash: Option<String>,
+    staged: Option<StagedFile>,
+    options: ResolvedOptions,
+) -> Prepared {
+    let inner = ctx.inner;
+    let check = match check_catalog_duplicate(
+        inner,
+        read_from,
+        &facts,
+        known_full_hash.as_deref(),
+        ctx.token(),
+    ) {
         Ok(check) => check,
         Err(e) if e.is_cancelled() => return Prepared::Cancelled,
         Err(e) => return Prepared::NotRegistered(e.to_string()),
@@ -266,7 +329,7 @@ fn prepare_source(ctx: &JobCtx<'_>, c: &Candidate, options: ResolvedOptions) -> 
     };
     let offset = inner.default_offset();
     let target = ProbeTarget {
-        path: &c.path,
+        path: read_from,
         kind: c.kind,
         // 登録の前にコピー先のフォルダに入れ替える。
         folder: FolderId::new(0),
@@ -294,12 +357,13 @@ fn prepare_source(ctx: &JobCtx<'_>, c: &Candidate, options: ResolvedOptions) -> 
         cand: c.clone(),
         facts,
         mtime,
-        full_hash: check.full_hash,
+        full_hash: check.full_hash.or(known_full_hash),
         duplicate_of: check.duplicate_of,
         request,
         when,
         by_file_time,
         camera,
+        staged,
     }))
 }
 
@@ -485,17 +549,34 @@ fn hash_reader(mut r: impl Read, token: &CancellationToken) -> Result<String, Ha
     Ok(hasher.finalize().to_hex().to_string())
 }
 
-/// 1 つのファイルを、一時ファイルに書いて確かめてから、上書きせずに `dest` として公開する（モジュールの
-/// doc の 4.。`hook` はテスト専用のフック）。
-pub(crate) fn copy_verified_with(
+/// 一時ファイルに書いて確かめた、1 つのファイルのコピー（[`write_verified_temp`]）。
+struct VerifiedTemp {
+    tmp: tempfile::NamedTempFile,
+    /// コピーの後に読んだ元のファイルの内容（= 書いた内容。大きさ・更新日時・クイックハッシュ）。
+    facts: FileFacts,
+    /// 書いた内容の全体の BLAKE3。
+    full_hash: String,
+    bytes: u64,
+}
+
+/// 元のファイル `source` を、フォルダ `dir` の一時ファイルに、読みながら BLAKE3 を求めて書き、更新日時を元
+/// （`mtime`）と同じにしてディスクに確定し、元がコピーの間に変わっていないことと、書いた内容を先頭から読み
+/// 直した BLAKE3 が元と同じことを確かめる（モジュールの doc の 4. の公開の前まで。`hook` はテスト専用のフック）。
+///
+/// `expected` は、コピーの前に読んだ元の内容（大きさ・更新日時・クイックハッシュ）。コピーの後に読み直した元の
+/// 内容と比べる。`None` なら、コピーの前には元を読まない（遅い装置で、ファイルごとに先頭と末尾を読みに行かない
+/// ため）: コピーの後に読み直した元の内容を、書いた大きさ・コピーの前の更新日時（`mtime`）・書いた一時ファイルの
+/// クイックハッシュと比べる。コピーの後の読み直しは、読み終えたばかりの元なので、ふつうは OS のキャッシュから
+/// 読まれる。`dest` は失敗の文言に出すコピー先。
+fn write_verified_temp(
     hook: Option<&CopyImportHook>,
     source: &Path,
-    facts: &FileFacts,
+    expected: Option<&FileFacts>,
     mtime: SystemTime,
+    dir: &Path,
     dest: &Path,
     token: &CancellationToken,
-) -> Result<CopiedInfo, CopyFailure> {
-    let dir = dest.parent().unwrap_or(Path::new("."));
+) -> Result<VerifiedTemp, CopyFailure> {
     let mut src = File::open(source).map_err(|e| {
         CopyFailure::Failed(format!(
             "元のファイルを開けません（{}）: {e}",
@@ -542,20 +623,25 @@ pub(crate) fn copy_verified_with(
         hook(&CopyImportStage::Written(tmp.path().to_path_buf())).map_err(CopyFailure::Failed)?;
     }
     // 元のファイルがコピーの間に変わっていないこと。
-    match FileFacts::read(source) {
-        Ok(now) if now == *facts && now.size == bytes => {}
-        Ok(_) => {
-            return Err(CopyFailure::Failed(format!(
-                "コピーの間に元のファイルが変わりました（{}）",
-                source.display()
-            )));
-        }
-        Err(e) => {
-            return Err(CopyFailure::Failed(format!(
-                "元のファイルを確かめられません（{}）: {e}",
-                source.display()
-            )));
-        }
+    let changed = || {
+        CopyFailure::Failed(format!(
+            "コピーの間に元のファイルが変わりました（{}）",
+            source.display()
+        ))
+    };
+    let now = FileFacts::read(source).map_err(|e| {
+        CopyFailure::Failed(format!(
+            "元のファイルを確かめられません（{}）: {e}",
+            source.display()
+        ))
+    })?;
+    if now.size != bytes {
+        return Err(changed());
+    }
+    if let Some(facts) = expected
+        && now != *facts
+    {
+        return Err(changed());
     }
     // 書いた内容を先頭から読み直して照合する。
     let file = tmp.as_file_mut();
@@ -576,6 +662,49 @@ pub(crate) fn copy_verified_with(
             )));
         }
     }
+    // コピーの前に元を読んでいなければ、読み直して照合した一時ファイル（= コピーの間に読んだ内容）と、いまの元を
+    // 比べる（照合の後に比べるので、違えば元が変わったと言える）。
+    if expected.is_none() {
+        let modified = fs::metadata(source)
+            .and_then(|m| m.modified())
+            .map_err(|e| {
+                CopyFailure::Failed(format!(
+                    "元のファイルを確かめられません（{}）: {e}",
+                    source.display()
+                ))
+            })?;
+        let file = tmp.as_file_mut();
+        let written = genzo_catalog::quick_hash_reader(&mut *file, bytes)
+            .map_err(|e| CopyFailure::WriteFailed(format!("コピーを読み直せません: {e}")))?;
+        if modified != mtime || written != now.quick_hash {
+            return Err(changed());
+        }
+    }
+    Ok(VerifiedTemp {
+        tmp,
+        facts: now,
+        full_hash: source_hash,
+        bytes,
+    })
+}
+
+/// 1 つのファイルを、一時ファイルに書いて確かめてから、上書きせずに `dest` として公開する（モジュールの
+/// doc の 4.。`hook` はテスト専用のフック）。
+pub(crate) fn copy_verified_with(
+    hook: Option<&CopyImportHook>,
+    source: &Path,
+    facts: &FileFacts,
+    mtime: SystemTime,
+    dest: &Path,
+    token: &CancellationToken,
+) -> Result<CopiedInfo, CopyFailure> {
+    let dir = dest.parent().unwrap_or(Path::new("."));
+    let VerifiedTemp {
+        tmp,
+        full_hash: source_hash,
+        bytes,
+        ..
+    } = write_verified_temp(hook, source, Some(facts), mtime, dir, dest, token)?;
     // 上書きしない名前の変更で公開する。
     match tmp.persist_noclobber(dest) {
         Ok(_) => {}
@@ -609,6 +738,81 @@ pub(crate) fn copy_verified_with(
             )))
         }
     }
+}
+
+/// 作業用のフォルダに置いた、1 つのファイルのコピー（モジュールの doc の 1.）。
+#[derive(Debug)]
+struct StagedFile {
+    /// 作業用のフォルダの中のパス（名前は番号と元の拡張子。ワーカーが拡張子で TIFF と RAW を見分けるため）。
+    path: PathBuf,
+    bytes: u64,
+}
+
+/// 元のファイル `source` を、作業用のフォルダ `staging` に `staged_name` としてコピーする（書いた内容を
+/// 確かめる。[`write_verified_temp`]）。コピーの前には元を読まない。返す内容はコピーの後に読んだ元の内容と、
+/// 全体のハッシュ。
+fn stage_copy(
+    hook: Option<&CopyImportHook>,
+    source: &Path,
+    mtime: SystemTime,
+    staging: &Path,
+    staged_name: &str,
+    token: &CancellationToken,
+) -> Result<(StagedFile, FileFacts, String), CopyFailure> {
+    let path = staging.join(staged_name);
+    let VerifiedTemp {
+        tmp,
+        facts,
+        full_hash,
+        bytes,
+    } = write_verified_temp(hook, source, None, mtime, staging, &path, token)?;
+    tmp.persist(&path)
+        .map_err(|e| write_failure("作業用のコピーを確定できません", &path, &e.error))?;
+    Ok((StagedFile { path, bytes }, facts, full_hash))
+}
+
+/// 作業用のコピーを公開できなかった理由（[`publish_staged`]）。
+enum PublishFailure {
+    /// 同じ名前ができていた（作業用のコピーは残る）。
+    Exists,
+    /// 名前の変更で移せない（コピー先の中の別のボリュームのマウント先など。作業用のコピーは残る）。
+    CannotMove(String),
+    /// 公開した後のファイルを確かめられない（公開したファイルは消した）。
+    Failed(String),
+}
+
+/// 作業用のコピー `staged` を、上書きしない名前の変更で `dest` として公開する（同じボリュームなので中身は
+/// 書き直さない）。公開したファイルの内容を返す。
+fn publish_staged(staged: &Path, dest: &Path) -> Result<FileFacts, PublishFailure> {
+    let temp = tempfile::TempPath::try_from_path(staged).map_err(|e| {
+        PublishFailure::CannotMove(format!(
+            "作業用のコピーを開けません（{}）: {e}",
+            staged.display()
+        ))
+    })?;
+    if let Err(e) = temp.persist_noclobber(dest) {
+        let kind = e.error.kind();
+        // 作業用のコピーは消さずに残す（次の名前で試す・コピーし直す。作業用のフォルダごと最後に消える）。
+        let _ = e.path.keep();
+        if kind == io::ErrorKind::AlreadyExists || exists_no_follow(dest) {
+            return Err(PublishFailure::Exists);
+        }
+        return Err(PublishFailure::CannotMove(format!(
+            "作業用のコピーをコピー先へ移せません（{}）: {}",
+            dest.display(),
+            e.error
+        )));
+    }
+    let dir = dest.parent().unwrap_or(Path::new("."));
+    sync_dir(dir);
+    FileFacts::read(dest).map_err(|e| {
+        // 公開した直後のファイル（このジョブが作ったもの）を読めない。残さない。
+        let _ = fs::remove_file(dest);
+        PublishFailure::Failed(format!(
+            "コピーしたファイルを確かめられません（{}）: {e}",
+            dest.display()
+        ))
+    })
 }
 
 /// このジョブが公開したファイルを消す（公開した直後の内容と同じときだけ。ほかのものに置き換わっていれば
@@ -965,7 +1169,7 @@ impl<'a> CopyState<'a> {
                         }
                     }
                 };
-                for ((m, name), same) in members.iter().zip(&names).zip(same) {
+                for ((m, name), same) in members.iter_mut().zip(&names).zip(same) {
                     let dest = dir.join(name);
                     if let Some(hash) = same {
                         match FileFacts::read(&dest) {
@@ -980,14 +1184,7 @@ impl<'a> CopyState<'a> {
                         }
                         continue;
                     }
-                    match copy_verified_with(
-                        self.ctx.inner.on_copy_import.as_ref(),
-                        &m.cand.path,
-                        &m.facts,
-                        m.mtime,
-                        &dest,
-                        &token,
-                    ) {
+                    match self.copy_member(m, &dest, &token) {
                         Ok(c) => {
                             published.push((dest.clone(), c.facts.clone()));
                             if let Some(list) = self.listings.get_mut(&dir) {
@@ -1040,6 +1237,58 @@ impl<'a> CopyState<'a> {
         )))
     }
 
+    /// 組のファイル `m` を `dest` に置く（モジュールの doc の 4.）。作業用のコピーがあれば、上書きしない名前の
+    /// 変更で移す（中身は書き直さない）。移せなければ（コピー先の中の別のボリュームなど）、作業用のコピーから
+    /// コピーする。作業用のコピーがなければ（名前の衝突で一度公開したものを戻したときなど）、元からコピーする。
+    fn copy_member(
+        &self,
+        m: &mut Source,
+        dest: &Path,
+        token: &CancellationToken,
+    ) -> Result<CopiedInfo, CopyFailure> {
+        let hook = self.ctx.inner.on_copy_import.as_ref();
+        let Some(staged) = m.staged.take() else {
+            return copy_verified_with(hook, &m.cand.path, &m.facts, m.mtime, dest, token);
+        };
+        let Some(full_hash) = m.full_hash.clone() else {
+            // 作業用のコピーには、コピーで求めた全体のハッシュが必ずある。
+            return Err(CopyFailure::WriteFailed(format!(
+                "作業用のコピーの内容が分かりません（{}）",
+                m.cand.path.display()
+            )));
+        };
+        match publish_staged(&staged.path, dest) {
+            Ok(facts) => Ok(CopiedInfo {
+                facts,
+                full_hash,
+                bytes: staged.bytes,
+            }),
+            Err(PublishFailure::Exists) => {
+                m.staged = Some(staged);
+                Err(CopyFailure::Exists)
+            }
+            Err(PublishFailure::Failed(msg)) => Err(CopyFailure::WriteFailed(msg)),
+            Err(PublishFailure::CannotMove(msg)) => {
+                tracing::debug!(reason = %msg, "作業用のコピーを移せないため、コピーします");
+                let facts = FileFacts::read(&staged.path).map_err(|e| {
+                    CopyFailure::WriteFailed(format!(
+                        "作業用のコピーを読めません（{}）: {e}",
+                        staged.path.display()
+                    ))
+                })?;
+                let c = copy_verified_with(hook, &staged.path, &facts, m.mtime, dest, token)?;
+                if c.full_hash != full_hash {
+                    remove_own_copy(dest, &c.facts);
+                    return Err(CopyFailure::WriteFailed(format!(
+                        "コピーした内容が元と一致しません（書き込みの誤りの可能性があります。{}）",
+                        m.cand.path.display()
+                    )));
+                }
+                Ok(c)
+            }
+        }
+    }
+
     /// このジョブが作ったフォルダのうち、空のものを消す（作った順の逆に。空でなければ消えない）。
     fn remove_empty_created_dirs(&mut self) {
         for d in self.created_dirs.drain(..).rev() {
@@ -1052,6 +1301,286 @@ impl<'a> CopyState<'a> {
 #[derive(Default)]
 struct Pending {
     placed: Vec<Placed>,
+}
+
+/// 作業用のフォルダにコピーした 1 つのファイル（コピー・コピーの後に読んだ元の内容・全体のハッシュ・元の更新日時）。
+type StagedData = (StagedFile, FileFacts, String, SystemTime);
+
+/// 準備の結果を、取り込むもの（`sources`）と結果（重複・登録できないもの）に分ける。取り消されたら `report` に印を付ける。
+fn collect_prepared(
+    c: &Candidate,
+    p: Prepared,
+    sources: &mut Vec<Source>,
+    report: &mut ImportReport,
+) {
+    match p {
+        Prepared::Ready(s) => sources.push(*s),
+        Prepared::Duplicate(existing) => report.duplicates.push(DuplicateFile {
+            path: c.path.clone(),
+            existing_path: existing.path,
+            existing_variant_id: Some(existing.variant_id),
+            skipped: true,
+        }),
+        Prepared::NotRegistered(reason) => report.not_registered.push(FileIssue {
+            path: c.path.clone(),
+            reason,
+        }),
+        Prepared::Cancelled => report.cancelled = true,
+    }
+}
+
+/// 準備（モジュールの doc の 1.。名前を決めるだけの確認。元のファイルを読む。[`IMPORT_BATCH_FILES`] 件ずつ並列に）。準備は並列に
+/// 進むので、1 件済むごとに、数を進めるのと知らせるのを 1 つのロックの中で行う（数が戻って見えないように）。
+fn prepare_from_sources(
+    ctx: &JobCtx<'_>,
+    files: &[Candidate],
+    threads: usize,
+    options: ResolvedOptions,
+    report: &mut ImportReport,
+    sources: &mut Vec<Source>,
+) {
+    let total = files.len() as u64;
+    let prepared_files = parking_lot::Mutex::new(0u64);
+    ctx.progress_stage(Some(JobStage::Prepare), 0, total);
+    for chunk in files.chunks(IMPORT_BATCH_FILES) {
+        if ctx.is_cancelled() {
+            report.cancelled = true;
+            return;
+        }
+        let prepared = parallel_map(chunk, threads, |c| {
+            let p = prepare_source(ctx, c, options);
+            let mut n = prepared_files.lock();
+            *n += 1;
+            ctx.progress_item(Some(JobStage::Prepare), Some(&c.name), *n, total);
+            p
+        });
+        for (c, p) in chunk.iter().zip(prepared) {
+            collect_prepared(c, p, sources, report);
+        }
+        if report.cancelled {
+            return;
+        }
+    }
+}
+
+/// RAW と JPEG の組を見分けるキー（同じフォルダで、拡張子を除いた名前の比較キー。[`make_groups`] と同じ）。
+/// RAW・JPEG でなければ `None`。
+fn pair_key(c: &Candidate) -> Option<(String, String)> {
+    if pair_class(&c.name) == PairClass::Other {
+        return None;
+    }
+    let (stem, _) = split_extension(&c.name);
+    Some((c.dir_rel.clone(), path_key(stem)))
+}
+
+/// 元のファイルを、走査の順に 1 つずつ作業用のフォルダ `staging` へコピーする（モジュールの doc の 1. のコピー）。
+/// 取り込み元を先頭から順に読むので、SD カードなどの遅い装置でも読み取りの速さが出る（並列に飛び飛びに読むと
+/// かえって遅い）。コピーの前には元の内容（クイックハッシュ）を読まない。返す値は `files` と同じ順（コピー
+/// できなかったものは `None`）。コピーできなかったファイルの組は `failed_pairs` に入れる。コピー先の空きが
+/// 足りなければ、残りはコピーしない。
+fn stage_sources(
+    ctx: &JobCtx<'_>,
+    files: &[Candidate],
+    staging: &Path,
+    report: &mut ImportReport,
+    failed_pairs: &mut HashMap<(String, String), String>,
+) -> Vec<Option<StagedData>> {
+    let total = files.len() as u64;
+    let hook = ctx.inner.on_copy_import.as_ref();
+    let mut out = Vec::with_capacity(files.len());
+    let mut no_space: Option<String> = None;
+    let mut fail = |c: &Candidate, reason: String, report: &mut ImportReport| {
+        if let Some(key) = pair_key(c) {
+            failed_pairs.entry(key).or_insert_with(|| reason.clone());
+        }
+        report.not_registered.push(FileIssue {
+            path: c.path.clone(),
+            reason,
+        });
+    };
+    let no_space_reason =
+        |m: &str| format!("コピー先の空きが足りないため、コピーしませんでした（{m}）");
+    for (i, c) in files.iter().enumerate() {
+        if ctx.is_cancelled() {
+            report.cancelled = true;
+            break;
+        }
+        ctx.progress_item(Some(JobStage::Copy), Some(&c.name), i as u64, total);
+        if let Some(m) = &no_space {
+            fail(c, no_space_reason(m), report);
+            out.push(None);
+            continue;
+        }
+        let mtime = match fs::metadata(&c.path).and_then(|m| m.modified()) {
+            Ok(t) => t,
+            Err(e) => {
+                fail(c, format!("更新日時を読めません: {e}"), report);
+                out.push(None);
+                continue;
+            }
+        };
+        let staged_name = join_extension(&format!("{i:06}"), split_extension(&c.name).1);
+        match stage_copy(hook, &c.path, mtime, staging, &staged_name, ctx.token()) {
+            Ok((staged, facts, full_hash)) => out.push(Some((staged, facts, full_hash, mtime))),
+            Err(CopyFailure::Cancelled) => {
+                report.cancelled = true;
+                break;
+            }
+            Err(CopyFailure::NoSpace(m)) => {
+                fail(c, no_space_reason(&m), report);
+                no_space = Some(m);
+                out.push(None);
+            }
+            Err(CopyFailure::Failed(m) | CopyFailure::WriteFailed(m)) => {
+                fail(c, m, report);
+                out.push(None);
+            }
+            Err(CopyFailure::Exists) => {
+                // 作業用のフォルダの名前は番号で、ほかに書くものはない。
+                fail(
+                    c,
+                    format!("作業用のコピーを置けません（{}）", staging.display()),
+                    report,
+                );
+                out.push(None);
+            }
+        }
+    }
+    if !report.cancelled {
+        ctx.progress_stage(Some(JobStage::Copy), total, total);
+    }
+    out
+}
+
+/// 作業用のフォルダのコピーを準備する（モジュールの doc の 1. の準備。重複の確認・メタデータの読み取り。[`IMPORT_BATCH_FILES`] 件ずつ並列に。
+/// 内蔵のディスクなどの速い装置から読む）。
+fn prepare_from_staged(
+    ctx: &JobCtx<'_>,
+    files: &[Candidate],
+    staged: Vec<Option<StagedData>>,
+    threads: usize,
+    options: ResolvedOptions,
+    report: &mut ImportReport,
+    sources: &mut Vec<Source>,
+) {
+    type Item<'c> = (&'c Candidate, parking_lot::Mutex<Option<StagedData>>);
+    let items: Vec<Item<'_>> = files
+        .iter()
+        .zip(staged)
+        .filter_map(|(c, s)| s.map(|s| (c, parking_lot::Mutex::new(Some(s)))))
+        .collect();
+    let total = items.len() as u64;
+    let prepared_files = parking_lot::Mutex::new(0u64);
+    ctx.progress_stage(Some(JobStage::Prepare), 0, total);
+    for chunk in items.chunks(IMPORT_BATCH_FILES) {
+        if ctx.is_cancelled() {
+            report.cancelled = true;
+            return;
+        }
+        let prepared = parallel_map(chunk, threads, |(c, data)| {
+            let p = match data.lock().take() {
+                Some((staged, facts, full_hash, mtime)) => {
+                    prepare_staged(ctx, c, staged, facts, full_hash, mtime, options)
+                }
+                None => Prepared::Cancelled,
+            };
+            let mut n = prepared_files.lock();
+            *n += 1;
+            ctx.progress_item(Some(JobStage::Prepare), Some(&c.name), *n, total);
+            p
+        });
+        for ((c, _), p) in chunk.iter().zip(prepared) {
+            collect_prepared(c, p, sources, report);
+        }
+        if report.cancelled {
+            return;
+        }
+    }
+}
+
+/// コピーに失敗したファイル（`failed_pairs`）の組を、組ごと除く（RAW と JPEG の片方だけを取り込まない）。
+/// 除いた組のファイルは、失敗の理由で `report` に挙げる。
+fn drop_failed_pairs(
+    groups: Vec<Group>,
+    failed_pairs: &HashMap<(String, String), String>,
+    report: &mut ImportReport,
+) -> Vec<Group> {
+    if failed_pairs.is_empty() {
+        return groups;
+    }
+    let mut kept = Vec::with_capacity(groups.len());
+    for g in groups {
+        let reason = g
+            .members
+            .iter()
+            .find_map(|m| pair_key(&m.cand).and_then(|k| failed_pairs.get(&k)))
+            .cloned();
+        match reason {
+            Some(reason) => {
+                for m in g.members {
+                    report.not_registered.push(FileIssue {
+                        path: m.cand.path,
+                        reason: reason.clone(),
+                    });
+                }
+            }
+            None => kept.push(g),
+        }
+    }
+    kept
+}
+
+/// コピー先 `destination` に作業用のフォルダ（[`TEMP_PREFIX`] で始まる隠しフォルダ。取り込みの走査は飛ばす）を
+/// 作る。前のコピー取り込みが残した古い作業用のフォルダを先に消す。
+fn create_staging_dir(destination: &Path) -> Result<tempfile::TempDir, ApiError> {
+    fs::create_dir_all(destination).map_err(|e| ApiError::FileAccess {
+        path: destination.to_path_buf(),
+        message: e.to_string(),
+    })?;
+    remove_stale_staging_dirs(destination);
+    tempfile::Builder::new()
+        .prefix(TEMP_PREFIX)
+        .suffix(TEMP_SUFFIX)
+        .tempdir_in(destination)
+        .map_err(|e| ApiError::FileAccess {
+            path: destination.to_path_buf(),
+            message: format!("作業用のフォルダを作れません: {e}"),
+        })
+}
+
+/// 前のコピー取り込みが残した、古い作業用のフォルダ（[`STALE_TEMP_AGE`] より前から変わっていないもの）を消す
+/// （プロセスの強制終了・電源断のとき。ふだんは取り込みの終わりに消える）。
+fn remove_stale_staging_dirs(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    let now = SystemTime::now();
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !(name.starts_with(TEMP_PREFIX) && name.ends_with(TEMP_SUFFIX)) {
+            continue;
+        }
+        let stale = fs::symlink_metadata(e.path()).is_ok_and(|m| {
+            m.is_dir()
+                && m.modified()
+                    .ok()
+                    .and_then(|t| now.duration_since(t).ok())
+                    .is_some_and(|age| age >= STALE_TEMP_AGE)
+        });
+        if stale {
+            match fs::remove_dir_all(e.path()) {
+                Ok(()) => {
+                    tracing::info!(path = %e.path().display(), "前のコピー取り込みの作業用のフォルダを消しました")
+                }
+                Err(err) => {
+                    tracing::warn!(path = %e.path().display(), error = %err, "前のコピー取り込みの作業用のフォルダを消せません")
+                }
+            }
+        }
+    }
 }
 
 /// コピー取り込みの本体（モジュールの doc）。
@@ -1111,60 +1640,65 @@ pub(crate) fn run_copy_import(
         return Ok(report);
     }
     let threads = inner.pool()?.worker_count(Lane::Batch);
-    // 進捗の分母は見つけたファイルの数のまま（画面の「n/総数」がファイルの数と合う）。準備（下の 1.）の間は
-    // 準備の段階（[`JobStage::Prepare`]）として準備したファイルの数を知らせ、コピー・登録（3〜5.）が
-    // 始まってから、本体の処理として数え直す。準備はファイルごとに取り込み元を開いて読み、ワーカーで
-    // メタデータを読むので、取り込み元が SD カードなどの遅い装置だと数分かかる（総数を 0 にして
-    // 「準備中…」だけを出していたときは、止まっているのか進んでいるのか分からなかった）。準備は並列に
-    // 進むので、1 件済むごとに、数を進めるのと知らせるのを 1 つのロックの中で行う（数が戻って見えないように）。
+    // 進捗の分母は見つけたファイルの数のまま（画面の「n/総数」がファイルの数と合う）。コピー（1a.）・準備（1b.）の
+    // 間は段階（[`JobStage`]）ごとに済んだファイルの数と名前を知らせ、公開・登録（3〜5.）が始まってから、本体の
+    // 処理として数え直す（総数を 0 にして「準備中…」だけを出していたときは、取り込み元が SD カードなどの遅い
+    // 装置だと、数分間止まっているのか進んでいるのか分からなかった）。
     let total = report.files_found;
-    let prepared_files = parking_lot::Mutex::new(0u64);
-    ctx.progress_stage(Some(JobStage::Prepare), 0, total);
-
-    // 1. 準備（重複の確認・メタデータ）。
     let mut sources = Vec::with_capacity(scanned.files.len());
-    for chunk in scanned.files.chunks(IMPORT_BATCH_FILES) {
-        if ctx.is_cancelled() {
-            report.cancelled = true;
-            break;
-        }
-        let prepared = parallel_map(chunk, threads, |c| {
-            let p = prepare_source(ctx, c, options);
-            let mut n = prepared_files.lock();
-            *n += 1;
-            ctx.progress_item(Some(JobStage::Prepare), Some(&c.name), *n, total);
-            p
-        });
-        for (c, p) in chunk.iter().zip(prepared) {
-            match p {
-                Prepared::Ready(s) => sources.push(*s),
-                Prepared::Duplicate(existing) => report.duplicates.push(DuplicateFile {
-                    path: c.path.clone(),
-                    existing_path: existing.path,
-                    existing_variant_id: Some(existing.variant_id),
-                    skipped: true,
-                }),
-                Prepared::NotRegistered(reason) => report.not_registered.push(FileIssue {
-                    path: c.path.clone(),
-                    reason,
-                }),
-                Prepared::Cancelled => report.cancelled = true,
+    // コピーに失敗したファイルの組（[`pair_key`] → 理由。組ごと取り込まない）。
+    let mut failed_pairs: HashMap<(String, String), String> = HashMap::new();
+    // 作業用のフォルダ（名前を決めるだけのとき・ファイルがないときは作らない）。この関数を出るときに、残ったもの（重複のため取り込まない
+    // もの・失敗した組のもの）ごと消える。
+    let staging = if plan.dry_run || scanned.files.is_empty() {
+        None
+    } else {
+        Some(create_staging_dir(&plan.destination)?)
+    };
+    match &staging {
+        // 1. 準備（名前を決めるだけ。元を読む。並列）。
+        None => prepare_from_sources(
+            ctx,
+            &scanned.files,
+            threads,
+            options,
+            &mut report,
+            &mut sources,
+        ),
+        Some(staging) => {
+            // 1a. コピー（作業用のフォルダへ。1 つずつ、走査の順に）。
+            let staged = stage_sources(
+                ctx,
+                &scanned.files,
+                staging.path(),
+                &mut report,
+                &mut failed_pairs,
+            );
+            if !report.cancelled {
+                // 1b. 準備（作業用のコピーを読む。並列）。
+                prepare_from_staged(
+                    ctx,
+                    &scanned.files,
+                    staged,
+                    threads,
+                    options,
+                    &mut report,
+                    &mut sources,
+                );
             }
-        }
-        if report.cancelled {
-            break;
         }
     }
     if report.cancelled {
         return Ok(report);
     }
-    // 準備で除いたもの（重複のため取り込まないもの・登録できないもの）は、ここで済んだものとして数える
-    // （コピー・登録の段では group の members（= sources）だけを数えるため。数えないと最後まで総数に届かない）。
-    let mut done = total.saturating_sub(sources.len() as u64);
-    ctx.progress(done, total);
 
-    // 2. 組と順序。
-    let groups = make_groups(sources);
+    // 2. 組と順序。コピーに失敗したファイルの組は、組ごと取り込まない（RAW と JPEG の片方だけを残さない）。
+    let groups = drop_failed_pairs(make_groups(sources), &failed_pairs, &mut report);
+    // 1. で除いたもの（重複のため取り込まないもの・登録できないもの・失敗した組）は、ここで済んだものとして数える
+    // （公開・登録の段では組の members だけを数えるため。数えないと最後まで総数に届かない）。
+    let members: u64 = groups.iter().map(|g| g.members.len() as u64).sum();
+    let mut done = total.saturating_sub(members);
+    ctx.progress(done, total);
 
     // 3〜5. 名前・コピー・登録。
     let dest_volume = inner.with_catalog(|c| {
@@ -1674,6 +2208,53 @@ mod tests {
         assert!(other.exists());
     }
 
+    /// 古い作業用のフォルダは中身ごと消す（新しいもの・ほかのフォルダは残す）。作業用のフォルダはコピー先に
+    /// 隠しフォルダとして作る。
+    #[test]
+    fn stale_staging_dirs_are_removed_by_age() {
+        fn set_dir_mtime(dir: &Path, t: SystemTime) {
+            #[cfg(windows)]
+            let f = {
+                use std::os::windows::fs::OpenOptionsExt;
+                // FILE_WRITE_ATTRIBUTES と FILE_FLAG_BACKUP_SEMANTICS（フォルダは書き込みでは開けない）。
+                File::options()
+                    .access_mode(0x100)
+                    .custom_flags(0x0200_0000)
+                    .open(dir)
+                    .unwrap()
+            };
+            #[cfg(not(windows))]
+            let f = File::open(dir).unwrap();
+            f.set_modified(t).unwrap();
+        }
+        let d = tempfile::tempdir().unwrap();
+        let old = d.path().join(format!("{TEMP_PREFIX}old{TEMP_SUFFIX}"));
+        let fresh = d.path().join(format!("{TEMP_PREFIX}new{TEMP_SUFFIX}"));
+        let other = d.path().join("2026");
+        for p in [&old, &fresh, &other] {
+            fs::create_dir_all(p).unwrap();
+            write(&p.join("000000.ARW"), b"x");
+        }
+        let past = SystemTime::now() - STALE_TEMP_AGE - Duration::from_secs(60);
+        set_dir_mtime(&old, past);
+        set_dir_mtime(&other, past);
+        let staging = create_staging_dir(d.path()).unwrap();
+        assert!(!old.exists());
+        assert!(fresh.join("000000.ARW").exists());
+        assert!(other.join("000000.ARW").exists());
+        let name = staging
+            .path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        assert!(
+            name.starts_with(TEMP_PREFIX) && name.ends_with(TEMP_SUFFIX),
+            "{name}"
+        );
+        assert_eq!(staging.path().parent(), Some(d.path()));
+    }
+
     /// コピー先が取り込むフォルダの中にあるか（同じフォルダ・外は含まない）。
     #[test]
     fn destination_inside_the_source() {
@@ -1785,6 +2366,7 @@ mod tests {
             mtime: SystemTime::UNIX_EPOCH,
             full_hash: None,
             duplicate_of: None,
+            staged: None,
             request: RegisterFile {
                 folder_id: FolderId::new(0),
                 name: name.to_owned(),
