@@ -1344,13 +1344,16 @@ impl Core {
             if let Some(s) = state.as_mut() {
                 // スマートプレビューで開いている写真の元のファイルが戻っていれば（ドライブをつなぎ直したなど）、
                 // 同じ写真でも開き直す: 元のファイルを入力にして、センサー処理の設定（WB など）を反映する。
-                let reload = s.variant_id == variant_id
-                    && s.source_info.smart_preview
-                    && inner
-                        .with_catalog_api(|c| variant_file(c, variant_id))
-                        .ok()
-                        .and_then(|f| f.path)
-                        .is_some_and(|p| p.is_file());
+                // 写真の主のファイルが替わっていても（RAW と JPEG の組の RAW をゴミ箱へ移して、JPEG が主に
+                // なったなど）開き直す: 展開済みの古いファイルで描き続けない（保存待ちの変更は下で先に保存する）。
+                let current = (s.variant_id == variant_id)
+                    .then(|| inner.with_catalog_api(|c| variant_file(c, variant_id)).ok())
+                    .flatten();
+                let reload = current.as_ref().is_some_and(|f| {
+                    f.file_id != s.source.id.file_id
+                        || (s.source_info.smart_preview
+                            && f.path.as_deref().is_some_and(std::path::Path::is_file))
+                });
                 if s.variant_id == variant_id && !reload {
                     // 開き直したら、切り抜く前の全体の表示をやめる（[`Core::set_develop_view`]）。
                     if std::mem::replace(&mut s.uncropped, false) {
