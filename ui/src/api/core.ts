@@ -407,6 +407,10 @@ export const setAsMaster = async (variant_id: VariantId) =>
 // --- サムネイル・プレビュー ---
 export const requestPreview = async (variant_id: VariantId) =>
   (await execute({ type: "request_preview", variant_id }, "path")).path;
+/** ルーペに表示中の写真を知らせる（その写真の標準プレビューの作成を先にする。null なら表示中の写真はない）。 */
+export const focusPreview = async (variant_id: VariantId | null) => {
+  await execute({ type: "focus_preview", variant_id }, "ok");
+};
 export const regeneratePreviews = async (variant_ids: VariantId[]) =>
   (await execute({ type: "regenerate_previews", variant_ids }, "job_started")).job_id;
 

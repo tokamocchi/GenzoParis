@@ -2554,6 +2554,7 @@ export type Command =
   | { type: "thumbnail"; variant_id: VariantId }
   | { type: "preview_path"; variant_id: VariantId }
   | { type: "request_preview"; variant_id: VariantId }
+  | { type: "focus_preview"; variant_id: VariantId | null }
   | { type: "regenerate_previews"; variant_ids: VariantId[] }
   | { type: "open_develop"; variant_id: VariantId }
   | { type: "develop_state" }

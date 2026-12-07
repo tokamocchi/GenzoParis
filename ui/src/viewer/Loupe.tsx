@@ -7,6 +7,7 @@
 //   （比較表示・選別表示と共通）。
 // - 写真送りの途中（前の写真から L1_SETTLE_MS 未満で移った）は、L1 の要求と先読みを L1_SETTLE_MS 待つ
 //   （通り過ぎる写真ごとに作る処理を予約しない）。
+// - 表示中の写真をコアに知らせ（focusPreview）、その写真の L1 の作成を、通り過ぎた写真・先読みより先にする。
 // - 前後の写真の L1 を先に読んでおく（PERF-04。prefetch.ts）。表示中の写真の L1 が読めた（または作成待ちに
 //   なった）後で読む（表示中の写真の作る処理を先に予約する）。
 // - 等倍表示（Z・クリックした点を中心に）: 現像のセッション（state/develop.ts。現像の画面と同じ）で写真を
@@ -144,6 +145,17 @@ export function Loupe() {
       },
     },
     hotkeysEnabled,
+  );
+  // 表示中の写真をコアに知らせる（その写真の L1 の作成を、通り過ぎた写真・先読みより先にする）。ルーペを
+  // 閉じたら、表示中の写真はない。知らせられなくても表示は続ける（順番が変わらないだけ）。
+  useEffect(() => {
+    core.focusPreview(current).catch(() => {});
+  }, [current]);
+  useEffect(
+    () => () => {
+      core.focusPreview(null).catch(() => {});
+    },
+    [],
   );
   // 動画には L1 がないので、待たずに先読みする。概要が分からない間は先読みしない。
   usePrefetchNeighbors(currentIndex, nav, summary?.kind === "video" || settledSeq === nav.seq);

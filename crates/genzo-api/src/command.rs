@@ -479,6 +479,13 @@ pub enum Command {
         /// variant。
         variant_id: VariantId,
     },
+    /// ルーペに表示中の写真を知らせる（その写真の L1 の作成を先にする。[`crate::Core::focus_preview`]）。
+    /// → [`Response::Ok`]
+    FocusPreview {
+        /// 表示中の写真（`null` なら表示中の写真はない）。
+        #[serde(default)]
+        variant_id: Option<VariantId>,
+    },
     /// 取り込み元のフォルダを走査して、取り込める写真・動画の一覧を返す（取り込む前の選択。何も登録しない。
     /// [`crate::Core::scan_import_source`]）。サムネイルは [`crate::Core::import_source_thumbnail`]（UI では
     /// アプリの `genzo://` の配信）で取る。→ [`Response::ImportSource`]
@@ -2013,6 +2020,10 @@ impl Core {
             C::RequestPreview { variant_id } => R::Path {
                 path: self.request_preview(variant_id)?,
             },
+            C::FocusPreview { variant_id } => {
+                self.focus_preview(variant_id)?;
+                R::Ok
+            }
             C::ScanImportSource { path, recursive } => {
                 R::ImportSource(Box::new(self.scan_import_source(&path, recursive)?))
             }

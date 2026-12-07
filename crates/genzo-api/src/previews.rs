@@ -16,12 +16,17 @@
 //!   LRU で消える（4.1 節「回収」）。
 //! - 作り直しを予約したら、thumbs.db に作り直し待ちの印を付け、作って保存したときに外す。印が残っていれば
 //!   （作り直しの前に終了した・異常終了した）、次の起動で作り直す（[`regenerate_pending`]）。
+//! - 表示に要る L1（[`Core::request_preview`]）は、P3 とは別の 1 本のスレッド（`Inner` の `display_previews`）で
+//!   作る（取り込み・一括の作り直しが P3 のスレッドを占めていても待たせない）。ルーペに表示中の写真
+//!   （[`Core::focus_preview`]）は P1、先読みなどは P2 で予約し、表示中の写真が変わったら、待っているもののうち
+//!   表示中の写真を P1 に上げ、ほか（通り過ぎた写真・その先読み）を P3 に下げる（写真を次々に送ると、
+//!   通り過ぎた写真の要求が先に並び、表示中の写真の L1 がいつまでもできなかった）。
 
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use genzo_catalog::{Catalog, PairClass, pair_class};
-use genzo_jobs::{CancellationToken, Priority};
+use genzo_jobs::{CancellationToken, JobHandle, JobState, Priority};
 use genzo_media::jpeg::encode_jpeg;
 use genzo_media::{
     CacheSpec, DynRgbImage, RgbImage8, RgbImage16, cache_icc_profile, render_cache_jpeg,
@@ -535,7 +540,17 @@ pub(crate) fn schedule_regenerate(inner: &Arc<Inner>, variant_id: VariantId) {
     schedule_regenerate_with(inner, variant_id, Priority::P3);
 }
 
-/// [`schedule_regenerate`] と同じだが、優先度を指定する（表示に要る L1 は P1。[`Core::request_preview`]）。
+/// 予約した L0 / L1 の作り直し（[`Inner`] の `regen_jobs`）。
+pub(crate) struct RegenJob {
+    handle: JobHandle<()>,
+    /// 表示に要る L1 の作成のスレッド（[`Inner`] の `display_previews`）に予約したか（`false` なら P3 の
+    /// バックグラウンドのスレッド）。
+    display: bool,
+}
+
+/// [`schedule_regenerate`] と同じだが、優先度を指定する。P2 より急ぐもの（表示に要る L1。表示中の写真は P1、
+/// 先読みは P2。[`Core::request_preview`]）は、表示に要る L1 の作成のスレッドに予約する（取り込みなどの長い P3
+/// のジョブが P3 のスレッドを占めていても待たせない）。
 fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority: Priority) {
     if let Err(e) = inner.with_cache(|c| c.thumbs.mark_regen_pending(&[variant_id])) {
         tracing::warn!(error = %e, "作り直し待ちの印を付けられない");
@@ -543,44 +558,75 @@ fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority:
     let weak = Arc::downgrade(inner);
     let mut jobs = inner.regen_jobs.lock();
     // 終わったものを除く（予約中・実行中のものだけを残す）。
-    jobs.retain(|_, h| !h.is_finished());
+    jobs.retain(|_, j| !j.handle.is_finished());
+    let display = priority <= Priority::P2;
+    let scheduler = if display {
+        &inner.display_previews
+    } else {
+        &inner.background
+    };
     let handle =
-        inner
-            .background
-            .submit_latest(format!("regenerate-{variant_id}"), priority, move |ctx| {
-                let Some(inner) = weak.upgrade() else {
-                    return Ok(());
-                };
-                if let Some(hook) = &inner.on_regenerate_start {
-                    hook(variant_id);
-                }
-                if let Err(e) = regenerate_one(&inner, variant_id, ctx.token())
-                    && !e.is_cancelled()
-                {
-                    inner.events.warn(
-                        WarningCode::PreviewFailed,
-                        format!("プレビューを作れませんでした: {e}"),
-                        Some(variant_id),
-                        None,
-                    );
-                }
-                Ok(())
-            });
-    jobs.insert(variant_id, handle);
+        scheduler.submit_latest(format!("regenerate-{variant_id}"), priority, move |ctx| {
+            let Some(inner) = weak.upgrade() else {
+                return Ok(());
+            };
+            if let Some(hook) = &inner.on_regenerate_start {
+                hook(variant_id);
+            }
+            if let Err(e) = regenerate_one(&inner, variant_id, ctx.token())
+                && !e.is_cancelled()
+            {
+                inner.events.warn(
+                    WarningCode::PreviewFailed,
+                    format!("プレビューを作れませんでした: {e}"),
+                    Some(variant_id),
+                    None,
+                );
+            }
+            Ok(())
+        });
+    jobs.insert(variant_id, RegenJob { handle, display });
 }
 
 /// `variant_id` の L0 / L1 の作り直しが、予約中か実行中か。予約中なら優先度を `priority` まで上げる
-/// （下げはしない）。
+/// （下げはしない）。表示に要る L1（`priority` が P2 より急ぐ）なのに P3 のバックグラウンドのスレッドで
+/// 待っているものは、取り消して `false` を返す（表示に要る L1 の作成のスレッドに予約し直す）。
 fn regenerate_in_flight(inner: &Inner, variant_id: VariantId, priority: Priority) -> bool {
     let jobs = inner.regen_jobs.lock();
-    let Some(handle) = jobs.get(&variant_id).filter(|h| !h.is_finished()) else {
+    let Some(job) = jobs.get(&variant_id).filter(|j| !j.handle.is_finished()) else {
         return false;
     };
-    if handle.priority() > priority {
+    if !job.display && priority <= Priority::P2 && job.handle.state() == JobState::Queued {
+        job.handle.cancel();
+        return false;
+    }
+    if job.handle.priority() > priority {
         // 実行中・直前に終わったものは変えられない（false）が、どちらでも作り直しは進んでいる。
-        let _ = handle.set_priority(priority);
+        let _ = job.handle.set_priority(priority);
     }
     true
+}
+
+/// 表示中の写真（`focus`）の L1 の作成を先にする: 表示に要る L1 の作成のスレッドで待っているもののうち、
+/// `focus` は P1 に上げ、ほかは P3 に下げる（ルーペで写真を次々に送ると、通り過ぎた写真・その先読みの要求が
+/// 先に並び、表示中の写真の L1 がいつまでもできなかった。下げたものは取り消さず、空いたときに作る。表示中の
+/// 写真の先読みは、要求し直したときに P2 に戻る）。
+fn prioritize_focus(inner: &Inner, focus: Option<VariantId>) {
+    let jobs = inner.regen_jobs.lock();
+    for (&id, job) in jobs.iter() {
+        if !job.display || job.handle.is_finished() {
+            continue;
+        }
+        let priority = if Some(id) == focus {
+            Priority::P1
+        } else {
+            Priority::P3
+        };
+        if job.handle.priority() != priority {
+            // 実行中のものは変えられない（false）。
+            let _ = job.handle.set_priority(priority);
+        }
+    }
 }
 
 /// 起動時に、前回作り直せなかった（作り直し待ちの印が残っている）variant の L0 / L1 を作り直すジョブを
@@ -674,14 +720,31 @@ impl Core {
     /// implementation_status の No.24 の (b)）で、ルーペなど表示に要るときに作るための入口。同じ variant の
     /// 作り直しが予約中・実行中なら、置き換えずに（予約中なら優先度を P1 に上げて）待つ（表示のたびの
     /// 要求で、実行中の作り直しを取り消して作り直し続けないため）。
+    ///
+    /// 表示中の写真（[`Core::focus_preview`]）なら P1、ほか（先読み・比較表示など）は P2 で、表示に要る L1 の
+    /// 作成のスレッドに予約する。
     pub fn request_preview(&self, variant_id: VariantId) -> Result<Option<PathBuf>, ApiError> {
         if let Some(path) = self.preview_path(variant_id)? {
             return Ok(Some(path));
         }
-        if !regenerate_in_flight(&self.inner, variant_id, Priority::P1) {
-            schedule_regenerate_with(&self.inner, variant_id, Priority::P1);
+        let priority = if *self.inner.preview_focus.lock() == Some(variant_id) {
+            Priority::P1
+        } else {
+            Priority::P2
+        };
+        if !regenerate_in_flight(&self.inner, variant_id, priority) {
+            schedule_regenerate_with(&self.inner, variant_id, priority);
         }
         Ok(None)
+    }
+
+    /// ルーペに表示中の写真を知らせる（`None` なら表示中の写真はない）。この写真の L1 の作成を、ほかの表示に
+    /// 要る L1（通り過ぎた写真・先読み）より先にする（モジュールの doc）。
+    pub fn focus_preview(&self, variant_id: Option<VariantId>) -> Result<(), ApiError> {
+        self.inner.check_open()?;
+        *self.inner.preview_focus.lock() = variant_id;
+        prioritize_focus(&self.inner, variant_id);
+        Ok(())
     }
 
     /// サムネイル（L0）と標準プレビュー（L1）を作り直すジョブを投入する（P3）。ジョブの ID を返す。
