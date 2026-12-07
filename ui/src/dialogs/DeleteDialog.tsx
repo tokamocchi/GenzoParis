@@ -9,8 +9,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import * as core from "../api/core";
 import { toApiError } from "../api/errors";
+import { onCoreEvent } from "../api/events";
 import type { DeleteKind, DeletePlan, ErrorInfo, VariantId } from "../api/types";
 import { Dialog } from "../components/Dialog";
+import { Progress } from "../components/Progress";
 import { hiddenStackMembers } from "../library/stackLogic";
 import { actions } from "../state/app";
 import {
@@ -66,7 +68,19 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<ErrorInfo | null>(null);
   const [replanned, setReplanned] = useState(false);
+  /** 実行中の進捗（ゴミ箱へ移すとき。コアの delete_progress）。 */
+  const [progress, setProgress] = useState<{ done: number; total: number; item: string | null } | null>(null);
+  const runningPlan = useRef<number | null>(null);
   const seq = useRef(0);
+
+  useEffect(
+    () =>
+      onCoreEvent((e) => {
+        if (e.type !== "delete_progress" || e.plan_id !== runningPlan.current) return;
+        setProgress({ done: e.done, total: e.total, item: e.item ?? null });
+      }),
+    [],
+  );
 
   const makePlan = useCallback(
     async (k: DeleteKind) => {
@@ -99,6 +113,8 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
     if (!shown) return;
     setBusy(true);
     setError(null);
+    setProgress(null);
+    runningPlan.current = shown.plan_id;
     try {
       const report = await core.executeDelete(shown.plan_id);
       actions.closeDialog();
@@ -115,6 +131,8 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
         setError(err);
       }
     } finally {
+      runningPlan.current = null;
+      setProgress(null);
       setBusy(false);
     }
   };
@@ -203,6 +221,22 @@ export function DeleteDialog(props: { deleteKind: DeleteKind; variantIds: Varian
           </>
         )}
       </div>
+      {busy && kind === "trash" && (
+        <div className="dlg-section delete-progress">
+          <Busy>
+            {progress && progress.total > 0
+              ? `ゴミ箱に移しています（${formatCount(Math.min(progress.done, progress.total))} / ${formatCount(progress.total)} 枚）`
+              : "ゴミ箱に移しています…"}
+          </Busy>
+          <Progress done={progress?.done ?? 0} total={progress?.total ?? 0} />
+          {progress?.item && (
+            <div className="dlg-path delete-progress-item" title={progress.item}>
+              {progress.item}
+            </div>
+          )}
+          <div className="desc">登録したファイルと同じか確かめてから移すため、写真が多いと時間がかかります。</div>
+        </div>
+      )}
       <ErrorBox error={error} title="削除できません" />
     </Dialog>
   );

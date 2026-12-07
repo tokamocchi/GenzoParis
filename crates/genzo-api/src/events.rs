@@ -51,6 +51,20 @@ pub enum Event {
         /// 失敗の説明（失敗した場合）。
         message: Option<String>,
     },
+    /// 削除の実行（[`crate::Core::execute_delete`]）の進捗。ゴミ箱へ移すときは、写真ごとにファイルが登録の
+    /// ものと同じか確かめ（全体のハッシュを記録したファイルは全体を読む）、OS のゴミ箱へ移すので、多いと時間が
+    /// かかる。カタログからの除去・仮想コピーの削除は 1 つのトランザクションなので知らせない。
+    DeleteProgress {
+        /// 計画（[`crate::Core::plan_delete`] の `plan_id`）。
+        plan_id: u64,
+        /// 済んだ写真（asset）の数。
+        done: u64,
+        /// 全体の写真（asset）の数。
+        total: u64,
+        /// いま処理している写真のファイルの名前（フォルダを含まない）。
+        #[serde(default)]
+        item: Option<String>,
+    },
     /// カタログが変更された（グリッドの表示を更新する）。
     CatalogChanged {
         /// 変更の種類。

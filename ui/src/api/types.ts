@@ -3159,6 +3159,14 @@ export type CoreEvent =
       total: number;
     }
   | {
+      /** 削除の実行の進捗（ゴミ箱へ移すとき。済んだ・全体の写真の数と、処理している写真のファイルの名前）。 */
+      type: "delete_progress";
+      plan_id: number;
+      done: number;
+      total: number;
+      item?: string | null;
+    }
+  | {
       type: "job_finished";
       job_id: number;
       kind: JobKind;

@@ -77,13 +77,38 @@ fn trash_plan_and_execute_with_fake_trash() {
     assert_eq!(env.trash.moved.lock().len(), 2);
     assert_eq!(all_items(&core).len(), 2);
     assert!(core.thumbnail(a.variant_id).unwrap().is_none());
-    assert!(drain(&events).iter().any(|e| matches!(
+    let events = drain(&events);
+    assert!(events.iter().any(|e| matches!(
         e,
         Event::CatalogChanged {
             change: genzo_api::CatalogChange::Removed,
             ..
         }
     )));
+    // 写真ごとの進捗（処理している写真のファイルの名前・最後は全体の数）。
+    let progress: Vec<(u64, u64, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::DeleteProgress {
+                plan_id,
+                done,
+                total,
+                item,
+            } if *plan_id == plan.plan_id => Some((*done, *total, item.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress.len(), 2, "{progress:?}");
+    assert_eq!(progress[0].0, 0);
+    assert_eq!(progress[0].1, 1);
+    assert!(
+        progress[0]
+            .2
+            .as_deref()
+            .is_some_and(|n| n == "A.dng" || n == "A.jpg"),
+        "{progress:?}"
+    );
+    assert_eq!(progress[1], (1, 1, None));
     // 同じ計画は 2 回実行できない。
     assert!(matches!(
         core.execute_delete(plan.plan_id),

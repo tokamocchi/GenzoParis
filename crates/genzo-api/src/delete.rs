@@ -359,9 +359,25 @@ impl Core {
                 report.removed_variants = r.variants;
             }
             DeleteKind::Trash => {
-                for &asset in &plan.assets {
+                let total = plan.assets.len() as u64;
+                let progress = |done: usize, item: Option<String>| {
+                    inner.events.emit(Event::DeleteProgress {
+                        plan_id,
+                        done: done as u64,
+                        total,
+                        item,
+                    });
+                };
+                for (i, &asset) in plan.assets.iter().enumerate() {
                     let files: Vec<&PlannedFile> =
                         plan.files.iter().filter(|f| f.asset_id == asset).collect();
+                    let name = files.iter().find_map(|f| {
+                        f.path
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .map(|n| n.to_string_lossy().into_owned())
+                    });
+                    progress(i, name);
                     match self.trash_asset(asset, &files) {
                         Ok((trashed, missing)) => {
                             report.trashed_files.extend(trashed);
@@ -380,6 +396,7 @@ impl Core {
                         }),
                     }
                 }
+                progress(plan.assets.len(), None);
             }
         }
         if !report.removed_variants.is_empty() {
@@ -408,10 +425,9 @@ impl Core {
     /// - 登録したファイルと同じと確かめられなければ、移さずに失敗にする（同じ名前の別のファイルや、
     ///   中間だけ書き換えられたファイルを移さない。確かめ方は [`verify_same_as_registered`]）。
     ///
-    /// 全体のハッシュの計算はファイル全体を読むので、全体のハッシュを登録したファイルが多いと、この確認に
-    /// 時間がかかる。`execute_delete` は同期の API で、進捗の通知も取り消しもない。全体のハッシュを記録する
-    /// 経路は今はない（再リンクの確定・コピー取り込みの検証で記録する設計で、どちらも未実装）ので、今は
-    /// 影響しない。取り込みなどで多くのファイルに記録するようになったら、ジョブにして進捗と取り消しを付ける。
+    /// 全体のハッシュの計算はファイル全体を読むので、全体のハッシュを登録したファイル（コピー取り込み・
+    /// バックグラウンドの内容のハッシュの計算で記録する）が多いと、この確認に時間がかかる。`execute_delete` は
+    /// 同期の API なので、写真ごとに進捗（[`Event::DeleteProgress`]）を知らせる（取り消しはない）。
     fn trash_asset(
         &self,
         asset: AssetId,
