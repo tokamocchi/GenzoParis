@@ -255,8 +255,10 @@ export function Filmstrip() {
  * （dialogs/CopySettingsDialog.tsx）。貼り付けは、右クリックした写真が選択に含まれていれば選択のすべて、
  * なければその 1 枚へ（pasteLogic.ts の filmstripPasteTargets）。
  *
- * 続けて、グリッドの右クリックと同じ写真の操作を出す（library/photoMenu.ts）。対象は、右クリックした写真が選択に
- * 含まれていれば選択のすべて（グリッドと同じ）、なければその 1 枚（`index` の位置の写真を選んでから実行する）。
+ * 続けて、グリッドの右クリックと同じ写真の操作を出す（library/photoMenu.ts）。対象は右クリックした 1 枚: ルーペ・現像
+ * では操作の対象（actions.targets）が表示中の写真だけなので、右クリックした写真が表示中でなければ、`index` の位置の
+ * その写真を選んで表示してから実行する（Ctrl / ⌘ + クリックで選択に足した写真を右クリックしても、表示中の別の写真に
+ * 効かないように）。
  */
 function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
   const { clipboard, selection } = appStore.get();
@@ -277,13 +279,12 @@ function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
       onSelect: () => void pasteFromClipboard(targets),
     },
     MENU_SEPARATOR,
-    ...(selection.ids.includes(id)
-      ? photoMenuItems()
-      : photoMenuItems({
-          targets: 1,
-          item,
-          before: () => actions.selectIndex(index, { expect: id }),
-        })),
+    ...photoMenuItems({
+      targets: 1,
+      item,
+      before: async () =>
+        appStore.get().selection.current === id || (await actions.selectIndex(index, { expect: id })),
+    }),
   ];
 }
 
