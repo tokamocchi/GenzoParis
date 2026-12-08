@@ -20,6 +20,7 @@
 //   出入りする、を繰り返すため。
 // - スタック（LIB-12）の印（library/StackBadge.tsx。クリックで展開・折りたたみ）を出す。並びはグリッドと同じ
 //   （コアがスタックでまとめた検索結果）。
+// - 左端にフラグでの絞り込みの切り替えを置く（FilmstripFlagFilter。ライブラリの絞り込みと同じ条件）。
 
 import { Icon } from "../components/Icon";
 import { elementScroll, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
@@ -30,6 +31,7 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
 import { formatCount } from "../dialogs/dialogFormat";
 import { formatCaptureTime } from "../format";
+import { FLAG_TOGGLES, toggleFlag } from "../library/filterLogic";
 import { FastScrollDetector } from "../library/scrollMapper";
 import { StackBadgeButton } from "../library/StackBadge";
 import { actions, useApp } from "../state/app";
@@ -192,6 +194,7 @@ export function Filmstrip() {
 
   return (
     <div className="filmstrip">
+      <FilmstripFlagFilter />
       <div ref={scrollRef} className="filmstrip-scroll" onWheel={onWheel}>
         <div className="filmstrip-content" style={{ width: realTotal }}>
           {visible.map((vi) => {
@@ -214,6 +217,35 @@ export function Filmstrip() {
       </div>
       {count === 0 && <div className="filmstrip-empty">表示する写真・動画がありません</div>}
       {ids.length > 1 && <div className="filmstrip-count">{formatCount(ids.length)} 枚を選択中</div>}
+    </div>
+  );
+}
+
+/**
+ * フラグでの絞り込み（左端の縦の切り替え。採用・フラグなし・不採用。押したものの「いずれか」）。ライブラリの
+ * 絞り込みの帯と同じ条件（filter.flags）を変える（グリッドも同じ結果になる。Lightroom のフィルムストリップの
+ * 絞り込みと同じ）。表示中の写真が外れたら、近い位置の写真に移る（state/app.ts の relocateSelection）。
+ */
+function FilmstripFlagFilter() {
+  const flags = useApp((s) => s.filter.flags ?? null);
+  return (
+    <div className="filmstrip-filter" role="group" aria-label="フラグで絞り込む（複数押すといずれか）">
+      {FLAG_TOGGLES.map(({ flag, label }) => {
+        const on = flags?.includes(flag) ?? false;
+        return (
+          <button
+            key={flag}
+            type="button"
+            className={`filmstrip-filter-btn ${flag === 1 ? "picked" : flag === -1 ? "rejected" : "none"}${on ? " on" : ""}`}
+            aria-pressed={on}
+            aria-label={`${label}で絞り込む`}
+            title={`${label}だけを表示（押し直すと解除。複数押すといずれか。ライブラリの絞り込みと共通）`}
+            onClick={() => actions.setFilter({ flags: toggleFlag(flags, flag) })}
+          >
+            <Icon name={flag === -1 ? "close" : "flag"} size={11} />
+          </button>
+        );
+      })}
     </div>
   );
 }

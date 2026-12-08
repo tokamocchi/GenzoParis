@@ -132,6 +132,25 @@ export function flagOption(flags: Flag[] | null | undefined): FlagOption | null 
   return null;
 }
 
+/** フラグを 1 つずつ切り替える絞り込み（フィルムストリップ）の順。 */
+export const FLAG_TOGGLES: { flag: Flag; label: string }[] = [
+  { flag: 1, label: "採用" },
+  { flag: 0, label: "フラグなし" },
+  { flag: -1, label: "不採用" },
+];
+
+/**
+ * フラグの絞り込みを 1 つ切り替える（押したものの「いずれか」）。条件なし（すべて）から押すとそのフラグだけ。
+ * 空になるか 3 つすべてになったら条件なし（null）。並びは FLAG_SETS と同じ昇順（ライブラリの選択肢と一致させる）。
+ */
+export function toggleFlag(flags: Flag[] | null | undefined, flag: Flag): Flag[] | null {
+  const cur = new Set(flags ?? []);
+  if (cur.has(flag)) cur.delete(flag);
+  else cur.add(flag);
+  if (cur.size === 0 || cur.size === FLAG_TOGGLES.length) return null;
+  return [...cur].sort((a, b) => a - b);
+}
+
 /** カラーラベルの絞り込みの順（null は「ラベルなし」）。 */
 export const LABEL_CHOICES: (ColorLabel | null)[] = ["red", "yellow", "green", "blue", "purple", null];
 

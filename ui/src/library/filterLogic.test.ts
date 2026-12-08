@@ -24,6 +24,7 @@ import {
   ratingOption,
   ratingPatch,
   singleChoice,
+  toggleFlag,
   toggleLabel,
   utcToLocalDate,
 } from "./filterLogic";
@@ -75,6 +76,15 @@ describe("評価・フラグ・カラーラベル", () => {
     expect(flagOption([1, 0])).toBe("not_rejected");
     expect(flagOption([-1])).toBe("rejected");
     expect(flagOption([-1, 1])).toBeNull();
+  });
+
+  it("フラグを 1 つずつ切り替える（空・すべては条件なし。並びはライブラリの選択肢と同じ）", () => {
+    expect(toggleFlag(null, 1)).toEqual([1]);
+    expect(toggleFlag([1], 0)).toEqual([0, 1]);
+    expect(flagOption(toggleFlag([1], 0))).toBe("not_rejected");
+    expect(toggleFlag([0, 1], -1)).toBeNull();
+    expect(toggleFlag([1], 1)).toBeNull();
+    expect(toggleFlag([-1, 0], 0)).toEqual([-1]);
   });
 
   it("カラーラベルを切り替え、決まった順に並べる", () => {
