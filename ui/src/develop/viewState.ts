@@ -349,7 +349,8 @@ export async function pickWhiteBalance(x: number, y: number): Promise<void> {
 
 /**
  * 自動補正（DEV-32）: 今の設定でコアに値を求め、設定に入れて送る（履歴に 1 件）。写真を開いていなければ何もしない。
- * 値がすべて今と同じなら送らず、その旨を知らせる。求めている間に利用者が 6 つの値のどれかを変えたら、後からの操作を
+ * 値がすべて今と同じなら送らず、その旨を知らせる（求めた値が 6 つとも 0 = 直すところが見つからない写真は、そう
+ * 知らせる。自動補正は、欠点の根拠がない写真を変えない）。求めている間に利用者が 6 つの値のどれかを変えたら、後からの操作を
  * 優先して適用せず、その旨を知らせる（自動補正の結果で上書きして消さないため）。
  */
 export async function applyAutoTone(): Promise<void> {
@@ -370,7 +371,17 @@ export async function applyAutoTone(): Promise<void> {
       }
       const next = withAutoTone(cur.settings, auto);
       if (next === cur.settings) {
-        actions.notify("info", "自動補正: 今の値と同じです");
+        const nothing =
+          auto.exposure_ev === 0 &&
+          auto.contrast === 0 &&
+          auto.highlights === 0 &&
+          auto.shadows === 0 &&
+          auto.whites === 0 &&
+          auto.blacks === 0;
+        actions.notify(
+          "info",
+          nothing ? "自動補正: 直すところが見つかりませんでした（今の値のままです）" : "自動補正: 今の値と同じです",
+        );
         return;
       }
       applySettings(next, false);
@@ -653,8 +664,13 @@ export function commitTransform(): void {
  * 送信待ちの設定を送った後に求める（コアが今の設定のレンズ補正で歪曲を補正した画像を調べるため）。求めている間に
  * 利用者が角度・変形・レンズ補正を変えたら、後からの操作を優先して適用せず、その旨を知らせる（自動補正（DEV-32）と
  * 同じ扱い）。
+ *
+ * 水平（角度だけ。「切り抜きと角度」の「角度を自動補正」もこれ）で縦横比を固定していれば、角度のスライダー
+ * （changeAngle）と同じく切り抜きの枠も合わせ直す（`size` は元の画像の大きさ。useGeometryInfo。分からなければ
+ * 合わせ直さない）。垂直・完全は変形も変わり、`size` の変形が古くなるので合わせ直さない（描画のときにコアが
+ * 画像の内側に制限する）。
  */
-export async function applyUpright(mode: UprightMode): Promise<void> {
+export async function applyUpright(mode: UprightMode, size: GeometryInfo | null = null): Promise<void> {
   const d = developStore.get();
   if (!d.state || !d.settings || d.variantId === null) return;
   const id = d.variantId;
@@ -676,10 +692,22 @@ export async function applyUpright(mode: UprightMode): Promise<void> {
         return;
       }
       const transform = withUprightTransform(latest.settings.transform, mode, s.transform);
-      applySettings(
-        { ...latest.settings, geometry: { ...latest.settings.geometry, angle_deg: s.angle_deg }, transform },
-        false,
-      );
+      const g = latest.settings.geometry;
+      const draft = viewStore.get().crop;
+      const editing = draft !== null && draft.variantId === id;
+      let crop = g.crop;
+      if (mode === "level") {
+        if (editing) {
+          if (draft.aspect) {
+            const fitted = refitCropForAngle(draft.crop, draft.aspect, size, g.angle_deg, s.angle_deg);
+            if (!sameCrop(fitted, draft.crop, 0)) setDraftCrop(fitted);
+          }
+        } else if (g.aspect) {
+          crop = refitCropForAngle(g.crop, g.aspect, size, g.angle_deg, s.angle_deg);
+        }
+      }
+      angleBase = null;
+      applySettings({ ...latest.settings, geometry: { ...g, angle_deg: s.angle_deg, crop }, transform }, false);
       actions.notify(
         "info",
         describeUpright(mode, s.angle_deg, transform, { vertical: s.vertical_lines, horizontal: s.horizontal_lines }),

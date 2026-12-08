@@ -180,9 +180,13 @@ impl PlanStore {
     }
 }
 
-/// asset の一覧から、ゴミ箱への移動・カタログからの除去の影響の一覧を作る。
+/// asset の一覧から、ゴミ箱への移動・カタログからの除去の影響の一覧を作る（組の片方だけを移す種類では、
+/// RAW と JPEG の両方を持つ asset の、その片方のファイルだけ。variant は消えないので空）。
 fn asset_plan(cat: &Catalog, kind: DeleteKind, assets: &[AssetId]) -> Result<DeletePlan, ApiError> {
-    let p = cat.trash_plan(assets)?;
+    let p = match kind.pair_side() {
+        Some(side) => cat.pair_side_plan(assets, side)?,
+        None => cat.trash_plan(assets)?,
+    };
     Ok(DeletePlan {
         plan_id: 0,
         kind,
@@ -296,6 +300,8 @@ impl Core {
     ///
     /// - 仮想コピーの削除: `variant_ids` の仮想コピー（マスターが含まれていれば [`ApiError::InvalidArgument`]）。
     /// - カタログからの除去・ゴミ箱へ移動: `variant_ids` の asset と、そのすべての variant・ファイル。
+    /// - RAW だけ・JPEG だけをゴミ箱へ: `variant_ids` の asset のうち RAW と JPEG の両方を持つものの、その
+    ///   片方のファイル（variant は消えない）。そういう写真がなければ [`ApiError::InvalidArgument`]。
     pub fn plan_delete(
         &self,
         kind: DeleteKind,
@@ -308,12 +314,21 @@ impl Core {
         }
         let plan = inner.with_catalog_api(|c| match kind {
             DeleteKind::VirtualCopies => virtual_copy_plan(c, variant_ids),
-            DeleteKind::RemoveFromCatalog | DeleteKind::Trash => {
+            DeleteKind::RemoveFromCatalog
+            | DeleteKind::Trash
+            | DeleteKind::TrashRaw
+            | DeleteKind::TrashJpeg => {
                 let assets = c.assets_of_variants(variant_ids)?;
                 asset_plan(c, kind, &assets)
             }
         })?;
-        if plan.variants.is_empty() {
+        if kind.pair_side().is_some() {
+            if plan.files.is_empty() {
+                return Err(ApiError::InvalidArgument(
+                    "選んだ写真に、RAW と JPEG の両方がある写真がありません".to_owned(),
+                ));
+            }
+        } else if plan.variants.is_empty() {
             return Err(ApiError::NotFound("削除する variant".to_owned()));
         }
         Ok(inner.plans.lock().insert(plan))
@@ -359,10 +374,26 @@ impl Core {
                 report.removed_variants = r.variants;
             }
             DeleteKind::Trash => {
-                for &asset in &plan.assets {
+                let total = plan.assets.len() as u64;
+                let progress = |done: usize, item: Option<String>| {
+                    inner.events.emit(Event::DeleteProgress {
+                        plan_id,
+                        done: done as u64,
+                        total,
+                        item,
+                    });
+                };
+                for (i, &asset) in plan.assets.iter().enumerate() {
                     let files: Vec<&PlannedFile> =
                         plan.files.iter().filter(|f| f.asset_id == asset).collect();
-                    match self.trash_asset(asset, &files) {
+                    let name = files.iter().find_map(|f| {
+                        f.path
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .map(|n| n.to_string_lossy().into_owned())
+                    });
+                    progress(i, name);
+                    match self.trash_files(asset, &files, DeleteKind::Trash) {
                         Ok((trashed, missing)) => {
                             report.trashed_files.extend(trashed);
                             report.skipped_missing.extend(missing);
@@ -380,6 +411,43 @@ impl Core {
                         }),
                     }
                 }
+                progress(plan.assets.len(), None);
+            }
+            DeleteKind::TrashRaw | DeleteKind::TrashJpeg => {
+                let total = plan.assets.len() as u64;
+                let progress = |done: usize, item: Option<String>| {
+                    inner.events.emit(Event::DeleteProgress {
+                        plan_id,
+                        done: done as u64,
+                        total,
+                        item,
+                    });
+                };
+                let mut changed_assets = Vec::new();
+                for (i, &asset) in plan.assets.iter().enumerate() {
+                    let files: Vec<&PlannedFile> =
+                        plan.files.iter().filter(|f| f.asset_id == asset).collect();
+                    let name = files.iter().find_map(|f| {
+                        f.path
+                            .as_deref()
+                            .and_then(Path::file_name)
+                            .map(|n| n.to_string_lossy().into_owned())
+                    });
+                    progress(i, name);
+                    match self.trash_files(asset, &files, plan.kind) {
+                        Ok((trashed, missing)) => {
+                            report.trashed_files.extend(trashed);
+                            report.skipped_missing.extend(missing);
+                            changed_assets.push(asset);
+                        }
+                        Err((path, e)) => report.failed.push(FileIssue {
+                            path,
+                            reason: e.to_string(),
+                        }),
+                    }
+                }
+                progress(plan.assets.len(), None);
+                self.after_pair_side_trashed(&changed_assets, plan.kind);
             }
         }
         if !report.removed_variants.is_empty() {
@@ -408,14 +476,17 @@ impl Core {
     /// - 登録したファイルと同じと確かめられなければ、移さずに失敗にする（同じ名前の別のファイルや、
     ///   中間だけ書き換えられたファイルを移さない。確かめ方は [`verify_same_as_registered`]）。
     ///
-    /// 全体のハッシュの計算はファイル全体を読むので、全体のハッシュを登録したファイルが多いと、この確認に
-    /// 時間がかかる。`execute_delete` は同期の API で、進捗の通知も取り消しもない。全体のハッシュを記録する
-    /// 経路は今はない（再リンクの確定・コピー取り込みの検証で記録する設計で、どちらも未実装）ので、今は
-    /// 影響しない。取り込みなどで多くのファイルに記録するようになったら、ジョブにして進捗と取り消しを付ける。
-    fn trash_asset(
+    /// 全体のハッシュの計算はファイル全体を読むので、全体のハッシュを登録したファイル（コピー取り込み・
+    /// バックグラウンドの内容のハッシュの計算で記録する）が多いと、この確認に時間がかかる。`execute_delete` は
+    /// 同期の API なので、写真ごとに進捗（[`Event::DeleteProgress`]）を知らせる（取り消しはない）。
+    ///
+    /// RAW だけ・JPEG だけをゴミ箱へ移す種類（`kind`）では、`files` はその片方のファイルで、カタログからは
+    /// そのファイルだけを除く（asset は残る。[`genzo_catalog::Catalog::plan_trash_pair_side`]）。
+    fn trash_files(
         &self,
         asset: AssetId,
         files: &[&PlannedFile],
+        kind: DeleteKind,
     ) -> Result<(Vec<PathBuf>, Vec<PathBuf>), (PathBuf, ApiError)> {
         let inner = &self.inner;
         let first = files
@@ -465,7 +536,10 @@ impl Core {
         }
         // 2. 移す。
         let (op, _) = inner
-            .with_catalog(|c| c.plan_trash(&[asset]))
+            .with_catalog(|c| match kind.pair_side() {
+                Some(side) => c.plan_trash_pair_side(&[asset], side),
+                None => c.plan_trash(&[asset]),
+            })
             .map_err(|e| (first.clone(), e))?;
         inner
             .with_catalog(|c| c.start_file_op(op))
@@ -486,6 +560,57 @@ impl Core {
             .with_catalog(|c| c.complete_file_op(op))
             .map_err(|e| (first, e))?;
         Ok((moved.into_iter().map(|(_, p)| p).collect(), missing))
+    }
+
+    /// RAW と JPEG の組の片方をゴミ箱へ移した後: 写真の印（同時記録の JPEG があるか）と、RAW を移した写真の
+    /// プレビュー・サムネイル（主のファイルが JPEG に替わった。キャッシュのキーはファイルで変わる）を新しくする。
+    /// RAW を移した写真を現像中なら、JPEG で開き直し（展開済みの RAW で描き続けない）、画面に現像の状態を
+    /// 読み直させる（RAW だけの調整の可否などが変わる）。
+    fn after_pair_side_trashed(&self, assets: &[AssetId], kind: DeleteKind) {
+        if assets.is_empty() {
+            return;
+        }
+        let inner = &self.inner;
+        let variants: Vec<VariantId> = match inner.with_catalog(|c| c.trash_plan(assets)) {
+            Ok(p) => p.variants.into_iter().map(|v| v.id).collect(),
+            Err(e) => {
+                tracing::warn!(error = %e, "組の片方を移した写真を読めない");
+                return;
+            }
+        };
+        if kind == DeleteKind::TrashRaw {
+            let developing = inner
+                .develop
+                .state
+                .lock()
+                .as_ref()
+                .map(|s| s.variant_id)
+                .filter(|v| variants.contains(v));
+            if let Some(v) = developing {
+                match self.open_develop(v) {
+                    // 画面に、元のファイル（RAW から JPEG へ）の変わった現像の状態を読み直させる（画面は現像の
+                    // 変更の知らせで状態を読み直す。プレビューの更新の知らせは絵だけを読み直す）。
+                    Ok(_) => inner.events.emit(Event::CatalogChanged {
+                        change: CatalogChange::Develop,
+                        variant_ids: vec![v],
+                        all: false,
+                    }),
+                    Err(e) => {
+                        tracing::warn!(error = %e, "RAW を移した写真を開き直せない");
+                        crate::develop::close_if_removed(inner, &[v]);
+                    }
+                }
+            }
+            for &v in &variants {
+                crate::previews::schedule_regenerate(inner, v);
+            }
+        }
+        inner.events.emit(Event::CatalogChanged {
+            change: CatalogChange::Files,
+            variant_ids: variants,
+            all: false,
+        });
+        crate::search::refresh(inner, &[]);
     }
 
     /// ゴミ箱への移動が途中で失敗した: 記録を failed にし、すでに移したファイルを missing にする。

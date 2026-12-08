@@ -398,6 +398,10 @@ export function mockPasteCommands(
         }
         return { type: "pasted", count: ids.length, upgraded, needs_upgrade: needs };
       }
+      case "reset_develop_settings": {
+        sent.push(c);
+        return { type: "updated", count: new Set(c.variant_ids as number[]).size };
+      }
       case "upgrade_process_versions": {
         sent.push(c);
         let count = 0;
@@ -424,7 +428,14 @@ export const MOCK_AUTO_TONE: AutoTone = {
   shadows: 25,
   whites: 10,
   blacks: -15,
-  stats: { samples: 1200, black_log2: -8.5, median_log2: -3.75, white_log2: -0.25 },
+  stats: {
+    samples: 1200,
+    black_log2: -8.5,
+    shadow_log2: -5.25,
+    median_log2: -3.75,
+    highlight_log2: -1.5,
+    white_log2: -0.25,
+  },
 };
 
 /**
@@ -655,6 +666,7 @@ export const MOCK_CORE_SETTINGS: CoreSettings = {
   default_utc_offset_minutes: 540,
   import_skip_duplicates: true,
   import_separate_raw_jpeg: false,
+  import_pair_files: "both",
   hash_in_background: true,
   hash_network_volumes: false,
   video_proxy_cache_bytes: 5_000_000_000,

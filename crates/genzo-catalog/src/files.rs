@@ -211,6 +211,21 @@ pub struct FileOpPayload {
     /// フォルダの移動・名前の変更（版 12 から。ファイルの操作では `None` で、JSON には書かない）。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub folder: Option<FolderOpEntry>,
+    /// ゴミ箱への移動で、asset ごとではなくファイルだけを除く（RAW と JPEG の組の片方。
+    /// [`Catalog::plan_trash_pair_side`]）。done で、そのファイルだけをカタログから除き、主のファイルが
+    /// なくなった asset では残ったファイルを主にする（asset・variant・現像設定は残す）。偽なら JSON には
+    /// 書かない（古い記録は偽）。
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub files_only: bool,
+}
+
+/// RAW と JPEG の組（同じ asset の主の RAW と同時記録の JPEG）のどちらか（[`Catalog::pair_side_plan`]）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum PairSide {
+    /// RAW（主のファイル。除くと、JPEG が主になる）。
+    Raw,
+    /// 同時記録の JPEG（`sidecar_jpeg`）。
+    Jpeg,
 }
 
 /// 移動・リネームの 1 ファイルの要求（[`Catalog::plan_file_moves`]）。
@@ -609,33 +624,29 @@ impl Catalog {
     pub fn plan_trash(&mut self, asset_ids: &[AssetId]) -> Result<(FileOpId, TrashPlan)> {
         let tx = self.conn.transaction()?;
         let plan = trash_plan(&tx, &self.offline_volumes, asset_ids)?;
-        if plan.files.is_empty() {
-            return Err(CatalogError::InvalidInput(
-                "ゴミ箱へ移すファイルがありません".to_owned(),
-            ));
-        }
-        let payload = FileOpPayload {
-            entries: plan
-                .files
-                .iter()
-                .map(|f| FileOpEntry {
-                    file_id: f.file_id,
-                    asset_id: f.asset_id,
-                    from: FileOpPath {
-                        folder_id: f.location.folder_id,
-                        name: f.location.name.clone(),
-                        absolute_path: f
-                            .location
-                            .absolute_path()
-                            .map(|p| p.to_string_lossy().into_owned()),
-                    },
-                    to: None,
-                    method: MoveMethod::Rename,
-                })
-                .collect(),
-            folder: None,
-        };
-        let id = insert_file_op(&tx, FileOpKind::Trash, &payload)?;
+        let id = record_trash(&tx, &plan, false)?;
+        tx.commit()?;
+        Ok((id, plan))
+    }
+
+    /// RAW と JPEG の組の片方だけをゴミ箱へ移すときの影響の一覧を返す（変更はしない）。`asset_ids` のうち、
+    /// 主の RAW と同時記録の JPEG（`sidecar_jpeg`）の両方を持つ asset だけを対象にし（片方しかない asset は
+    /// 飛ばす）、`side` のファイルだけを挙げる。variant は消えないので空。
+    pub fn pair_side_plan(&self, asset_ids: &[AssetId], side: PairSide) -> Result<TrashPlan> {
+        pair_side_plan(&self.conn, &self.offline_volumes, asset_ids, side)
+    }
+
+    /// RAW と JPEG の組の片方だけをゴミ箱へ移す予定を `file_op` に記録する（planned。対象は
+    /// [`Catalog::pair_side_plan`]）。done にすると、移したファイルだけをカタログから除き、RAW を除いた
+    /// asset では JPEG を主にする（評価・キーワード・現像設定などは asset と variant に残る）。
+    pub fn plan_trash_pair_side(
+        &mut self,
+        asset_ids: &[AssetId],
+        side: PairSide,
+    ) -> Result<(FileOpId, TrashPlan)> {
+        let tx = self.conn.transaction()?;
+        let plan = pair_side_plan(&tx, &self.offline_volumes, asset_ids, side)?;
+        let id = record_trash(&tx, &plan, true)?;
         tx.commit()?;
         Ok((id, plan))
     }
@@ -711,6 +722,7 @@ impl Catalog {
             &FileOpPayload {
                 entries,
                 folder: None,
+                files_only: false,
             },
         )?;
         tx.commit()?;
@@ -759,6 +771,7 @@ impl Catalog {
             &FileOpPayload {
                 entries: Vec::new(),
                 folder: Some(folder),
+                files_only: false,
             },
         )?;
         tx.commit()?;
@@ -1065,6 +1078,96 @@ fn trash_plan(
     Ok(plan)
 }
 
+/// ゴミ箱への移動の予定を記録する（`files_only` なら、ファイルだけを除く。[`FileOpPayload::files_only`]）。
+fn record_trash(tx: &Transaction<'_>, plan: &TrashPlan, files_only: bool) -> Result<FileOpId> {
+    if plan.files.is_empty() {
+        return Err(CatalogError::InvalidInput(
+            "ゴミ箱へ移すファイルがありません".to_owned(),
+        ));
+    }
+    let payload = FileOpPayload {
+        entries: plan
+            .files
+            .iter()
+            .map(|f| FileOpEntry {
+                file_id: f.file_id,
+                asset_id: f.asset_id,
+                from: FileOpPath {
+                    folder_id: f.location.folder_id,
+                    name: f.location.name.clone(),
+                    absolute_path: f
+                        .location
+                        .absolute_path()
+                        .map(|p| p.to_string_lossy().into_owned()),
+                },
+                to: None,
+                method: MoveMethod::Rename,
+            })
+            .collect(),
+        folder: None,
+        files_only,
+    };
+    insert_file_op(tx, FileOpKind::Trash, &payload)
+}
+
+/// [`Catalog::pair_side_plan`]。
+fn pair_side_plan(
+    conn: &Connection,
+    offline: &OfflineVolumes,
+    asset_ids: &[AssetId],
+    side: PairSide,
+) -> Result<TrashPlan> {
+    let role = match side {
+        PairSide::Raw => FileRole::Primary,
+        PairSide::Jpeg => FileRole::SidecarJpeg,
+    };
+    let full = trash_plan(conn, offline, asset_ids)?;
+    let mut plan = TrashPlan::default();
+    for &asset in &full.assets {
+        let files: Vec<&PlannedFile> = full.files.iter().filter(|f| f.asset_id == asset).collect();
+        let has = |r: FileRole| files.iter().any(|f| f.role == r);
+        if !(has(FileRole::Primary) && has(FileRole::SidecarJpeg)) {
+            continue;
+        }
+        plan.assets.push(asset);
+        plan.files
+            .extend(files.into_iter().filter(|f| f.role == role).cloned());
+    }
+    Ok(plan)
+}
+
+/// ファイルだけをカタログから除く（[`FileOpPayload::files_only`] のゴミ箱の done）。主のファイルがなくなった
+/// asset では、残ったファイル（同時記録の JPEG）を主にする。ファイルが 1 つも残らない asset は除く。予定の
+/// 後にカタログから除かれたファイルは飛ばす。
+fn remove_files_tx(tx: &Transaction<'_>, file_ids: &[FileId]) -> Result<()> {
+    for &file_id in file_ids {
+        let asset: Option<i64> = tx
+            .prepare_cached("DELETE FROM file WHERE id = ?1 RETURNING asset_id")?
+            .query_row([file_id.get()], |row| row.get(0))
+            .optional()?;
+        let Some(asset) = asset else { continue };
+        let remaining: Option<i64> = tx
+            .prepare_cached(
+                "SELECT id FROM file WHERE asset_id = ?1 ORDER BY role = 'primary' DESC, id LIMIT 1",
+            )?
+            .query_row([asset], |row| row.get(0))
+            .optional()?;
+        match remaining {
+            None => {
+                remove_assets_tx(tx, &[AssetId::new(asset)])?;
+            }
+            Some(first) => {
+                tx.prepare_cached(
+                    "UPDATE file SET role = 'primary' WHERE id = ?1 AND role <> 'primary'",
+                )?
+                .execute([first])?;
+                refresh_asset_text(tx, asset)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// 名前（ファイル・フォルダの 1 つの部分）を確かめる（空・`/`・NUL・`.`・`..` はエラー）。
 pub(crate) fn check_file_name(name: &str) -> Result<()> {
     if name.is_empty() || name == "." || name == ".." || name.contains(['/', '\0']) {
@@ -1170,6 +1273,10 @@ fn apply_file_op(
     applied: Option<&[AppliedEntry]>,
 ) -> Result<()> {
     match kind {
+        FileOpKind::Trash if payload.files_only => {
+            let files: Vec<FileId> = payload.entries.iter().map(|e| e.file_id).collect();
+            remove_files_tx(tx, &files)?;
+        }
         FileOpKind::Trash => {
             let mut assets: Vec<AssetId> = payload.entries.iter().map(|e| e.asset_id).collect();
             assets.sort();

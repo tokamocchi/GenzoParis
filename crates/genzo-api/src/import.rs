@@ -55,7 +55,10 @@ use crate::identity::{ContentCheck, ExistingCopy, ImportSeen, check_catalog_dupl
 use crate::jobs::{JobCtx, spawn_job};
 use crate::paths::{VolumePath, absolute_lexical, join_rel};
 use crate::previews::{source_thumb_rev, spawn_regenerate};
-use crate::types::{DuplicateFile, FileIssue, ImportOptions, ImportReport, JobKind, JobResult};
+use crate::types::{
+    DuplicateFile, FileIssue, ImportOptions, ImportReport, JobKind, JobResult, PairFiles,
+};
+use genzo_catalog::{PairClass, pair_class};
 
 /// RAW として取り込む拡張子（小文字）。**仮置き**: 対象機種（α7 IV / α7C）の ARW と、DNG。
 pub const RAW_EXTENSIONS: &[&str] = &["arw", "dng"];
@@ -397,6 +400,30 @@ fn clash_reason(what: &str, others: &[String]) -> String {
 pub(crate) struct ResolvedOptions {
     pub skip_duplicates: bool,
     pub separate_raw_jpeg: bool,
+    pub pair_files: PairFiles,
+}
+
+/// RAW と JPEG の組の片方だけを取り込む設定（`mode`）なら、組のもう片方（同じフォルダで、拡張子を除いた名前の
+/// 比較キーが同じ、取り込まない側のファイル）を `files` から除き、除いた数を返す。組でない RAW・JPEG と、
+/// RAW・JPEG でないファイル（動画・TIFF など）は残す。
+pub(crate) fn drop_pair_partners(files: &mut Vec<Candidate>, mode: PairFiles) -> u64 {
+    let (keep, drop) = match mode {
+        PairFiles::Both => return 0,
+        PairFiles::RawOnly => (PairClass::Raw, PairClass::Jpeg),
+        PairFiles::JpegOnly => (PairClass::Jpeg, PairClass::Raw),
+    };
+    let key = |c: &Candidate| {
+        let stem = c.name.rsplit_once('.').map_or(c.name.as_str(), |(s, _)| s);
+        (c.dir_rel.clone(), genzo_catalog::text::path_key(stem))
+    };
+    let kept: std::collections::HashSet<(String, String)> = files
+        .iter()
+        .filter(|c| pair_class(&c.name) == keep)
+        .map(key)
+        .collect();
+    let before = files.len();
+    files.retain(|c| !(pair_class(&c.name) == drop && kept.contains(&key(c))));
+    (before - files.len()) as u64
 }
 
 /// 1 ファイルの準備の結果。
@@ -512,7 +539,7 @@ fn prepare(
     let check = if registered_here {
         ContentCheck::default()
     } else {
-        match check_catalog_duplicate(inner, &c.path, &facts, ctx.token()) {
+        match check_catalog_duplicate(inner, &c.path, &facts, None, ctx.token()) {
             Ok(check) => check,
             Err(e) if e.is_cancelled() => return Prepared::Cancelled,
             Err(e) => return Prepared::NotRegistered(e.to_string()),
@@ -777,6 +804,7 @@ fn run_import(
         root: root.clone(),
         skip_duplicates: options.skip_duplicates,
         separate_raw_jpeg: options.separate_raw_jpeg,
+        pair_files: options.pair_files,
         develop_preset: apply.preset_report(),
         ..Default::default()
     };
@@ -787,6 +815,7 @@ fn run_import(
     let mut seen = ImportSeen::default();
     let mut scanned = scan(&root, &vol.rel, recursive, &excluded, ctx.token());
     apply.select(&root, &mut scanned, &mut report.not_registered);
+    report.skipped_pair_files = drop_pair_partners(&mut scanned.files, options.pair_files);
     report.files_found = scanned.files.len() as u64;
     report.skipped_links = scanned.skipped_links;
     report.not_registered.extend(scanned.unreadable);
@@ -880,7 +909,14 @@ fn run_import(
                 report.cancelled = true;
                 break;
             }
+            // いま読んでいるファイルを知らせる（数は登録が済んでから進める。並列なので 1 つのロックの中で
+            // 知らせ、最後に知らせた名前が残るようにする）。
+            let reporting = parking_lot::Mutex::new(());
             let prepared = parallel_map(chunk, threads, |c| {
+                {
+                    let _one = reporting.lock();
+                    ctx.progress_item(None, Some(&c.name), done, total);
+                }
                 prepare(ctx, c, folders[&c.dir_rel], options)
             });
             if prepared.iter().any(|p| matches!(p, Prepared::Cancelled)) {
@@ -1028,7 +1064,7 @@ fn run_import(
             // サムネイル（L0。PRV-01）。
             make_thumbnails(ctx, threads, &thumbs, &mut report, &mut no_embedded);
             done += chunk.len() as u64;
-            ctx.progress(done, total);
+            ctx.progress_item(None, chunk.last().map(|c| c.name.as_str()), done, total);
             if report.cancelled {
                 break;
             }
@@ -1340,6 +1376,7 @@ impl Core {
                 separate_raw_jpeg: options
                     .separate_raw_jpeg
                     .unwrap_or(s.import_separate_raw_jpeg),
+                pair_files: options.pair_files.unwrap_or(s.import_pair_files),
             }
         };
         // 走査の結果の番号で選んだファイル（取り込みの選別画面。IMP-10）は、ここで相対パスの一覧に直す。

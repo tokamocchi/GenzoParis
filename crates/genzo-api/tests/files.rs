@@ -77,13 +77,38 @@ fn trash_plan_and_execute_with_fake_trash() {
     assert_eq!(env.trash.moved.lock().len(), 2);
     assert_eq!(all_items(&core).len(), 2);
     assert!(core.thumbnail(a.variant_id).unwrap().is_none());
-    assert!(drain(&events).iter().any(|e| matches!(
+    let events = drain(&events);
+    assert!(events.iter().any(|e| matches!(
         e,
         Event::CatalogChanged {
             change: genzo_api::CatalogChange::Removed,
             ..
         }
     )));
+    // 写真ごとの進捗（処理している写真のファイルの名前・最後は全体の数）。
+    let progress: Vec<(u64, u64, Option<String>)> = events
+        .iter()
+        .filter_map(|e| match e {
+            Event::DeleteProgress {
+                plan_id,
+                done,
+                total,
+                item,
+            } if *plan_id == plan.plan_id => Some((*done, *total, item.clone())),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress.len(), 2, "{progress:?}");
+    assert_eq!(progress[0].0, 0);
+    assert_eq!(progress[0].1, 1);
+    assert!(
+        progress[0]
+            .2
+            .as_deref()
+            .is_some_and(|n| n == "A.dng" || n == "A.jpg"),
+        "{progress:?}"
+    );
+    assert_eq!(progress[1], (1, 1, None));
     // 同じ計画は 2 回実行できない。
     assert!(matches!(
         core.execute_delete(plan.plan_id),
@@ -132,6 +157,105 @@ fn trash_plan_and_execute_with_fake_trash() {
     let report = core.execute_delete(plan.plan_id).unwrap();
     assert_eq!(report.removed_variants, vec![vc2]);
     assert!(env.photos.join("B.jpg").exists());
+    core.close().unwrap();
+}
+
+/// RAW と JPEG の組の片方だけをゴミ箱へ移す: 写真（variant・仮想コピー）は残り、RAW を移した写真は JPEG が
+/// 主のファイルになる。両方を持たない写真は対象にせず、そういう写真しかなければ計画を作らない。
+#[test]
+fn only_raw_or_only_jpeg_of_a_pair_can_be_trashed() {
+    let env = Env::new();
+    std::fs::write(env.photos.join("X.dng"), b"not really a dng").unwrap();
+    write_jpeg(&env.photos.join("X.jpg"), (32, 24), 1, None);
+    std::fs::write(env.photos.join("Y.dng"), b"not really a dng, either").unwrap();
+    write_jpeg(&env.photos.join("Y.jpg"), (32, 24), 2, None);
+    write_jpeg(&env.photos.join("Z.jpg"), (32, 24), 3, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let items = all_items(&core);
+    assert_eq!(items.len(), 3);
+    let x = by_name(&items, "X.dng").clone();
+    let y = by_name(&items, "Y.dng").clone();
+    let z = by_name(&items, "Z.jpg").variant_id;
+    let y_copy = core.create_virtual_copy(y.variant_id, Some("別")).unwrap();
+    let names = |plan: &genzo_api::DeletePlan| -> Vec<String> {
+        plan.files
+            .iter()
+            .map(|f| {
+                f.path
+                    .as_ref()
+                    .unwrap()
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect()
+    };
+
+    // 組でない写真だけなら、計画を作らない。
+    assert!(matches!(
+        core.plan_delete(DeleteKind::TrashJpeg, &[z]),
+        Err(ApiError::InvalidArgument(_))
+    ));
+
+    // JPEG だけ: X の JPEG。Z は組でないので対象にしない。variant は消えない。
+    let plan = core
+        .plan_delete(DeleteKind::TrashJpeg, &[x.variant_id, z])
+        .unwrap();
+    assert_eq!(plan.assets, vec![x.asset_id]);
+    assert_eq!(names(&plan), vec!["X.jpg"]);
+    assert!(plan.variants.is_empty());
+    let events = core.subscribe();
+    let report = core.execute_delete(plan.plan_id).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert!(report.removed_variants.is_empty());
+    assert_eq!(report.trashed_files.len(), 1);
+    assert!(!env.photos.join("X.jpg").exists());
+    assert!(env.photos.join("X.dng").exists());
+    let items = all_items(&core);
+    assert_eq!(items.len(), 4, "写真と仮想コピーは残る");
+    let x_now = by_name(&items, "X.dng");
+    assert_eq!(x_now.variant_id, x.variant_id);
+    assert!(!x_now.has_sidecar_jpeg);
+    assert!(drain(&events).iter().any(|e| matches!(
+        e,
+        Event::CatalogChanged {
+            change: genzo_api::CatalogChange::Files,
+            variant_ids,
+            ..
+        } if variant_ids.contains(&x.variant_id)
+    )));
+
+    // RAW だけ: Y の RAW。JPEG が主のファイルになり、マスターと仮想コピーはそのまま残る。
+    let plan = core.plan_delete(DeleteKind::TrashRaw, &[y_copy]).unwrap();
+    assert_eq!(names(&plan), vec!["Y.dng"]);
+    let report = core.execute_delete(plan.plan_id).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert!(!env.photos.join("Y.dng").exists());
+    assert!(env.photos.join("Y.jpg").exists());
+    let items = all_items(&core);
+    assert_eq!(items.len(), 4);
+    let y_master: Vec<_> = items
+        .iter()
+        .filter(|i| i.asset_id == y.asset_id)
+        .map(|i| (i.variant_id, i.file_name.clone(), i.has_sidecar_jpeg))
+        .collect();
+    assert_eq!(y_master.len(), 2, "{y_master:?}");
+    assert!(
+        y_master
+            .iter()
+            .all(|(_, name, sidecar)| name == "Y.jpg" && !sidecar),
+        "{y_master:?}"
+    );
+    assert!(y_master.iter().any(|(v, _, _)| *v == y.variant_id));
+    assert!(y_master.iter().any(|(v, _, _)| *v == y_copy));
+    // 片方になった写真は、もう組の片方としては移せない。
+    assert!(matches!(
+        core.plan_delete(DeleteKind::TrashRaw, &[x.variant_id, y.variant_id]),
+        Err(ApiError::InvalidArgument(_))
+    ));
+    assert_eq!(env.trash.moved.lock().len(), 2);
     core.close().unwrap();
 }
 

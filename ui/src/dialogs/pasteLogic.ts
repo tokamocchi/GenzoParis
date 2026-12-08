@@ -201,6 +201,19 @@ export function describePasteReport(
 }
 
 /** 処理バージョンをまとめて更新した結果の知らせ。 */
+/** 現像設定のまとめての初期化の結果の知らせ（初期化した数・選んだ数）。 */
+export function describeDevelopReset(reset: number, targets: number): { level: "success" | "info"; message: string } {
+  const n = (v: number) => v.toLocaleString("ja-JP");
+  if (reset === 0) {
+    return { level: "info", message: "リセットが必要な写真はありませんでした（調整していない写真・動画はそのままです）" };
+  }
+  const rest = targets - reset;
+  return {
+    level: "success",
+    message: `${n(reset)} 枚の現像設定をリセットしました${rest > 0 ? `（調整していない写真・動画 ${n(rest)} 枚はそのまま）` : ""}`,
+  };
+}
+
 export function describeProcessUpgrade(updated: number, targets: number): { level: "success" | "info"; message: string } {
   const n = (v: number) => v.toLocaleString("ja-JP");
   if (updated === 0) {

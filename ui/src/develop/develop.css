@@ -516,6 +516,20 @@
   justify-content: space-between;
   gap: 6px;
 }
+/* 自動補正（DEV-32）と「角度を自動補正」のボタン: 見出しの小さい灰色の文字を引き継がず、差し色の面で目立たせる（見出しと同じ
+ * 見た目では、ボタンがあると気づかれなかった）。 */
+.dp-sub-row .btn.dp-auto,
+.dp-row .btn.dp-auto {
+  font-size: 12px;
+  color: var(--accent-text);
+  background: var(--accent-soft);
+  border-color: transparent;
+  padding: 2px 12px;
+}
+.dp-sub-row .btn.dp-auto:hover:not(:disabled),
+.dp-row .btn.dp-auto:hover:not(:disabled) {
+  filter: brightness(1.2);
+}
 .dp-actions {
   display: flex;
   flex-wrap: wrap;

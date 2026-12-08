@@ -135,6 +135,18 @@ impl JobState {
     }
 }
 
+/// ジョブの段階（本体の処理の前に、別の数え方で進める段階があるジョブ）。`None` は本体の処理（ふつうの進捗）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobStage {
+    /// コピー（コピー取り込みの、取り込み元から作業用のフォルダへのコピー。済んだ数・全体の数はファイルの数。
+    /// 取り込み元を先頭から順に読むので、取り込み元の読み取りの速さで決まる）。
+    Copy,
+    /// 準備（コピー取り込みの、重複の確認とメタデータの読み取り。済んだ数・全体の数は準備したファイルの数。
+    /// 作業用のコピーから読む。名前を決めるだけの確認（dry_run）では取り込み元から読む）。
+    Prepare,
+}
+
 /// ジョブの情報（[`crate::Core::job`]）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct JobInfo {
@@ -144,6 +156,12 @@ pub struct JobInfo {
     pub kind: JobKind,
     /// 状態。
     pub state: JobState,
+    /// 段階（`None` は本体の処理）。`done`・`total` はこの段階の数。
+    #[serde(default)]
+    pub stage: Option<JobStage>,
+    /// いま処理している（最後に処理した）もの。取り込みではファイルの名前（フォルダを含まない）。
+    #[serde(default)]
+    pub item: Option<String>,
     /// 済んだ数。
     pub done: u64,
     /// 全体の数（分からなければ 0）。
@@ -232,8 +250,43 @@ pub struct VariantIssue {
 // 取り込み
 // ---------------------------------------------------------------------------
 
-/// 取り込みの設定（IMP-02〜IMP-06）。`skip_duplicates`・`separate_raw_jpeg` の `None` は、カタログの設定
-/// （[`CoreSettings`] の `import_skip_duplicates`・`import_separate_raw_jpeg`）に従う。
+/// RAW と JPEG の組（同じフォルダで、拡張子を除いた名前が同じ RAW と JPEG。IMP-06）のどちらを取り込むか。
+/// 組でない RAW・JPEG（片方しかないもの）は、どれでも取り込む。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairFiles {
+    /// 両方を取り込む（既定）。
+    #[default]
+    Both,
+    /// RAW だけを取り込む（組の JPEG は取り込まない）。
+    RawOnly,
+    /// JPEG だけを取り込む（組の RAW は取り込まない）。
+    JpegOnly,
+}
+
+impl PairFiles {
+    /// カタログの設定の値（`both`・`raw_only`・`jpeg_only`）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            PairFiles::Both => "both",
+            PairFiles::RawOnly => "raw_only",
+            PairFiles::JpegOnly => "jpeg_only",
+        }
+    }
+
+    /// [`PairFiles::as_str`] の逆（ほかの値は `None`）。
+    pub fn parse(s: &str) -> Option<PairFiles> {
+        match s {
+            "both" => Some(PairFiles::Both),
+            "raw_only" => Some(PairFiles::RawOnly),
+            "jpeg_only" => Some(PairFiles::JpegOnly),
+            _ => None,
+        }
+    }
+}
+
+/// 取り込みの設定（IMP-02〜IMP-06）。`skip_duplicates`・`separate_raw_jpeg`・`pair_files` の `None` は、カタログの
+/// 設定（[`CoreSettings`] の `import_skip_duplicates`・`import_separate_raw_jpeg`・`import_pair_files`）に従う。
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ImportOptions {
@@ -242,6 +295,9 @@ pub struct ImportOptions {
     pub skip_duplicates: Option<bool>,
     /// 同じフォルダで拡張子だけが違う RAW と JPEG を、別々の写真として取り込む（`false` なら 1 枚にまとめる）。
     pub separate_raw_jpeg: Option<bool>,
+    /// RAW と JPEG の組のどちらを取り込むか（片方だけなら、もう片方は見つけたファイルから外し、
+    /// [`ImportReport::skipped_pair_files`] に数える）。
+    pub pair_files: Option<PairFiles>,
     /// コピー取り込み（IMP-02・IMP-03）。`None` なら、今の場所のまま登録する（コピーしない。IMP-01）。
     pub copy: Option<CopySettings>,
     /// 取り込んだ（新しく登録した）写真にまとめて付けるキーワード・説明のメタデータ（IMP-05）。
@@ -590,6 +646,13 @@ pub struct ImportReport {
     /// RAW と JPEG を別々の写真として取り込む設定だったか。
     #[serde(default)]
     pub separate_raw_jpeg: bool,
+    /// RAW と JPEG の組のどちらを取り込む設定だったか。
+    #[serde(default)]
+    pub pair_files: PairFiles,
+    /// RAW と JPEG の組の片方だけを取り込む設定で、取り込まなかったもう片方のファイルの数（見つけたファイルの
+    /// 数 `files_found` には含めない）。
+    #[serde(default)]
+    pub skipped_pair_files: u64,
     /// コピー取り込みの結果（コピーしない取り込みでは `None`。IMP-02）。
     #[serde(default)]
     pub copy: Option<Box<CopyReport>>,
@@ -1908,9 +1971,9 @@ pub struct AutoTone {
     pub highlights: f32,
     /// シャドウ（整数。0 以上）。
     pub shadows: f32,
-    /// 白レベル（整数。±100）。
+    /// 白レベル（整数）。
     pub whites: f32,
-    /// 黒レベル（整数。±100）。
+    /// 黒レベル（整数。0 以下）。
     pub blacks: f32,
     /// 決めるのに使った代表の明るさ（確認・CLI の表示用）。
     pub stats: AutoToneStats,
@@ -1930,7 +1993,9 @@ impl AutoTone {
             stats: AutoToneStats {
                 samples: pick.stats.samples,
                 black_log2: pick.stats.black_log2,
+                shadow_log2: pick.stats.shadow_log2,
                 median_log2: pick.stats.median_log2,
+                highlight_log2: pick.stats.highlight_log2,
                 white_log2: pick.stats.white_log2,
             },
         }
@@ -1969,8 +2034,12 @@ pub struct AutoToneStats {
     pub samples: u64,
     /// 黒の点（下から 0.5%）。
     pub black_log2: f32,
+    /// 暗い部分（下から 25%）。
+    pub shadow_log2: f32,
     /// 中央値。
     pub median_log2: f32,
+    /// 明るい部分（下から 95%）。
+    pub highlight_log2: f32,
     /// 白の点（下から 99.5%）。
     pub white_log2: f32,
 }
@@ -2864,6 +2933,23 @@ pub enum DeleteKind {
     RemoveFromCatalog,
     /// ゴミ箱へ移動（asset のすべてのファイルを OS のゴミ箱へ移し、カタログから除く）。
     Trash,
+    /// RAW と JPEG の組の RAW だけをゴミ箱へ移す（写真は残り、同時記録の JPEG が主のファイルになる。評価・
+    /// キーワード・現像設定・仮想コピーは残る）。両方を持たない写真は対象にしない。
+    TrashRaw,
+    /// RAW と JPEG の組の同時記録の JPEG だけをゴミ箱へ移す（写真は RAW のまま残る）。両方を持たない写真は
+    /// 対象にしない。
+    TrashJpeg,
+}
+
+impl DeleteKind {
+    /// 組の片方だけを移す種類なら、その片方。
+    pub(crate) fn pair_side(self) -> Option<genzo_catalog::PairSide> {
+        match self {
+            Self::TrashRaw => Some(genzo_catalog::PairSide::Raw),
+            Self::TrashJpeg => Some(genzo_catalog::PairSide::Jpeg),
+            _ => None,
+        }
+    }
 }
 
 /// 削除で消える variant。
@@ -2902,7 +2988,7 @@ pub struct DeletePlan {
     pub kind: DeleteKind,
     /// 対象の asset（仮想コピーの削除では空）。
     pub assets: Vec<AssetId>,
-    /// カタログから消える variant（仮想コピーを含む）。
+    /// カタログから消える variant（仮想コピーを含む。組の片方だけを移すときは空）。
     pub variants: Vec<PlannedVariant>,
     /// ゴミ箱へ移すファイル（ゴミ箱への移動のときだけ）。
     pub files: Vec<PlannedFile>,
@@ -2952,6 +3038,9 @@ pub struct CoreSettings {
     /// まとめる）。
     #[serde(default)]
     pub import_separate_raw_jpeg: bool,
+    /// 取り込みの既定: RAW と JPEG の組のどちらを取り込むか（IMP-06。既定は両方）。
+    #[serde(default)]
+    pub import_pair_files: PairFiles,
     /// ファイルの内容のハッシュ（全体）をバックグラウンドで計算する（ORG-03。既定は `true`。アプリが起動の
     /// 設定で許したときだけ動く。CLI は動かさない）。
     #[serde(default = "default_true")]
@@ -2990,6 +3079,8 @@ pub struct SettingsUpdate {
     pub import_skip_duplicates: Option<bool>,
     /// 取り込みの既定: RAW と同時記録の JPEG を別々の写真として取り込む。
     pub import_separate_raw_jpeg: Option<bool>,
+    /// 取り込みの既定: RAW と JPEG の組のどちらを取り込むか。
+    pub import_pair_files: Option<PairFiles>,
     /// ファイルの内容のハッシュをバックグラウンドで計算する（`false` にすると実行中の計算を取り消す）。
     pub hash_in_background: Option<bool>,
     /// バックグラウンドの計算で、ネットワークのボリュームのファイルも読む。

@@ -1,6 +1,6 @@
 //! 自動補正（DEV-32。[`genzo_pipeline::Engine::auto_tone`]）のエンジンの結合テスト: 今の値によらない、
-//! 暗い写真は露光量を上げる、切り抜いた範囲で決める、適用すると中間調が表示の中間グレーに寄る、
-//! RAW 以外の入力。
+//! 暗い写真は露光量を上げる（すべては戻さない）、切り抜いた範囲で決める、適用すると暗い写真の中間調が表示の
+//! 中間グレーに近づく、RAW 以外の入力、白のない明るめの写真は明るくしない。
 
 mod common;
 
@@ -9,7 +9,9 @@ use std::sync::Arc;
 use common::{busy_scene, engine, raw_from, raw_source};
 use genzo_model::{CropRect, DevelopSettings, FileId, Orientation, RenderQuality};
 use genzo_pipeline::engine::{OutputTarget, PreviewRequest};
-use genzo_pipeline::{PhotoSource, SourceId, SourceImage, working_image_from_encoded};
+use genzo_pipeline::{
+    AutoToneValues, PhotoSource, SourceId, SourceImage, working_image_from_encoded,
+};
 use genzo_testkit::image::FloatImage;
 
 /// 中間調の広い、ふつうの明るさのシーン（カメラ RGB。中立）: 左から右へ暗→明の段階（中央値は 0.06 前後）、
@@ -73,7 +75,7 @@ fn auto_tone_does_not_depend_on_the_current_tone_values_and_lifts_dark_photos() 
     busy.tone.highlights = -100.0;
     busy.tone.blacks = 70.0;
     assert_eq!(e.auto_tone(&normal, &busy, 160).unwrap(), a);
-    // 2 段暗い写真は、露光量がおよそ 2 段多い（代表の明るさは 2 段暗い）。
+    // 2 段暗い写真は、代表の明るさが 2 段暗く、露光量が多い（不足の一部だけ。すべては戻さない）。
     let d = e.auto_tone(&dark, &s, 160).unwrap();
     eprintln!("ふつう {a:?}\n暗い {d:?}");
     assert!(
@@ -81,22 +83,36 @@ fn auto_tone_does_not_depend_on_the_current_tone_values_and_lifts_dark_photos() 
         "{a:?} / {d:?}"
     );
     assert!(
-        (d.values.exposure_ev - (a.values.exposure_ev + 2.0)).abs() < 0.25,
-        "{a:?} / {d:?}"
+        a.stats.shadow_log2 < a.stats.median_log2 && a.stats.median_log2 < a.stats.highlight_log2,
+        "{a:?}"
     );
-    // 適用すると、どちらも表示のルマの中央値が中間グレー（sRGB の 8bit で 118）の近くになる。
-    for (name, source, pick) in [("ふつう", &normal, a), ("暗い", &dark, d)] {
-        let before = display_median(&e, source, &s);
-        let mut applied = s.clone();
-        pick.values.apply(&mut applied);
-        let after = display_median(&e, source, &applied);
-        eprintln!("{name}: 中央値の階級 {before} → {after}");
-        assert!(
-            (90..=150).contains(&after),
-            "{name}: {before} → {after} ({pick:?})"
-        );
-    }
-    assert!(display_median(&e, &dark, &s) < 90);
+    assert_eq!(a.values.exposure_ev, 0.0, "{a:?}");
+    assert!(
+        d.values.exposure_ev > 0.8 && d.values.exposure_ev < 2.0,
+        "{d:?}"
+    );
+    assert!(d.values.shadows > a.values.shadows, "{a:?} / {d:?}");
+    // 適用すると、ふつうの写真の表示のルマの中央値は中間グレー（sRGB の 8bit で 118）の近くのままで、暗い写真は
+    // 中間グレーに近づく（超えない）。
+    let before = display_median(&e, &normal, &s);
+    let mut applied = s.clone();
+    a.values.apply(&mut applied);
+    let after = display_median(&e, &normal, &applied);
+    eprintln!("ふつう: 中央値の階級 {before} → {after}");
+    assert!(
+        (90..=150).contains(&after) && after.abs_diff(before) <= 20,
+        "{before} → {after} ({a:?})"
+    );
+    let before = display_median(&e, &dark, &s);
+    let mut applied = s.clone();
+    d.values.apply(&mut applied);
+    let after = display_median(&e, &dark, &applied);
+    eprintln!("暗い: 中央値の階級 {before} → {after}");
+    assert!(before < 60, "{before}");
+    assert!(
+        after >= before + 25 && after <= 130,
+        "{before} → {after} ({d:?})"
+    );
 }
 
 #[test]
@@ -152,13 +168,99 @@ fn auto_tone_works_for_display_referred_input() {
         .unwrap()
     };
     let s = DevelopSettings::default();
-    // 中間グレー（sRGB の 118）の JPEG は、露光量をほとんど変えない。
+    // 中間グレー（sRGB の 118）の JPEG は、何も変えない。
     let fine = e.auto_tone(&make(118), &s, 64).unwrap();
-    assert!(fine.values.exposure_ev.abs() < 0.3, "{fine:?}");
-    // 暗い JPEG（sRGB の 50）は上げ、明るい JPEG（sRGB の 200）は下げる。
+    assert_eq!(fine.values, AutoToneValues::default(), "{fine:?}");
+    // 暗い JPEG（sRGB の 50）は、白の点（上の行の白）が白飛びしない範囲で露光量を上げ、シャドウを上げる。
     let dark = e.auto_tone(&make(50), &s, 64).unwrap();
+    // 明るい JPEG（sRGB の 200。白飛びはない）は、露光量を下げない（白い壁・雪の写真を灰色にしない）。白レベルも
+    // 上げない。
     let bright = e.auto_tone(&make(200), &s, 64).unwrap();
     eprintln!("中間 {fine:?}\n暗い {dark:?}\n明るい {bright:?}");
-    assert!(dark.values.exposure_ev > 0.5, "{dark:?}");
-    assert!(bright.values.exposure_ev < -0.3, "{bright:?}");
+    assert!(
+        dark.values.exposure_ev > 0.0 && dark.values.shadows > 0.0,
+        "{dark:?}"
+    );
+    assert_eq!(bright.values, AutoToneValues::default(), "{bright:?}");
+}
+
+/// 白のない、明るめの写真（ベージュの壁の前の、髪の黒い人物。sRGB の 190 の面と 12 の面）は、RAW でも RAW 以外でも
+/// 明るくしない（前の方式では、いちばん明るい部分が白になるまで露光量・白レベルを上げていた）。
+#[test]
+fn auto_tone_leaves_a_well_exposed_photo_without_whites_alone() {
+    let e = engine(96, 64);
+    let s = DevelopSettings::default();
+    let (w, h) = (96u32, 64u32);
+    // 右下の 1 割が髪（暗い）、ほかは壁（明るい。少しだけ明暗がある）。
+    let hair = |x: u32, y: u32| x >= w * 2 / 3 && y >= h * 7 / 10;
+    let mut bytes = Vec::new();
+    for y in 0..h {
+        for x in 0..w {
+            let v = if hair(x, y) {
+                12
+            } else {
+                180 + (x * 16 / w) as u8
+            };
+            bytes.extend_from_slice(&[v, v, v]);
+        }
+    }
+    let enc = genzo_pipeline::input::encoded_from_u8(&bytes).unwrap();
+    let image = working_image_from_encoded(w, h, &enc, None).unwrap();
+    let jpeg = PhotoSource::new(
+        SourceId::new(FileId::new(7), 1),
+        SourceImage::Working {
+            image: Arc::new(image),
+            orientation: Orientation::Normal,
+        },
+    )
+    .unwrap();
+    let j = e.auto_tone(&jpeg, &s, 96).unwrap();
+    // 同じ見た目になる RAW（シーンの輝度。表示の約 0.47〜0.55 は、シーンの約 0.17〜0.21）。
+    let scene = FloatImage::from_rgb_fn(w, h, |x, y| {
+        if hair(x, y) {
+            [0.006; 3]
+        } else {
+            [0.17 + 0.04 * x as f32 / w as f32; 3]
+        }
+    })
+    .unwrap();
+    let raw = raw_source(raw_from(&scene));
+    let r = e.auto_tone(&raw, &s, 96).unwrap();
+    eprintln!("RAW 以外 {j:?}\nRAW {r:?}");
+    for (name, pick) in [("RAW 以外", j), ("RAW", r)] {
+        let v = pick.values;
+        assert_eq!(
+            (v.exposure_ev, v.contrast, v.highlights, v.shadows, v.whites),
+            (0.0, 0.0, 0.0, 0.0, 0.0),
+            "{name}: {pick:?}"
+        );
+        assert!((-40.0..=0.0).contains(&v.blacks), "{name}: {pick:?}");
+    }
+}
+
+/// 一様な灰色（シーンの 0.18）の写真: 中央値は中間より明るく、白飛びもないので、露光量は変えない。範囲が狭い写真
+/// として扱われ（コントラストは上限の +20）、白・黒の点は目標から遠いので、白レベル・黒レベルは動かさない
+/// （genzo-api の `tests/ui_commands.rs` の、合成の DNG での確認と同じ形）。
+#[test]
+fn auto_tone_on_a_uniform_gray_photo_only_adds_a_little_contrast() {
+    let e = engine(96, 64);
+    let scene = FloatImage::from_rgb_fn(96, 64, |_, _| [0.18; 3]).unwrap();
+    let source = raw_source(raw_from(&scene));
+    let r = e
+        .auto_tone(&source, &DevelopSettings::default(), 96)
+        .unwrap();
+    eprintln!("一様な灰色 {r:?}");
+    assert!(
+        (r.stats.white_log2 - r.stats.black_log2).abs() < 0.2
+            && (r.stats.median_log2 - 0.18f32.log2()).abs() < 0.2,
+        "{r:?}"
+    );
+    assert_eq!(
+        r.values,
+        AutoToneValues {
+            contrast: 20.0,
+            ..AutoToneValues::default()
+        },
+        "{r:?}"
+    );
 }

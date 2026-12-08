@@ -13,6 +13,7 @@ import type {
   ImportPreferences,
   ImportReport,
   MetadataField,
+  PairFiles,
   PresetInfo,
   RenameRule,
   SettingsUpdate,
@@ -178,13 +179,23 @@ export interface ImportChoice {
   skipDuplicates: boolean;
   /** RAW と同時記録の JPEG を別々の写真として取り込む。 */
   separateRawJpeg: boolean;
+  /** RAW と JPEG の両方があるときに、どちらを取り込むか。 */
+  pairFiles: PairFiles;
 }
+
+/** RAW と JPEG の組のどちらを取り込むかの選択肢（取り込みのダイアログ）。 */
+export const PAIR_FILES_OPTIONS: { value: PairFiles; label: string }[] = [
+  { value: "both", label: "両方を取り込む" },
+  { value: "raw_only", label: "RAW だけを取り込む" },
+  { value: "jpeg_only", label: "JPEG だけを取り込む" },
+];
 
 /** カタログの設定から、ダイアログの選択の初めの値を作る（古いコアで値がなければ genzo-api の既定）。 */
 export function importChoiceFrom(settings: Partial<CoreSettings> | null | undefined): ImportChoice {
   return {
     skipDuplicates: settings?.import_skip_duplicates ?? true,
     separateRawJpeg: settings?.import_separate_raw_jpeg ?? false,
+    pairFiles: settings?.import_pair_files ?? "both",
   };
 }
 
@@ -200,8 +211,13 @@ export function importChoiceRequest(
   const update: SettingsUpdate = {};
   if (choice.skipDuplicates !== current.skipDuplicates) update.import_skip_duplicates = choice.skipDuplicates;
   if (choice.separateRawJpeg !== current.separateRawJpeg) update.import_separate_raw_jpeg = choice.separateRawJpeg;
+  if (choice.pairFiles !== current.pairFiles) update.import_pair_files = choice.pairFiles;
   return {
-    options: { skip_duplicates: choice.skipDuplicates, separate_raw_jpeg: choice.separateRawJpeg },
+    options: {
+      skip_duplicates: choice.skipDuplicates,
+      separate_raw_jpeg: choice.separateRawJpeg,
+      pair_files: choice.pairFiles,
+    },
     update: Object.keys(update).length > 0 ? update : null,
   };
 }
@@ -273,6 +289,10 @@ export function describeImportReport(r: ImportReport): Notice {
     detail.push(...duplicateLines(registered));
   }
   if (r.paired) detail.push(`RAW と同時記録の JPEG ${formatCount(r.paired)} 件を、RAW と 1 枚の写真にまとめました`);
+  if (r.skipped_pair_files) {
+    const side = r.pair_files === "jpeg_only" ? "RAW" : "JPEG";
+    detail.push(`RAW と JPEG の両方があったため、${side} ${formatCount(r.skipped_pair_files)} 件は取り込みませんでした（設定）`);
+  }
   if (r.tagged) detail.push(`${formatCount(r.tagged)} 枚の写真に、取り込み時のキーワード・メタデータを付けました`);
   if (r.develop_preset && !copy?.dry_run) {
     const p = r.develop_preset;

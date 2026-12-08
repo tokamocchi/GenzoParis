@@ -422,12 +422,12 @@ function BasicSection(props: { settings: DevelopSettings; disabled: boolean }) {
       <div className="dp-sub dp-sub-row">
         <span>トーン</span>
         <button
-          className="btn small"
+          className="btn small dp-auto"
           disabled={disabled}
           onClick={() => void applyAutoTone()}
           title={`自動補正: 露光量・コントラスト・ハイライト・シャドウ・白レベル・黒レベルを写真に合わせて決めます（${comboLabel("mod+u")}）。ほかの項目は変えません。元に戻せます`}
         >
-          自動
+          自動補正
         </button>
       </div>
       <Slider
@@ -1590,6 +1590,9 @@ function CropSection(props: { settings: DevelopSettings; disabled: boolean }) {
   const known = ASPECT_CHOICES.some((c) => c.key === key);
   const g = settings.geometry;
   const cropped = g.crop.left !== 0 || g.crop.top !== 0 || g.crop.right !== 1 || g.crop.bottom !== 1;
+  const source = useDevelop((s) => s.state?.source ?? null);
+  const canAutoAngle = transformControls(settings, source, disabled).uprightLevel;
+  const [autoBusy, setAutoBusy] = useState(false);
   return (
     <Section id="develop.crop" title="切り抜きと角度">
       <div className="dp-row">
@@ -1625,6 +1628,20 @@ function CropSection(props: { settings: DevelopSettings; disabled: boolean }) {
         onCommit={commitAngle}
         title="正の値で反時計回りに回転します。縦横比を固定していれば、切り抜きの枠もその比に合わせ直します"
       />
+      <div className="dp-row">
+        <span className="grow" />
+        <button
+          className="btn small dp-auto"
+          disabled={!canAutoAngle || autoBusy}
+          onClick={() => {
+            setAutoBusy(true);
+            void applyUpright("level", info).finally(() => setAutoBusy(false));
+          }}
+          title="角度を自動補正: 写真に写っている水平・垂直の直線から、傾きを直す角度を求めます（変形の「自動」の「水平」と同じ）。縦横比を固定していれば、切り抜きの枠もその比に合わせ直します。元に戻せます"
+        >
+          {autoBusy ? "解析中…" : "角度を自動補正"}
+        </button>
+      </div>
       <div className="dp-row">
         {draft ? (
           <>
@@ -1769,10 +1786,11 @@ function TransformSection(props: { settings: DevelopSettings; disabled: boolean 
   const latest = useDevelop((s) => s.state?.latest_process_version);
   const transform = fullTransform(settings.transform);
   const c = transformControls(settings, source, disabled);
+  const info = useGeometryInfo();
   const [busy, setBusy] = useState<UprightMode | null>(null);
   const run = (mode: UprightMode) => {
     setBusy(mode);
-    void applyUpright(mode).finally(() => setBusy(null));
+    void applyUpright(mode, info).finally(() => setBusy(null));
   };
   return (
     <Section id="develop.transform" title="変形" defaultOpen={false}>

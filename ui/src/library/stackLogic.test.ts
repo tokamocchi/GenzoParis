@@ -284,6 +284,15 @@ describe("写真の右クリックのメニュー", () => {
     expect(byAction(photoMenuEntries(0, undefined)).get("upgrade_process")?.enabled).toBe(false);
   });
 
+  it("現像設定のすべてリセットは写真を選んでいれば使える（動画 1 本だけなら使えない）", () => {
+    expect(byAction(photoMenuEntries(3, mockSummary())).get("reset_develop")).toMatchObject({
+      label: "現像設定をすべてリセット…",
+      enabled: true,
+    });
+    expect(byAction(photoMenuEntries(1, mockSummary({ kind: "video" }))).get("reset_develop")?.enabled).toBe(false);
+    expect(byAction(photoMenuEntries(0, undefined)).get("reset_develop")?.enabled).toBe(false);
+  });
+
   it("比較明・比較暗合成は 2 枚以上を選んでいるときだけ（DEV-34）", () => {
     const one = byAction(photoMenuEntries(1, mockSummary()));
     expect(one.get("composite_lighten")?.enabled).toBe(false);

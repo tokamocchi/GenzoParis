@@ -11,10 +11,13 @@ use std::sync::Arc;
 use std::sync::mpsc;
 use std::time::{Duration, SystemTime};
 
-use common::{Env, all_items, by_name, exif, hashes, make_dng, wait_done, wait_ok, write_jpeg};
+use common::{
+    Env, all_items, by_name, drain, exif, hashes, make_dng, wait_done, wait_ok, write_jpeg,
+};
 use genzo_api::{
-    Command, CopyImportStage, CopySettings, Core, ErrorKind, FolderRule, ImportMetadata,
-    ImportOptions, ImportReport, JobResult, JobState, RenameRule, Response,
+    Command, CopyImportStage, CopySettings, Core, ErrorKind, Event, FolderRule, ImportMetadata,
+    ImportOptions, ImportReport, JobResult, JobStage, JobState, PairFiles, RenameRule, Response,
+    SettingsUpdate,
 };
 use genzo_model::{FileRole, MetadataField};
 
@@ -123,6 +126,204 @@ fn make_card(card: &Path) {
         3,
         Some(&exif(Some("2026-10-14 09:05:00"), Some(540), None)),
     );
+}
+
+/// ジョブ `job` の進捗のイベント（段階・処理中の名前・済んだ数・全体の数）。
+fn progress_of(events: &[Event], job: u64) -> Vec<(Option<JobStage>, Option<String>, u64, u64)> {
+    events
+        .iter()
+        .filter_map(|e| match e {
+            Event::JobProgress {
+                job_id,
+                stage,
+                item,
+                done,
+                total,
+                ..
+            } if *job_id == job => Some((*stage, item.clone(), *done, *total)),
+            _ => None,
+        })
+        .collect()
+}
+
+/// RAW と JPEG の両方があるときに片方だけを取り込む（コピー取り込み・その場の取り込み）。組でない JPEG は
+/// 取り込む。取り込まなかったファイルは見つけたファイルに数えず、`skipped_pair_files` に数える。設定は
+/// カタログに覚えられ、省いたときの既定になる。
+#[test]
+fn only_raw_or_only_jpeg_of_a_pair_can_be_imported() {
+    let env = Env::new();
+    let card = env.dir.path().join("card");
+    make_card(&card);
+    let core = env.open();
+
+    // コピー取り込みで RAW だけ。
+    let dest = env.photos.join("raw");
+    std::fs::create_dir_all(&dest).unwrap();
+    let r = import_with(
+        &core,
+        &card,
+        &ImportOptions {
+            pair_files: Some(PairFiles::RawOnly),
+            ..copy_to(&dest, FolderRule::Single, None)
+        },
+    );
+    assert_eq!(r.pair_files, PairFiles::RawOnly);
+    assert_eq!(r.skipped_pair_files, 1);
+    assert_eq!(r.files_found, 3);
+    let mut names = files_under(&dest);
+    names.sort();
+    assert_eq!(names, vec!["DSC00001.ARW", "DSC00002.JPG", "DSC00003.JPG"]);
+    assert!(r.not_registered.is_empty(), "{:?}", r.not_registered);
+
+    // その場の取り込みで JPEG だけ（カタログの設定を既定にする）。
+    core.update_settings(&SettingsUpdate {
+        import_pair_files: Some(PairFiles::JpegOnly),
+        ..SettingsUpdate::default()
+    })
+    .unwrap();
+    assert_eq!(core.settings().import_pair_files, PairFiles::JpegOnly);
+    let r = import_with(&core, &card, &ImportOptions::default());
+    assert_eq!(r.pair_files, PairFiles::JpegOnly);
+    assert_eq!(r.skipped_pair_files, 1);
+    let mut in_card: Vec<String> = registered_paths(&core)
+        .iter()
+        .filter(|p| p.starts_with(&card))
+        .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    in_card.sort();
+    // 組の JPEG だけを登録する（ほかの 2 枚は、1 回目にコピーしたものと同じ内容で、重複として取り込まない）。
+    assert_eq!(in_card, vec!["DSC00001.JPG"]);
+    let mut dups: Vec<String> = r
+        .duplicates
+        .iter()
+        .map(|d| d.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    dups.sort();
+    assert_eq!(dups, vec!["DSC00002.JPG", "DSC00003.JPG"]);
+    core.close().unwrap();
+}
+
+/// コピー取り込みは、まず作業用のフォルダへのコピーの段階として、走査の順にコピーしているファイルの数と名前を
+/// 知らせ、続けて準備（重複の確認・メタデータの読み取り）の段階として、準備したファイルの数と名前を知らせる
+/// （取り込み元が遅い装置だと数分かかり、総数が 0 の「準備中…」だけでは止まっているのか分からなかった）。
+/// 準備の数は戻らずに総数まで進み、段階の知らせは公開・登録の知らせより前にだけ来る。作業用のフォルダは残らない。
+/// 公開・登録の間も、ファイルの名前を知らせる。コピーしない取り込みも、読んでいるファイルの
+/// 名前を知らせる。
+#[test]
+fn import_progress_reports_the_copy_and_prepare_stages_and_file_names() {
+    let env = Env::new();
+    let card = env.dir.path().join("card");
+    make_card(&card);
+    let names = [
+        "DSC00001.JPG",
+        "DSC00001.ARW",
+        "DSC00002.JPG",
+        "DSC00003.JPG",
+    ];
+    let dest = env.photos.join("library");
+    std::fs::create_dir_all(&dest).unwrap();
+    let core = env.open();
+    let events = core.subscribe();
+    let job = core
+        .import_folder_with(&card, true, &copy_to(&dest, FolderRule::YearDate, None))
+        .unwrap();
+    wait_ok(&core, job);
+    let progress = progress_of(&drain(&events), job);
+
+    // 先に作業用のフォルダへ、走査の順（名前の順）に 1 つずつコピーする。
+    let copy: Vec<_> = progress
+        .iter()
+        .filter(|p| p.0 == Some(JobStage::Copy))
+        .collect();
+    let copied: Vec<&str> = copy.iter().filter_map(|p| p.1.as_deref()).collect();
+    assert_eq!(
+        copied,
+        vec![
+            "DSC00001.ARW",
+            "DSC00001.JPG",
+            "DSC00002.JPG",
+            "DSC00003.JPG"
+        ],
+        "{progress:?}"
+    );
+    assert!(copy.iter().all(|p| p.3 == 4), "{progress:?}");
+    assert_eq!(copy.last().unwrap().2, 4, "{progress:?}");
+    let last_copy = progress
+        .iter()
+        .rposition(|p| p.0 == Some(JobStage::Copy))
+        .unwrap();
+    assert!(
+        progress[..last_copy]
+            .iter()
+            .all(|p| p.0 == Some(JobStage::Copy)),
+        "コピーは準備の前: {progress:?}"
+    );
+    // 作業用のフォルダは残らない。
+    assert!(
+        std::fs::read_dir(&dest).unwrap().all(|e| !e
+            .unwrap()
+            .file_name()
+            .to_string_lossy()
+            .starts_with(".genzo-import-")),
+        "{:?}",
+        dirs_under(&dest)
+    );
+
+    let prepare: Vec<_> = progress
+        .iter()
+        .filter(|p| p.0 == Some(JobStage::Prepare))
+        .collect();
+    assert!(!prepare.is_empty(), "{progress:?}");
+    assert!(
+        prepare.iter().all(|p| p.3 == 4),
+        "総数は見つけたファイルの数: {progress:?}"
+    );
+    assert!(
+        prepare.windows(2).all(|w| w[0].2 <= w[1].2),
+        "準備の数は戻らない: {progress:?}"
+    );
+    assert_eq!(prepare.last().unwrap().2, 4, "{progress:?}");
+    // 最初の知らせ（まだ何も準備していない）の後は、準備したファイルの名前が付く。
+    assert!(
+        prepare[1..]
+            .iter()
+            .all(|p| p.1.as_deref().is_some_and(|n| names.contains(&n))),
+        "{progress:?}"
+    );
+    let first_main = progress.iter().position(|p| p.0.is_none()).unwrap();
+    assert!(
+        progress[first_main..].iter().all(|p| p.0.is_none()),
+        "準備の知らせはコピー・登録の前だけ: {progress:?}"
+    );
+    let main = &progress[first_main..];
+    assert_eq!(main.last().unwrap().2, 4, "{progress:?}");
+    assert!(
+        main.iter()
+            .any(|p| p.1.as_deref().is_some_and(|n| names.contains(&n))),
+        "コピーしているファイルの名前: {progress:?}"
+    );
+
+    // コピーしない取り込みは準備の段階を使わず、読んでいるファイルの名前を知らせる。
+    let other = env.dir.path().join("other");
+    write_jpeg(
+        &other.join("IMG_0001.JPG"),
+        (64, 48),
+        9,
+        Some(&exif(Some("2026-10-15 10:00:00"), Some(540), None)),
+    );
+    let job = core
+        .import_folder_with(&other, true, &ImportOptions::default())
+        .unwrap();
+    wait_ok(&core, job);
+    let progress = progress_of(&drain(&events), job);
+    assert!(progress.iter().all(|p| p.0.is_none()), "{progress:?}");
+    assert!(
+        progress
+            .iter()
+            .any(|p| p.1.as_deref() == Some("IMG_0001.JPG")),
+        "{progress:?}"
+    );
+    assert_eq!(progress.last().unwrap().2, 1, "{progress:?}");
 }
 
 /// 日付別のフォルダ（YYYY/YYYY-MM-DD）とリネームの規則でコピーし、コピー先のファイルを登録する。RAW と JPEG の

@@ -521,10 +521,28 @@
   background: rgba(255, 255, 255, 0.06);
 }
 .filmstrip-cell.selected .filmstrip-frame {
-  background: rgba(255, 255, 255, 0.1);
+  background: rgba(255, 255, 255, 0.17);
+  border-color: rgba(255, 255, 255, 0.5);
 }
 .filmstrip-cell.current .filmstrip-frame {
+  background: rgba(255, 255, 255, 0.2);
   border-color: #ffffff;
+  border-width: 2px;
+}
+/* 2 枚以上を選んでいるときの枚数（右上。写真の上に重ねるので、押せない小さな札にする）。 */
+.filmstrip-count {
+  position: absolute;
+  top: 4px;
+  right: 8px;
+  padding: 1px 8px;
+  border-radius: 9px;
+  background: rgba(0, 0, 0, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: var(--fg-0);
+  font-size: 11px;
+  line-height: 16px;
+  pointer-events: none;
+  z-index: 2;
 }
 .filmstrip-frame img {
   display: block;
