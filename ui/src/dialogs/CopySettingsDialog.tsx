@@ -154,6 +154,9 @@ export async function pasteFromClipboard(targets: VariantId[]): Promise<void> {
   const ids = prepared.ids;
   const developing = developStore.get().variantId;
   const includesDeveloping = developing !== null && ids.includes(developing);
+  // 現像中の写真に貼り付けるなら、読み直すまで編集を止める（貼り付ける前の値から作った設定で上書きしないように。
+  // state/develop.ts の pasting）。送信待ちの編集は enqueue が先に送る。
+  if (includesDeveloping) developStore.set({ pasting: true });
   try {
     let report = { count: 0, upgraded: 0, needs_upgrade: 0 };
     let failure: unknown = null;
@@ -174,5 +177,7 @@ export async function pasteFromClipboard(targets: VariantId[]): Promise<void> {
     if (done.warning !== null) actions.notify("warning", done.warning);
   } catch (e) {
     actions.reportError(e, "現像設定を貼り付けられません");
+  } finally {
+    if (includesDeveloping) developStore.set({ pasting: false });
   }
 }

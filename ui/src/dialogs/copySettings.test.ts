@@ -5,8 +5,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 
 import { installBridge } from "../api/bridge";
 import { MockBridge, mockDevelopSettings, mockPasteCommands } from "../api/mock";
-import type { VariantId } from "../api/types";
+import type { DevelopState, VariantId } from "../api/types";
 import { actions, appStore } from "../state/app";
+import { applySettings, developStore } from "../state/develop";
 import { pasteFromClipboard } from "./CopySettingsDialog";
 import { selectAllGroups, toSettingGroups } from "./pasteLogic";
 
@@ -37,6 +38,22 @@ describe("コピーした現像設定の貼り付け", () => {
     await pasteFromClipboard([id(2)]);
     expect(sent).toHaveLength(0);
     expect(appStore.get().dialog).toEqual({ kind: "paste_settings", targets: [2] });
+  });
+
+  it("現像中の写真へ貼り付けている間の編集は受け付けない（貼り付けた値を古い値で上書きしない）", async () => {
+    mockPasteCommands(mock);
+    const before = mockDevelopSettings();
+    developStore.set({ variantId: id(2), state: { settings: before } as unknown as DevelopState, settings: before });
+    const groups = toSettingGroups(selectAllGroups(true));
+    actions.setClipboard({ settings: mockDevelopSettings(), from: id(1), groups });
+    const pasting = pasteFromClipboard([id(2)]);
+    expect(developStore.get().pasting).toBe(true);
+    const edited = { ...before, exposure_ev: 1.5 };
+    expect(applySettings(edited, false)).toBeNull();
+    expect(developStore.get().settings).toBe(before);
+    await pasting;
+    expect(developStore.get().pasting).toBe(false);
+    developStore.set({ variantId: null, state: null, settings: null });
   });
 
   it("貼り付け先がコピー元だけなら何も送らない", async () => {

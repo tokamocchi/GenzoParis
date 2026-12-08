@@ -2140,6 +2140,7 @@ export function DevelopPanel() {
   const settings = useDevelop((s) => s.settings);
   const hasState = useDevelop((s) => s.state !== null);
   const opening = useDevelop((s) => s.opening);
+  const pasting = useDevelop((s) => s.pasting);
   const variantId = useDevelop((s) => s.variantId);
   const openError = useDevelop((s) => (s.state ? null : s.error));
 
@@ -2148,7 +2149,8 @@ export function DevelopPanel() {
 
   const ready = hasState && !!settings && !opening && variantId === current;
   const shown = ready && settings ? settings : PLACEHOLDER;
-  const disabled = !ready;
+  // 設定を貼り付けている間も操作できなくする（state/develop.ts の pasting）。値は貼り付ける前のまま出しておく。
+  const disabled = !ready || pasting;
   return (
     <div className="dp">
       <Section id="develop.histogram" title="ヒストグラム">
@@ -2158,6 +2160,11 @@ export function DevelopPanel() {
       {!ready && (
         <div className="dp-note" style={{ padding: "6px 10px" }}>
           {openError && !opening ? `開けません: ${openError.message}` : "写真を開いています…"}
+        </div>
+      )}
+      {ready && pasting && (
+        <div className="dp-note" style={{ padding: "6px 10px" }}>
+          現像設定を貼り付けています…
         </div>
       )}
       <ProfileSection settings={shown} disabled={disabled} />
