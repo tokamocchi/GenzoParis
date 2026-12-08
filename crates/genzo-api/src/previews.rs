@@ -25,6 +25,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use genzo_catalog::{Catalog, PairClass, pair_class};
@@ -548,7 +549,16 @@ pub(crate) struct RegenJob {
     /// 表示に要る L1 の作成のスレッド（[`Inner`] の `display_previews`）に予約したか（`false` なら P3 の
     /// バックグラウンドのスレッド）。
     display: bool,
+    /// 予約ごとの通し番号（同じ写真の新しい予約と見分ける。[`REGEN_SEQ`]）。
+    seq: u64,
+    /// 作り直しの処理を終えた（`regen_jobs` のロックの中で付ける）。スケジューラがハンドルを終わった状態に
+    /// するのはクロージャが戻った後なので、進み具合の残りの数はこの印で除く（ほぼ同時に終わった 2 つが、
+    /// 互いを実行中と数えて残り 1 のまま止まらないように）。
+    completed: bool,
 }
+
+/// [`RegenJob`] の通し番号。
+static REGEN_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// バックグラウンドの L0 / L1 の作り直しの進み具合（[`Inner`] の `regen_progress`。[`Event::BackgroundProgress`]）。
 #[derive(Default)]
@@ -563,21 +573,11 @@ pub(crate) struct RegenProgress {
 const REGEN_PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 
 /// バックグラウンドの作り直しの残りを数えて、進み具合を送る（`jobs` は `regen_jobs` のロックの中身）。`added` は
-/// 新しく 1 つ並べたか。`finishing` は、いま終わろうとしている（実行中の）作り直しの variant（まだ終わった
-/// ことになっていないので、残りから除く。同じ variant の新しい要求が並んでいれば、そちらは数える）。
-fn report_regen_progress(
-    inner: &Inner,
-    jobs: &HashMap<VariantId, RegenJob>,
-    added: bool,
-    finishing: Option<VariantId>,
-) {
+/// 新しく 1 つ並べたか。処理を終えたもの（`completed`）は、ハンドルがまだ終わった状態でなくても残りから除く。
+fn report_regen_progress(inner: &Inner, jobs: &HashMap<VariantId, RegenJob>, added: bool) {
     let remaining = jobs
-        .iter()
-        .filter(|(id, j)| {
-            !j.display
-                && !j.handle.is_finished()
-                && !(Some(**id) == finishing && j.handle.state() == JobState::Running)
-        })
+        .values()
+        .filter(|j| !j.display && !j.completed && !j.handle.is_finished())
         .count() as u64;
     let mut p = inner.regen_progress.lock();
     if added {
@@ -621,6 +621,7 @@ fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority:
     // 終わったものを除く（予約中・実行中のものだけを残す）。
     jobs.retain(|_, j| !j.handle.is_finished());
     let display = priority <= Priority::P2;
+    let seq = REGEN_SEQ.fetch_add(1, Ordering::Relaxed);
     let scheduler = if display {
         &inner.display_previews
     } else {
@@ -644,17 +645,32 @@ fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority:
                     None,
                 );
             }
-            // バックグラウンドの作り直しが 1 つ済んだ（進み具合を送る。表示に要る L1 は数えない）。
+            // バックグラウンドの作り直しが 1 つ済んだ: 終えた印を付けてから進み具合を送る（表示に要る L1 は
+            // 数えない）。同じ写真の新しい予約に置き換わっていれば、そちらには付けない（通し番号で見分ける）。
             if !display {
-                let jobs = inner.regen_jobs.lock();
-                report_regen_progress(&inner, &jobs, false, Some(variant_id));
+                let mut jobs = inner.regen_jobs.lock();
+                if let Some(j) = jobs.get_mut(&variant_id).filter(|j| j.seq == seq) {
+                    j.completed = true;
+                }
+                report_regen_progress(&inner, &jobs, false);
             }
             Ok(())
         });
-    // 同じ写真のバックグラウンドの作り直しがすでに並んでいれば、置き換えなので数を増やさない。
-    let added = !display && !jobs.get(&variant_id).is_some_and(|j| !j.display);
-    jobs.insert(variant_id, RegenJob { handle, display });
-    report_regen_progress(inner, &jobs, added, None);
+    // 同じ写真のバックグラウンドの作り直しがまだ済まずに並んでいれば、置き換えなので数を増やさない。
+    let added = !display
+        && !jobs
+            .get(&variant_id)
+            .is_some_and(|j| !j.display && !j.completed);
+    jobs.insert(
+        variant_id,
+        RegenJob {
+            handle,
+            display,
+            seq,
+            completed: false,
+        },
+    );
+    report_regen_progress(inner, &jobs, added);
 }
 
 /// `variant_id` の L0 / L1 の作り直しが、予約中か実行中か。予約中なら優先度を `priority` まで上げる
