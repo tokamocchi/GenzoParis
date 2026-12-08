@@ -20,7 +20,7 @@
 //   出入りする、を繰り返すため。
 // - スタック（LIB-12）の印（library/StackBadge.tsx。クリックで展開・折りたたみ）を出す。並びはグリッドと同じ
 //   （コアがスタックでまとめた検索結果）。
-// - 左端にフラグでの絞り込みの切り替えを置く（FilmstripFlagFilter。ライブラリの絞り込みと同じ条件）。
+// - 左端にフラグ・カラーラベルでの絞り込みの切り替えを置く（FilmstripFilter。ライブラリの絞り込みと同じ条件）。
 // - 右クリックで現像設定のコピー（写す項目を選ぶダイアログ）・貼り付けのメニューを出す（filmstripMenu）。
 
 import { Icon } from "../components/Icon";
@@ -31,12 +31,12 @@ import type { VariantId, VariantSummary } from "../api/types";
 import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
 import { formatCount } from "../dialogs/dialogFormat";
-import { formatCaptureTime } from "../format";
+import { COLOR_LABEL_NAMES, formatCaptureTime } from "../format";
 import { type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
 import { pasteFromClipboard } from "../dialogs/CopySettingsDialog";
 import { filmstripPasteTargets } from "../dialogs/pasteLogic";
 import { comboLabel } from "../keyboard";
-import { FLAG_TOGGLES, toggleFlag } from "../library/filterLogic";
+import { FLAG_TOGGLES, LABEL_CHOICES, toggleFlag, toggleLabel } from "../library/filterLogic";
 import { FastScrollDetector } from "../library/scrollMapper";
 import { StackBadgeButton } from "../library/StackBadge";
 import { actions, appStore, useApp } from "../state/app";
@@ -208,7 +208,7 @@ export function Filmstrip() {
 
   return (
     <div className="filmstrip">
-      <FilmstripFlagFilter />
+      <FilmstripFilter />
       <div ref={scrollRef} className="filmstrip-scroll" onWheel={onWheel} onContextMenu={onContextMenu}>
         <div className="filmstrip-content" style={{ width: realTotal }}>
           {visible.map((vi) => {
@@ -274,10 +274,48 @@ function filmstripMenu(id: VariantId): MenuEntry[] {
  * 絞り込みの帯と同じ条件（filter.flags）を変える（グリッドも同じ結果になる。Lightroom のフィルムストリップの
  * 絞り込みと同じ）。表示中の写真が外れたら、近い位置の写真に移る（state/app.ts の relocateSelection）。
  */
+function FilmstripFilter() {
+  return (
+    <div className="filmstrip-filter">
+      <FilmstripFlagFilter />
+      <FilmstripLabelFilter />
+    </div>
+  );
+}
+
+/**
+ * カラーラベルでの絞り込み（赤・黄・緑・青・紫・ラベルなし。押したものの「いずれか」）。ライブラリの絞り込みの帯の
+ * ラベルのボタンと同じ条件（filter.color_labels。filterLogic.ts の toggleLabel）を変える。高さに収まるよう 2 列に並べる。
+ */
+function FilmstripLabelFilter() {
+  const labels = useApp((s) => s.filter.color_labels ?? null);
+  return (
+    <div className="filmstrip-filter-labels" role="group" aria-label="カラーラベルで絞り込む（複数押すといずれか）">
+      {LABEL_CHOICES.map((l) => {
+        const on = labels?.includes(l) ?? false;
+        const name = l ? `ラベル: ${COLOR_LABEL_NAMES[l]}` : "ラベルなし";
+        return (
+          <button
+            key={l ?? "none"}
+            type="button"
+            className={`filmstrip-label-btn${on ? " on" : ""}`}
+            aria-pressed={on}
+            aria-label={`${name}で絞り込む`}
+            title={`${name}だけを表示（押し直すと解除。複数押すといずれか。ライブラリの絞り込みと共通）`}
+            onClick={() => actions.setFilter({ color_labels: toggleLabel(labels, l) })}
+          >
+            <span className={`label-dot ${l ?? "none"}`} />
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 function FilmstripFlagFilter() {
   const flags = useApp((s) => s.filter.flags ?? null);
   return (
-    <div className="filmstrip-filter" role="group" aria-label="フラグで絞り込む（複数押すといずれか）">
+    <div className="filmstrip-filter-flags" role="group" aria-label="フラグで絞り込む（複数押すといずれか）">
       {FLAG_TOGGLES.map(({ flag, label }) => {
         const on = flags?.includes(flag) ?? false;
         return (

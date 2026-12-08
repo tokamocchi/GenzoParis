@@ -487,15 +487,52 @@
   border-top: 1px solid var(--line);
   overflow: hidden;
 }
-/* フラグでの絞り込み（左端の縦の切り替え。Filmstrip.tsx の FilmstripFlagFilter）。 */
+/* フラグ・カラーラベルでの絞り込み（左端の切り替え。Filmstrip.tsx の FilmstripFilter）。 */
 .filmstrip-filter {
   flex: none;
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 3px;
-  padding: 0 3px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 4px 0 3px;
   border-right: 1px solid var(--line);
+}
+.filmstrip-filter-flags {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+/* カラーラベル（6 つを 2 列 × 3 段。高さ 96 px に収める）。 */
+.filmstrip-filter-labels {
+  display: grid;
+  grid-template-columns: repeat(2, 20px);
+  gap: 3px 2px;
+}
+.filmstrip-label-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+}
+.filmstrip-label-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+.filmstrip-label-btn.on {
+  box-shadow: inset 0 0 0 1.5px var(--fg-0);
+}
+.filmstrip-label-btn .label-dot {
+  width: 10px;
+  height: 10px;
+}
+/* 「ラベルなし」は線だけの丸（library.css の .label-dot.none と同じ。ライブラリの CSS がなくても出るように）。 */
+.filmstrip-label-btn .label-dot.none {
+  background: transparent;
+  box-shadow: inset 0 0 0 1.5px var(--fg-3);
 }
 .filmstrip-filter-btn {
   display: inline-flex;
