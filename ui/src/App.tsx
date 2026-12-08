@@ -23,6 +23,7 @@ import { DevelopPanel } from "./develop/DevelopPanel";
 import { DevelopView } from "./develop/DevelopView";
 import { CatalogErrorScreen } from "./dialogs/CatalogErrorScreen";
 import { quitOnRequest } from "./dialogs/catalogActions";
+import { pasteFromClipboard } from "./dialogs/CopySettingsDialog";
 import { Dialogs } from "./dialogs/Dialogs";
 import { exportWithPrevious } from "./dialogs/exportRun";
 import { uiErrorText } from "./dialogs/logsLogic";
@@ -228,13 +229,13 @@ function useGlobalHotkeys(enabled: boolean) {
         await actions.copySettingsOf(id, d.variantId === id ? d.settings : null);
       },
       // 貼り付けは、ルーペ・現像でもフィルムストリップで選んだ写真を含める（state/app.ts の pasteTargets）。
+      // コピーのダイアログで項目を選んでコピーしていれば、ダイアログを出さずに写す（dialogs/CopySettingsDialog.tsx）。
       "mod+shift+v": () => {
-        const targets = actions.pasteTargets();
         if (!appStore.get().clipboard) {
           actions.notify("info", "先に現像設定をコピーしてください（Ctrl / ⌘ + Shift + C）");
           return;
         }
-        if (targets.length > 0) actions.openDialog({ kind: "paste_settings", targets });
+        void pasteFromClipboard(actions.pasteTargets());
       },
       // 現像の画面では現像の Undo / Redo、ほかの画面では選別の印（評価・フラグ・カラーラベル）の取り消し・やり直し。
       "mod+z": () => {

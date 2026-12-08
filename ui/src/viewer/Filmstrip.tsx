@@ -21,6 +21,7 @@
 // - スタック（LIB-12）の印（library/StackBadge.tsx。クリックで展開・折りたたみ）を出す。並びはグリッドと同じ
 //   （コアがスタックでまとめた検索結果）。
 // - 左端にフラグでの絞り込みの切り替えを置く（FilmstripFlagFilter。ライブラリの絞り込みと同じ条件）。
+// - 右クリックで現像設定のコピー（写す項目を選ぶダイアログ）・貼り付けのメニューを出す（filmstripMenu）。
 
 import { Icon } from "../components/Icon";
 import { elementScroll, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
@@ -31,10 +32,14 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
 import { formatCount } from "../dialogs/dialogFormat";
 import { formatCaptureTime } from "../format";
+import { type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
+import { pasteFromClipboard } from "../dialogs/CopySettingsDialog";
+import { filmstripPasteTargets } from "../dialogs/pasteLogic";
+import { comboLabel } from "../keyboard";
 import { FLAG_TOGGLES, toggleFlag } from "../library/filterLogic";
 import { FastScrollDetector } from "../library/scrollMapper";
 import { StackBadgeButton } from "../library/StackBadge";
-import { actions, useApp } from "../state/app";
+import { actions, appStore, useApp } from "../state/app";
 import { searchCache, thumbRevs, useSearchVersion } from "../state/search";
 import {
   MAX_FILMSTRIP_SCROLL_PX,
@@ -192,10 +197,19 @@ export function Filmstrip() {
   }, [viewStart, viewEnd]);
   useEffect(() => () => searchCache.clearView("filmstrip"), []);
 
+  // 右クリックのメニュー（現像設定のコピー・貼り付け。表示中の写真・選択は変えない）。
+  const [menu, setMenu] = useState<{ at: MenuAt; id: VariantId } | null>(null);
+  const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
+    const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-variant-id]");
+    if (!cell) return;
+    e.preventDefault();
+    setMenu({ at: { x: e.clientX, y: e.clientY }, id: Number(cell.dataset.variantId) as VariantId });
+  };
+
   return (
     <div className="filmstrip">
       <FilmstripFlagFilter />
-      <div ref={scrollRef} className="filmstrip-scroll" onWheel={onWheel}>
+      <div ref={scrollRef} className="filmstrip-scroll" onWheel={onWheel} onContextMenu={onContextMenu}>
         <div className="filmstrip-content" style={{ width: realTotal }}>
           {visible.map((vi) => {
             const item = filmstripItem(vi.index, fast);
@@ -217,8 +231,42 @@ export function Filmstrip() {
       </div>
       {count === 0 && <div className="filmstrip-empty">表示する写真・動画がありません</div>}
       {ids.length > 1 && <div className="filmstrip-count">{formatCount(ids.length)} 枚を選択中</div>}
+      {menu && (
+        <PopupMenu
+          at={menu.at}
+          items={filmstripMenu(menu.id)}
+          onClose={() => setMenu(null)}
+          label="写真の操作"
+        />
+      )}
     </div>
   );
+}
+
+/**
+ * フィルムストリップの右クリックのメニュー: 右クリックした写真 `id` の現像設定を、写す項目を選んでコピーする
+ * （dialogs/CopySettingsDialog.tsx）。貼り付けは、右クリックした写真が選択に含まれていれば選択のすべて、
+ * なければその 1 枚へ（pasteLogic.ts の filmstripPasteTargets）。
+ */
+function filmstripMenu(id: VariantId): MenuEntry[] {
+  const { clipboard, selection } = appStore.get();
+  const item = searchCache.getLoadedById(id);
+  const targets = filmstripPasteTargets(id, selection, actions.pasteTargets());
+  const n = targets.length > 1 ? `（${formatCount(targets.length)} 枚）` : "";
+  return [
+    {
+      label: "現像設定をコピー…",
+      disabled: item?.kind === "video",
+      onSelect: () => actions.openDialog({ kind: "copy_settings", variantId: id }),
+    },
+    {
+      // 項目を選んでコピーしていればそのまま写す。なければ貼り付けのダイアログで選ぶ（「…」を付ける）。
+      label: `現像設定を貼り付け${clipboard && !clipboard.groups ? "…" : ""}${n}`,
+      hint: comboLabel("mod+shift+v"),
+      disabled: !clipboard,
+      onSelect: () => void pasteFromClipboard(targets),
+    },
+  ];
 }
 
 /**
@@ -316,6 +364,7 @@ export const FilmstripCell = memo(function FilmstripCell(props: {
       className={cls}
       style={{ transform: `translateX(${props.left}px)`, width: props.size, height: props.size }}
       onClick={onClick}
+      data-variant-id={v?.variant_id}
       title={v ? filmstripTitle(v) : undefined}
     >
       <div className="filmstrip-frame">

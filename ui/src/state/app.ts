@@ -20,6 +20,7 @@ import type {
   CrashReportSummary,
   DeleteKind,
   DevelopSettings,
+  SettingGroups,
   ErrorInfo,
   Flag,
   FolderId,
@@ -72,6 +73,8 @@ export type DialogState =
   | { kind: "composite"; variantIds: VariantId[]; mode: CompositeMode }
   | { kind: "delete"; deleteKind: DeleteKind; variantIds: VariantId[] }
   | { kind: "paste_settings"; targets: VariantId[] }
+  // 写す項目を選んで現像設定をコピーする（フィルムストリップの右クリック。DEV-30）。
+  | { kind: "copy_settings"; variantId: VariantId }
   // 処理バージョンをまとめて最新に更新する（DATA-09。写真の右クリックのメニュー）。
   | { kind: "upgrade_process"; targets: VariantId[] }
   // 選んだ写真の現像設定をまとめて初期化する（写真の右クリックのメニュー）。
@@ -217,8 +220,12 @@ export interface AppState {
   thumbRevs: Readonly<Record<VariantId, string | undefined>>;
   /** サムネイルの新しい rev の変化の通し番号（まとめて知らせるたびに増える。Grid・Filmstrip が描き直す）。 */
   thumbRevsVersion: number;
-  /** 現像設定のコピー（DEV-30）。 */
-  clipboard: { settings: DevelopSettings; from: VariantId } | null;
+  /**
+   * 現像設定のコピー（DEV-30）。`groups` はコピーのダイアログ（フィルムストリップの右クリックの「現像設定を
+   * コピー…」）で選んだ写す項目で、あれば貼り付けでダイアログを出さずにその項目を写す（Lightroom と同じ）。
+   * ショートカット・現像の画面の「設定をコピー」では入れない（貼り付けのダイアログで選ぶ）。
+   */
+  clipboard: { settings: DevelopSettings; from: VariantId; groups?: SettingGroups } | null;
   /** フォルダの一覧を読み直す合図（取り込み・削除の後に増える）。 */
   foldersVersion: number;
   /** variant の詳細を読み直す合図（評価・キャプション・現像設定の変更）。 */

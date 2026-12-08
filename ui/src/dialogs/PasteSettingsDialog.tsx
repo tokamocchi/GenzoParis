@@ -12,7 +12,7 @@ import * as core from "../api/core";
 import { toApiError } from "../api/errors";
 import type { ErrorInfo, VariantId } from "../api/types";
 import { Dialog } from "../components/Dialog";
-import { actions, useApp } from "../state/app";
+import { actions, appStore, useApp } from "../state/app";
 import { developStore, enqueue, reloadState } from "../state/develop";
 import { formatCount } from "./dialogFormat";
 import { loadedSummaries } from "./loadedItems";
@@ -36,14 +36,17 @@ import { loadStored, saveStored } from "./storage";
 const STORE_KEY = "paste.groups";
 
 /** 種類・名前の分かる写真（選んだ写真の概要、読み込み済みの検索結果の順）。 */
-function* knownSummaries(): Generator<LoadedItem> {
+export function* knownSummaries(): Generator<LoadedItem> {
   yield* actions.selectedSummaries();
   yield* loadedSummaries();
 }
 
 export function PasteSettingsDialog(props: { targets: VariantId[] }) {
   const clipboard = useApp((s) => s.clipboard);
-  const [sel, setSel] = useState<PasteSelection>(() => restorePasteSelection(loadStored(STORE_KEY)));
+  // コピーのダイアログで項目を選んでコピーしていれば、その項目から始める。
+  const [sel, setSel] = useState<PasteSelection>(() =>
+    restorePasteSelection(appStore.get().clipboard?.groups ?? loadStored(STORE_KEY)),
+  );
   // 処理バージョンを上げるか（DATA-09 の明示的な更新。既定はオフで、保存しない）。
   const [upgrade, setUpgrade] = useState(false);
   const [busy, setBusy] = useState(false);
