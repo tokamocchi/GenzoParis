@@ -738,6 +738,25 @@ fn export_photo(run: &mut ExportRun<'_>, variant_id: VariantId) -> Result<Export
             let g = c.asset_location(f.asset_id)?;
             Ok((f, d, t, m, k, g))
         })?;
+    // 名前は書き出す前に決めてある（[`plan_names`]）。決めた後に増えた写真などは、元のファイルの名前にする。
+    let planned = match run.names.get(&variant_id) {
+        Some(n) => n.clone(),
+        None => PlannedName::flat(output_name(
+            &file.name,
+            (!file.is_master)
+                .then_some(file.variant_name.as_deref())
+                .flatten(),
+            settings.format.extension(),
+        )),
+    };
+    let desired = prepare_dir(run, &planned.subfolder)?.join(&planned.name);
+    // スキップの設定で同じ名前のファイルが既にあれば、読み込み・現像の前に飛ばす（現像しても捨てるだけなので）。
+    // この後・書く前にできたファイルは、書くときの確かめ（genzo_media の write_atomically）が飛ばす。
+    if settings.on_conflict == ConflictPolicy::Skip
+        && let Destination::Skip { existing } = resolve_destination(&desired, ConflictPolicy::Skip)?
+    {
+        return Ok(skipped_existing(existing));
+    }
     let loaded = load_source(inner, &file, Lane::Batch, ctx.token())?;
     // 保存された設定の外部データ（render_deps）を、実際に使う値に置き換えて描き、使った値を結果に記録する
     // （`deps` の doc）。保存された値と違えば警告する。
@@ -794,18 +813,6 @@ fn export_photo(run: &mut ExportRun<'_>, variant_id: VariantId) -> Result<Export
     if let Some(g) = assigned_gps {
         exif = exif.with_gps(g);
     }
-    // 名前は書き出す前に決めてある（[`plan_names`]）。決めた後に増えた写真などは、元のファイルの名前にする。
-    let planned = match run.names.get(&variant_id) {
-        Some(n) => n.clone(),
-        None => PlannedName::flat(output_name(
-            &file.name,
-            (!file.is_master)
-                .then_some(file.variant_name.as_deref())
-                .flatten(),
-            settings.format.extension(),
-        )),
-    };
-    let desired = prepare_dir(run, &planned.subfolder)?.join(&planned.name);
     // 同じ書き出しの中で書いたファイルは上書きしない（同じ名前の写真が別のフォルダにある場合など）。
     let mut effective = settings.clone();
     effective.on_conflict = conflict_policy_for(settings, &run.written, &planned);
@@ -827,10 +834,15 @@ fn export_photo(run: &mut ExportRun<'_>, variant_id: VariantId) -> Result<Export
                     .then(|| Box::new(render_deps)),
             })
         }
-        WriteOutcome::Skipped { existing } => Ok(ExportOutcome::Skipped {
-            reason: "同じ名前のファイルがあるため、書き出しませんでした".to_owned(),
-            existing: Some(existing),
-        }),
+        WriteOutcome::Skipped { existing } => Ok(skipped_existing(existing)),
+    }
+}
+
+/// 同じ名前のファイルがあるため飛ばした結果（スキップの設定）。
+fn skipped_existing(existing: PathBuf) -> ExportOutcome {
+    ExportOutcome::Skipped {
+        reason: "同じ名前のファイルがあるため、書き出しませんでした".to_owned(),
+        existing: Some(existing),
     }
 }
 
@@ -933,12 +945,7 @@ fn copy_video(run: &mut ExportRun<'_>, file: &VariantFile) -> Result<ExportOutco
     let mut attempt = 0;
     let (target, info) = loop {
         let target = match resolve_destination(&desired, policy)? {
-            Destination::Skip { existing } => {
-                return Ok(ExportOutcome::Skipped {
-                    reason: "同じ名前のファイルがあるため、書き出しませんでした".to_owned(),
-                    existing: Some(existing),
-                });
-            }
+            Destination::Skip { existing } => return Ok(skipped_existing(existing)),
             Destination::Write { path, .. } => path,
         };
         run.protected.check(&target)?;
