@@ -3189,6 +3189,15 @@ export type CoreEvent =
       item?: string | null;
     }
   | {
+      /**
+       * 写真ごとのサムネイル・プレビューの作り直し（ジョブではないので job_progress は出ない）の進み具合。この並びが
+       * 始まってからの済んだ数・全体の数。残りがなくなると done === total で届く。
+       */
+      type: "background_progress";
+      done: number;
+      total: number;
+    }
+  | {
       type: "job_finished";
       job_id: number;
       kind: JobKind;

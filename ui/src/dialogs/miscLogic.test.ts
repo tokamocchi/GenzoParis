@@ -28,9 +28,12 @@ import {
   describePasteReport,
   describeDevelopReset,
   describeProcessUpgrade,
+  filmstripPasteTargets,
   preparePasteTargets,
   processUpgradeOption,
   restorePasteSelection,
+  selectAllGroups,
+  selectedCount,
   toSettingGroups,
 } from "./pasteLogic";
 import { SHORTCUT_GROUPS } from "./shortcutsData";
@@ -195,6 +198,19 @@ describe("一括適用", () => {
     // 最後の対象（1099）を見つけたところでやめる。
     expect(visited).toBe(1100);
     expect(collectLoaded(new Set(), items()).size).toBe(0);
+  });
+
+  it("コピーのダイアログ: すべて選ぶ・外す、選んだ数", () => {
+    expect(selectedCount(selectAllGroups(true))).toBe(13);
+    expect(anySelected(selectAllGroups(false))).toBe(false);
+    expect(selectedCount(DEFAULT_PASTE_SELECTION)).toBe(9);
+  });
+
+  it("フィルムストリップの右クリックの貼り付け先: 選択に含まれていれば選択のすべて、なければその 1 枚", () => {
+    const sel = { current: 5, ids: [5, 6, 7] };
+    expect(filmstripPasteTargets(6, sel, [5, 6, 7])).toEqual([5, 6, 7]);
+    expect(filmstripPasteTargets(5, { current: 5, ids: [] }, [5])).toEqual([5]);
+    expect(filmstripPasteTargets(9, sel, [5, 6, 7])).toEqual([9]);
   });
 
   it("処理バージョン: 貼り付け元が版 2 以上のときだけ「古い写真は更新する」を出す", () => {

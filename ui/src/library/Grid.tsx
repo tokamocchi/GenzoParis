@@ -43,12 +43,13 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
 import { MENU_SEPARATOR, type MenuAt, type MenuEntry, MenuButton, PopupMenu } from "../components/Menu";
 import { formatCaptureTime, formatDuration } from "../format";
-import { comboLabel, useHotkeys } from "../keyboard";
+import { useHotkeys } from "../keyboard";
 import { actions, appStore, type Selection, useApp } from "../state/app";
 import { dropPhotos } from "../state/organize";
 import { requestLoupeZoom } from "../viewer/zoomRequest";
 import { searchCache, thumbRevs, useSearchVersion } from "../state/search";
-import { addTargetsToStack, runPhotoMenu, setAllStacksCollapsed } from "../state/stacks";
+import { addTargetsToStack, setAllStacksCollapsed } from "../state/stacks";
+import { photoMenuItems } from "./photoMenu";
 import {
   loadTimeline,
   setTimelineEnabled,
@@ -90,7 +91,6 @@ import { loadNumber, save } from "./prefs";
 import { ScrollMapper } from "./scrollMapper";
 import { useVideoScrub } from "./useVideoScrub";
 import { StackBadgeButton } from "./StackBadge";
-import { PHOTO_MENU_SEPARATOR, type PhotoMenuEntry, photoMenuTree } from "./stackLogic";
 import {
   dayHeaderText,
   eventHeaderText,
@@ -457,28 +457,7 @@ export function Grid() {
       setMenuAt(at);
     })();
   };
-  const menuItems = (): MenuEntry[] => {
-    const cur = appStore.get().selection.current;
-    const item = cur === null ? undefined : searchCache.getLoadedById(cur);
-    const { filter, sort } = appStore.get();
-    const collectionOrder = (filter.collection_id ?? null) !== null && sort.key === "collection_order";
-    const toItem = (m: PhotoMenuEntry | typeof PHOTO_MENU_SEPARATOR) =>
-      m === PHOTO_MENU_SEPARATOR
-        ? MENU_SEPARATOR
-        : {
-            label: m.label,
-            hint: m.keys ? comboLabel(m.keys) : undefined,
-            disabled: !m.enabled,
-            danger: m.danger,
-            onSelect: () => void runPhotoMenu(m.action),
-          };
-    // 項目が多いので、種類ごとのサブメニューにまとめて出す（stackLogic の photoMenuTree）。
-    return photoMenuTree(actions.targets().length, item, collectionOrder).map((m) =>
-      m !== PHOTO_MENU_SEPARATOR && "group" in m
-        ? { label: m.group, items: m.entries.map(toItem), disabled: !m.enabled }
-        : toItem(m),
-    );
-  };
+  const menuItems = (): MenuEntry[] => photoMenuItems();
 
   const changeCellSize = (v: number) => {
     setCellSize(v);

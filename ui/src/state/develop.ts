@@ -39,6 +39,12 @@ export interface DevelopStoreState {
   /** 画面の設定（送信前の値を含む最新の値）。 */
   settings: DevelopSettings | null;
   opening: boolean;
+  /**
+   * 現像中の写真へ、ダイアログを出さずに設定を貼り付けている間（dialogs/CopySettingsDialog.tsx の pasteFromClipboard）。
+   * この間の編集は受け付けない（applySettings）。画面の設定は貼り付ける前の値のままなので、その値から作った設定を
+   * 貼り付けの後に送ると、貼り付けた値を上書きしてしまうため（貼り付けのダイアログは開いている間ほかの操作を止める）。
+   */
+  pasting: boolean;
   error: ErrorInfo | null;
   /** 最新のプレビュー。 */
   frame: Frame<FrameInfo> | null;
@@ -72,6 +78,7 @@ export const developStore = createStore<DevelopStoreState>({
   state: null,
   settings: null,
   opening: false,
+  pasting: false,
   error: null,
   frame: null,
   historyVersion: 0,
@@ -253,7 +260,8 @@ async function runOp(op: Op): Promise<void> {
  */
 export function applySettings(settings: DevelopSettings, dragging: boolean): number | null {
   const s = developStore.get();
-  if (!s.state) return null;
+  // 貼り付けている間の編集は捨てる（DevelopStoreState の pasting。パネルも操作できなくしている）。
+  if (!s.state || s.pasting) return null;
   developStore.set({ settings });
   applySeq += 1;
   pending = { kind: "settings", settings, dragging, seq: applySeq };

@@ -9,6 +9,7 @@ import { AutoToneDialog } from "./AutoToneDialog";
 import { CaptureTimeDialog } from "./CaptureTimeDialog";
 import { CloseFailedDialog } from "./CloseFailedDialog";
 import { CompositeDialog } from "./CompositeDialog";
+import { CopySettingsDialog } from "./CopySettingsDialog";
 import { CrashReportsDialog } from "./CrashReportsDialog";
 import { CullingDialog } from "./CullingDialog";
 import { DeleteDialog } from "./DeleteDialog";
@@ -132,6 +133,9 @@ export function Dialogs() {
       break;
     case "paste_settings":
       body = <PasteSettingsDialog targets={dialog.targets} />;
+      break;
+    case "copy_settings":
+      body = <CopySettingsDialog variantId={dialog.variantId} />;
       break;
     case "upgrade_process":
       body = <UpgradeProcessDialog targets={dialog.targets} />;

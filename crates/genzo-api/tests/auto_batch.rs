@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{Env, all_items, by_name, import, make_video, wait_ok, write_jpeg};
+use common::{Env, all_items, by_name, drain, import, make_video, wait_ok, write_jpeg};
 use genzo_api::{
-    ApiError, AutoToneBatchReport, DevelopSettings, HISTORY_LABEL_AUTO_TONE, JobResult,
+    ApiError, AutoToneBatchReport, DevelopSettings, Event, HISTORY_LABEL_AUTO_TONE, JobResult,
     MAX_AUTO_TONE_VARIANTS, VariantId,
 };
 
@@ -98,6 +98,87 @@ fn batch_applies_the_same_values_as_the_single_photo_command() {
             s
         },
         "自動補正の前の値に戻っている"
+    );
+    core.close().unwrap();
+}
+
+/// 進捗には、いま処理している写真のファイルの名前を添える（指定の順。済んだ後も名前を残す）。
+#[test]
+fn batch_progress_names_the_photo_being_processed() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("A.jpg"), (96, 64), 8, None);
+    write_jpeg(&env.photos.join("B.jpg"), (96, 64), 200, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let items = all_items(&core);
+    let a = by_name(&items, "A.jpg").variant_id;
+    let b = by_name(&items, "B.jpg").variant_id;
+
+    let events = core.subscribe();
+    let job = core.auto_tone_variants(&[b, a]).unwrap();
+    wait_ok(&core, job);
+    let progress: Vec<(Option<String>, u64, u64)> = drain(&events)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::JobProgress {
+                job_id,
+                item,
+                done,
+                total,
+                ..
+            } if job_id == job => Some((item, done, total)),
+            _ => None,
+        })
+        .collect();
+    let b_name = Some("B.jpg".to_owned());
+    let a_name = Some("A.jpg".to_owned());
+    assert_eq!(
+        progress,
+        vec![
+            (None, 0, 2),
+            (b_name.clone(), 0, 2),
+            (b_name, 1, 2),
+            (a_name.clone(), 1, 2),
+            (a_name, 2, 2),
+        ]
+    );
+    core.close().unwrap();
+}
+
+/// 保存した写真のサムネイル・プレビューの作り直し（ジョブではない）の進み具合を、BackgroundProgress で知らせる。
+/// 最後は済んだ数と全体の数がそろい、済んだ数は増えるだけ。
+#[test]
+fn batch_reports_background_regeneration_progress() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("A.jpg"), (96, 64), 8, None);
+    write_jpeg(&env.photos.join("B.jpg"), (96, 64), 200, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let ids: Vec<VariantId> = all_items(&core).iter().map(|i| i.variant_id).collect();
+
+    let events = core.subscribe();
+    let report = run(&core, &ids);
+    assert!(report.applied >= 1, "{report:?}");
+    // 作り直しが済むまで待つ（最後の知らせは done == total）。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut seen: Vec<(u64, u64)> = Vec::new();
+    while std::time::Instant::now() < deadline {
+        seen.extend(drain(&events).into_iter().filter_map(|e| match e {
+            Event::BackgroundProgress { done, total } => Some((done, total)),
+            _ => None,
+        }));
+        if seen.last().is_some_and(|(d, t)| d == t) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (done, total) = *seen.last().expect("作り直しの進み具合が届く");
+    assert_eq!(done, total, "{seen:?}");
+    assert!(total >= report.applied, "保存した写真の数以上: {seen:?}");
+    assert!(
+        seen.windows(2)
+            .all(|w| w[0].0 <= w[1].0 || w[0].0 == w[0].1),
+        "{seen:?}"
     );
     core.close().unwrap();
 }

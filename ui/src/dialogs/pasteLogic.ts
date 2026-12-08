@@ -102,6 +102,31 @@ export function anySelected(sel: PasteSelection): boolean {
   return PASTE_GROUP_ITEMS.some(({ key }) => sel[key]);
 }
 
+/** 選んだ項目の数（コピーの知らせに出す）。 */
+export function selectedCount(sel: PasteSelection): number {
+  return PASTE_GROUP_ITEMS.filter(({ key }) => sel[key]).length;
+}
+
+/** すべての項目を選ぶ・外す（コピーのダイアログの「すべて選ぶ」「すべて外す」）。 */
+export function selectAllGroups(on: boolean): PasteSelection {
+  const out = { ...DEFAULT_PASTE_SELECTION };
+  for (const { key } of PASTE_GROUP_ITEMS) out[key] = on;
+  return out;
+}
+
+/**
+ * フィルムストリップで右クリックした写真 `clicked` への貼り付けの対象。右クリックした写真が選択（表示中の写真か、
+ * 選んだ写真）に含まれていれば、選択のすべて（`selectionTargets`。state/app.ts の pasteTargets）、含まれて
+ * いなければその 1 枚だけ（表示中の写真・選択は変えない。Lightroom と同じ）。
+ */
+export function filmstripPasteTargets(
+  clicked: VariantId,
+  selection: { current: VariantId | null; ids: readonly VariantId[] },
+  selectionTargets: VariantId[],
+): VariantId[] {
+  return clicked === selection.current || selection.ids.includes(clicked) ? selectionTargets : [clicked];
+}
+
 /** 貼り付け先・コピー元を調べるのに使う、読み込み済みの項目の一部。 */
 export type LoadedItem = Pick<VariantSummary, "variant_id" | "kind" | "file_name">;
 

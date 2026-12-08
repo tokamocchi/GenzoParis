@@ -13,6 +13,7 @@
 //! - 現像中の写真が含まれていれば、展開済みの入力と今の設定（保存待ちの変更を含む）から求め、保存した設定で
 //!   描き直す（`develop` の `apply_to_variants_in`）。
 //! - 保存した写真のサムネイル・プレビューは、設定の保存と同じ経路で作り直しが予約される。
+//! - 進捗には、いま処理している写真のファイルの名前を添える（`JobProgress` の `item`。取り込みと同じ）。
 
 use std::sync::Arc;
 
@@ -39,13 +40,16 @@ enum Outcome {
     Skipped,
 }
 
-/// 1 枚の自動補正の値を求める（保存はしない）。動画なら `None`。
+/// 1 枚の自動補正の値を求める（保存はしない）。動画なら `None`。ファイルの名前が分かったら `on_file` に渡す
+/// （進捗に出す）。
 fn pick_one(
     inner: &Arc<Inner>,
     variant_id: VariantId,
     ctx: &JobCtx<'_>,
+    on_file: &mut dyn FnMut(&str),
 ) -> Result<Option<AutoTone>, ApiError> {
     let file = inner.with_catalog_api(|c| variant_file(c, variant_id))?;
+    on_file(&file.name);
     if file.kind == AssetKind::Video {
         return Ok(None);
     }
@@ -88,8 +92,9 @@ fn apply_one(
     inner: &Arc<Inner>,
     variant_id: VariantId,
     ctx: &JobCtx<'_>,
+    on_file: &mut dyn FnMut(&str),
 ) -> Result<Outcome, ApiError> {
-    let Some(auto) = pick_one(inner, variant_id, ctx)? else {
+    let Some(auto) = pick_one(inner, variant_id, ctx, on_file)? else {
         return Ok(Outcome::Skipped);
     };
     let saved = apply_to_variants_in(inner, &[variant_id], true, |_, current| {
@@ -113,7 +118,14 @@ fn run(ctx: &JobCtx<'_>, variant_ids: &[VariantId]) -> Result<AutoToneBatchRepor
             report.cancelled = true;
             break;
         }
-        match apply_one(ctx.inner, v, ctx) {
+        // いま処理している写真のファイルの名前を、進捗に添えて知らせる（上の帯に出る）。済んだ後も次の写真まで残す。
+        let done = i as u64;
+        let mut current: Option<String> = None;
+        let outcome = apply_one(ctx.inner, v, ctx, &mut |name| {
+            ctx.progress_item(None, Some(name), done, total);
+            current = Some(name.to_owned());
+        });
+        match outcome {
             Ok(Outcome::Applied) => report.applied += 1,
             Ok(Outcome::Unchanged) => report.unchanged += 1,
             Ok(Outcome::Skipped) => report.skipped += 1,
@@ -128,7 +140,7 @@ fn run(ctx: &JobCtx<'_>, variant_ids: &[VariantId]) -> Result<AutoToneBatchRepor
                 reason: e.to_string(),
             }),
         }
-        ctx.progress(i as u64 + 1, total);
+        ctx.progress_item(None, current.as_deref(), done + 1, total);
     }
     Ok(report)
 }

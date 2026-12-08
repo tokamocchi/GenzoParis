@@ -9,6 +9,7 @@ import {
   ensureDbExtension,
   formatJobAmount,
   formatJobProgress,
+  formatBackgroundProgress,
   formatLocalDateTime,
   groupErrors,
   groupReasons,
@@ -67,6 +68,8 @@ describe("パス", () => {
 describe("ジョブ", () => {
   it("進み具合の表示", () => {
     expect(formatJobProgress({ kind: "import", done: 120, total: 500 })).toBe("取り込み 120/500");
+    expect(formatBackgroundProgress({ done: 1200, total: 1500 })).toBe("サムネイル・プレビューの作り直し 1,200/1,500");
+    expect(formatBackgroundProgress({ done: 9, total: 5 })).toBe("サムネイル・プレビューの作り直し 5/5");
     expect(formatJobProgress({ kind: "export", done: 0, total: 0 })).toBe("書き出し…");
     expect(formatJobProgress({ kind: "import", done: 1500, total: 12000 })).toBe("取り込み 1,500/12,000");
     expect(formatJobProgress({ kind: "collect_garbage", done: 5, total: 3 })).toBe("キャッシュの整理 3/3");

@@ -20,6 +20,7 @@ import type {
   CrashReportSummary,
   DeleteKind,
   DevelopSettings,
+  SettingGroups,
   ErrorInfo,
   Flag,
   FolderId,
@@ -72,6 +73,8 @@ export type DialogState =
   | { kind: "composite"; variantIds: VariantId[]; mode: CompositeMode }
   | { kind: "delete"; deleteKind: DeleteKind; variantIds: VariantId[] }
   | { kind: "paste_settings"; targets: VariantId[] }
+  // 写す項目を選んで現像設定をコピーする（フィルムストリップの右クリック。DEV-30）。
+  | { kind: "copy_settings"; variantId: VariantId }
   // 処理バージョンをまとめて最新に更新する（DATA-09。写真の右クリックのメニュー）。
   | { kind: "upgrade_process"; targets: VariantId[] }
   // 選んだ写真の現像設定をまとめて初期化する（写真の右クリックのメニュー）。
@@ -210,6 +213,11 @@ export interface AppState {
   toasts: Toast[];
   jobs: Record<number, JobView>;
   /**
+   * 写真ごとのサムネイル・プレビューの作り直し（ジョブではない。background_progress のイベント）の進み具合。
+   * 並んでいるものがなければ null。上の帯とジョブの一覧に出す（dialogs/JobsIndicator.tsx）。
+   */
+  background: { done: number; total: number } | null;
+  /**
    * サムネイルの新しい rev（thumbnail_updated のイベント）を id で引く、読み取り専用の見え方。中身は
    * state/search.ts の thumbRevs（Map）で、受け取るたびに複製しない（50 万件の取り込みで件数の 2 乗の手間に
    * しないため）。ルーペ（viewer/Loupe.tsx）が `s.thumbRevs[id]` で読む。
@@ -217,8 +225,12 @@ export interface AppState {
   thumbRevs: Readonly<Record<VariantId, string | undefined>>;
   /** サムネイルの新しい rev の変化の通し番号（まとめて知らせるたびに増える。Grid・Filmstrip が描き直す）。 */
   thumbRevsVersion: number;
-  /** 現像設定のコピー（DEV-30）。 */
-  clipboard: { settings: DevelopSettings; from: VariantId } | null;
+  /**
+   * 現像設定のコピー（DEV-30）。`groups` はコピーのダイアログ（フィルムストリップの右クリックの「現像設定を
+   * コピー…」）で選んだ写す項目で、あれば貼り付けでダイアログを出さずにその項目を写す（Lightroom と同じ）。
+   * ショートカット・現像の画面の「設定をコピー」では入れない（貼り付けのダイアログで選ぶ）。
+   */
+  clipboard: { settings: DevelopSettings; from: VariantId; groups?: SettingGroups } | null;
   /** フォルダの一覧を読み直す合図（取り込み・削除の後に増える）。 */
   foldersVersion: number;
   /** variant の詳細を読み直す合図（評価・キャプション・現像設定の変更）。 */
@@ -294,6 +306,7 @@ export const appStore = createStore<AppState>({
   dialog: null,
   toasts: [],
   jobs: {},
+  background: null,
   thumbRevs: thumbRevsView,
   thumbRevsVersion: 0,
   clipboard: null,
@@ -1282,6 +1295,10 @@ function handleEvent(e: CoreEvent): void {
         return { jobs: { ...s.jobs, [e.job_id]: next } };
       });
       break;
+    case "background_progress":
+      // 残りがなくなったら消す（done === total）。
+      appStore.set({ background: e.done >= e.total ? null : { done: e.done, total: e.total } });
+      break;
     case "job_finished": {
       appStore.set((s) => {
         const cur = s.jobs[e.job_id];
@@ -1433,6 +1450,7 @@ function catalogClosed(): void {
     dialog: null,
     clipboard: null,
     jobs: {},
+    background: null,
     targetCollection: null,
   });
   modeSeq++;

@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from "react";
 
 import * as core from "../api/core";
 import type { DevelopSettings, HistoryEntryId, HistoryItem, VariantId } from "../api/types";
+import { pasteFromClipboard } from "../dialogs/CopySettingsDialog";
 import { comboLabel } from "../keyboard";
 import { actions, appStore, useApp } from "../state/app";
 import { setAutoSync, useAutoSync } from "../state/autoSync";
@@ -95,8 +96,8 @@ function pasteSettings(): void {
     actions.notify("info", `先に現像設定をコピーしてください（${comboLabel("mod+shift+c")}）`);
     return;
   }
-  const targets = actions.pasteTargets();
-  if (targets.length > 0) actions.openDialog({ kind: "paste_settings", targets });
+  // コピーのダイアログで項目を選んでコピーしていれば、ダイアログを出さずに写す。
+  void pasteFromClipboard(actions.pasteTargets());
 }
 
 /**

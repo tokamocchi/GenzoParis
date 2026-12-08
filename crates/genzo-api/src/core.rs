@@ -305,6 +305,9 @@ pub(crate) struct Inner {
     /// variant ごとの、最後に予約した L0 / L1 の作り直し（`previews` の `schedule_regenerate_with`）。
     /// 表示のための要求（[`Core::request_preview`]）が続いても、予約済み・実行中のものを置き換えない。
     pub regen_jobs: Mutex<HashMap<VariantId, crate::previews::RegenJob>>,
+    /// バックグラウンドの L0 / L1 の作り直しの進み具合（[`crate::Event::BackgroundProgress`]。`previews` の
+    /// `report_regen_progress`。ロックの順序: `regen_jobs` の後に取る）。
+    pub regen_progress: Mutex<crate::previews::RegenProgress>,
     /// キャッシュの世代（カタログの `cache_generation`。キャッシュキーの材料。復元の後に変わる）。
     pub cache_generation: String,
     /// ワーカーの RAW デコーダの識別子（起動時に確かめる。L0 / L1 のキャッシュキーの材料。`deps` の doc）。
@@ -616,6 +619,7 @@ impl Core {
             settings_update: Mutex::new(()),
             reresolve_job: Mutex::new(None),
             regen_jobs: Mutex::new(HashMap::new()),
+            regen_progress: Mutex::new(crate::previews::RegenProgress::default()),
             preview_focus: Mutex::new(None),
             cache_generation,
             raw_decoder,

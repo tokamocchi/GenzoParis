@@ -121,6 +121,14 @@ export function formatJobAmount(job: { kind: JobKind; done: number; total: numbe
   return `${formatCount(done)} / ${formatCount(job.total)}`;
 }
 
+/** 写真ごとのサムネイル・プレビューの作り直し（ジョブではない。background_progress）の名前。 */
+export const BACKGROUND_PROGRESS_LABEL = "サムネイル・プレビューの作り直し";
+
+/** 写真ごとのサムネイル・プレビューの作り直しの進み具合（"サムネイル・プレビューの作り直し 120/500"）。 */
+export function formatBackgroundProgress(b: { done: number; total: number }): string {
+  return `${BACKGROUND_PROGRESS_LABEL} ${formatCount(Math.min(b.done, b.total))}/${formatCount(b.total)}`;
+}
+
 /** ジョブの一覧の並び（実行中を先に、それぞれ新しい順）。 */
 export function sortJobs<T extends { jobId: number; state: JobState }>(jobs: Record<number, T>): T[] {
   return Object.values(jobs).sort((a, b) => {
