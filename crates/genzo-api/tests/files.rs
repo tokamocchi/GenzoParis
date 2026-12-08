@@ -250,6 +250,10 @@ fn only_raw_or_only_jpeg_of_a_pair_can_be_trashed() {
     );
     assert!(y_master.iter().any(|(v, _, _)| *v == y.variant_id));
     assert!(y_master.iter().any(|(v, _, _)| *v == y_copy));
+    // 画像の大きさは、主になった JPEG のもの（偽物の DNG からは読めていなかった）。
+    let y_item = items.iter().find(|i| i.variant_id == y.variant_id).unwrap();
+    assert_eq!((y_item.width, y_item.height), (Some(32), Some(24)));
+    assert_ne!((y.width, y.height), (Some(32), Some(24)));
     // 片方になった写真は、もう組の片方としては移せない。
     assert!(matches!(
         core.plan_delete(DeleteKind::TrashRaw, &[x.variant_id, y.variant_id]),
