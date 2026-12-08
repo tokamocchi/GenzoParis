@@ -131,6 +131,12 @@ export function CopySettingsDialog(props: { variantId: VariantId }) {
 }
 
 /**
+ * 現像中の写真へ貼り付けている途中の数（続けて貼り付けたとき、先に終わった貼り付けが、残りの読み直しの前に編集を
+ * 再開しないように数える。0 に戻ったときだけ state/develop.ts の pasting を外す）。
+ */
+let developingPastes = 0;
+
+/**
  * コピーした設定を `targets` に貼り付ける。コピーのダイアログで項目を選んでいれば、その項目をそのまま写す（ダイアログを
  * 出さない）。選んでいなければ貼り付けのダイアログを開く。
  */
@@ -156,7 +162,10 @@ export async function pasteFromClipboard(targets: VariantId[]): Promise<void> {
   const includesDeveloping = developing !== null && ids.includes(developing);
   // 現像中の写真に貼り付けるなら、読み直すまで編集を止める（貼り付ける前の値から作った設定で上書きしないように。
   // state/develop.ts の pasting）。送信待ちの編集は enqueue が先に送る。
-  if (includesDeveloping) developStore.set({ pasting: true });
+  if (includesDeveloping) {
+    developingPastes += 1;
+    developStore.set({ pasting: true });
+  }
   try {
     let report = { count: 0, upgraded: 0, needs_upgrade: 0 };
     let failure: unknown = null;
@@ -178,6 +187,9 @@ export async function pasteFromClipboard(targets: VariantId[]): Promise<void> {
   } catch (e) {
     actions.reportError(e, "現像設定を貼り付けられません");
   } finally {
-    if (includesDeveloping) developStore.set({ pasting: false });
+    if (includesDeveloping) {
+      developingPastes -= 1;
+      if (developingPastes === 0) developStore.set({ pasting: false });
+    }
   }
 }

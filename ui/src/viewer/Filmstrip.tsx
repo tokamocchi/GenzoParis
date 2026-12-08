@@ -258,7 +258,8 @@ export function Filmstrip() {
  * 続けて、グリッドの右クリックと同じ写真の操作を出す（library/photoMenu.ts）。対象は右クリックした 1 枚: ルーペ・現像
  * では操作の対象（actions.targets）が表示中の写真だけなので、右クリックした写真が表示中でなければ、`index` の位置の
  * その写真を選んで表示してから実行する（Ctrl / ⌘ + クリックで選択に足した写真を右クリックしても、表示中の別の写真に
- * 効かないように）。
+ * 効かないように）。地図では操作の対象が選択のすべてなので、右クリックした写真だけが選ばれているとき以外は、その
+ * 1 枚を選び直してから実行する。
  */
 function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
   const { clipboard, selection } = appStore.get();
@@ -282,8 +283,11 @@ function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
     ...photoMenuItems({
       targets: 1,
       item,
-      before: async () =>
-        appStore.get().selection.current === id || (await actions.selectIndex(index, { expect: id })),
+      before: async () => {
+        const sel = appStore.get().selection;
+        const only = sel.current === id && (sel.ids.length === 0 || (sel.ids.length === 1 && sel.ids[0] === id));
+        return only || actions.selectIndex(index, { expect: id });
+      },
     }),
   ];
 }

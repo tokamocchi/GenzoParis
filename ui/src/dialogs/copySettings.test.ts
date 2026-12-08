@@ -56,6 +56,23 @@ describe("コピーした現像設定の貼り付け", () => {
     developStore.set({ variantId: null, state: null, settings: null });
   });
 
+  it("続けて貼り付けたら、すべての貼り付けが終わるまで編集を止めたままにする", async () => {
+    mockPasteCommands(mock);
+    const before = mockDevelopSettings();
+    developStore.set({ variantId: id(2), state: { settings: before } as unknown as DevelopState, settings: before });
+    actions.setClipboard({ settings: mockDevelopSettings(), from: id(1), groups: toSettingGroups(selectAllGroups(true)) });
+    let secondDone = false;
+    const first = pasteFromClipboard([id(2)]);
+    const second = pasteFromClipboard([id(2)]).then(() => {
+      secondDone = true;
+    });
+    await first;
+    if (!secondDone) expect(developStore.get().pasting).toBe(true);
+    await second;
+    expect(developStore.get().pasting).toBe(false);
+    developStore.set({ variantId: null, state: null, settings: null });
+  });
+
   it("貼り付け先がコピー元だけなら何も送らない", async () => {
     const { sent } = mockPasteCommands(mock);
     actions.setClipboard({ settings: mockDevelopSettings(), from: id(1), groups: toSettingGroups(selectAllGroups(true)) });
