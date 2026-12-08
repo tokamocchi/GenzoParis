@@ -2,9 +2,9 @@
 
 mod common;
 
-use common::{Env, all_items, by_name, import, make_video, wait_ok, write_jpeg};
+use common::{Env, all_items, by_name, drain, import, make_video, wait_ok, write_jpeg};
 use genzo_api::{
-    ApiError, AutoToneBatchReport, DevelopSettings, HISTORY_LABEL_AUTO_TONE, JobResult,
+    ApiError, AutoToneBatchReport, DevelopSettings, Event, HISTORY_LABEL_AUTO_TONE, JobResult,
     MAX_AUTO_TONE_VARIANTS, VariantId,
 };
 
@@ -98,6 +98,49 @@ fn batch_applies_the_same_values_as_the_single_photo_command() {
             s
         },
         "自動補正の前の値に戻っている"
+    );
+    core.close().unwrap();
+}
+
+/// 進捗には、いま処理している写真のファイルの名前を添える（指定の順。済んだ後も名前を残す）。
+#[test]
+fn batch_progress_names_the_photo_being_processed() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("A.jpg"), (96, 64), 8, None);
+    write_jpeg(&env.photos.join("B.jpg"), (96, 64), 200, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let items = all_items(&core);
+    let a = by_name(&items, "A.jpg").variant_id;
+    let b = by_name(&items, "B.jpg").variant_id;
+
+    let events = core.subscribe();
+    let job = core.auto_tone_variants(&[b, a]).unwrap();
+    wait_ok(&core, job);
+    let progress: Vec<(Option<String>, u64, u64)> = drain(&events)
+        .into_iter()
+        .filter_map(|e| match e {
+            Event::JobProgress {
+                job_id,
+                item,
+                done,
+                total,
+                ..
+            } if job_id == job => Some((item, done, total)),
+            _ => None,
+        })
+        .collect();
+    let b_name = Some("B.jpg".to_owned());
+    let a_name = Some("A.jpg".to_owned());
+    assert_eq!(
+        progress,
+        vec![
+            (None, 0, 2),
+            (b_name.clone(), 0, 2),
+            (b_name, 1, 2),
+            (a_name.clone(), 1, 2),
+            (a_name, 2, 2),
+        ]
     );
     core.close().unwrap();
 }

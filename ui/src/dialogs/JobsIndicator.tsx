@@ -137,7 +137,7 @@ export function JobsIndicator() {
 
   if (empty) return null;
   const head = running[0] ?? list[0];
-  // いま処理しているもの（取り込みではファイルの名前）。帯にも小さく出す。
+  // いま処理しているもの（取り込み・一括の自動補正ではファイルの名前）。帯にも小さく出す。
   const item = running[0]?.item ?? null;
   let text: string;
   if (running.length > 0) text = formatJobProgress(running[0]);
