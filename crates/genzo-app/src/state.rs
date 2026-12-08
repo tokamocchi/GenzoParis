@@ -43,6 +43,7 @@ use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
 
 use crate::catalog_file::{self, Assessment};
+use crate::keep_awake::KeepAwake;
 use crate::logs::AppLogs;
 use crate::map::MapService;
 use crate::settings::{self, AppSettings};
@@ -179,6 +180,8 @@ pub struct AppState {
     map: MapService,
     /// 配布物に同梱した AI マスクのモデルのフォルダ（資源のフォルダの `models`。DEV-20。なければ `None`）。
     bundled_models_dir: Option<PathBuf>,
+    /// 書き出しの間のスリープの抑止（設定の `prevent_sleep_while_exporting`。コアのイベントで書き出しを数える）。
+    keep_awake: Arc<KeepAwake>,
 }
 
 /// エラーの情報を作る。
@@ -219,6 +222,16 @@ impl AppState {
                 p.display()
             )
         });
+        // コアのイベントは、画面に送る前にスリープの抑止にも渡す（書き出しの始まり・終わりを数える）。
+        let keep_awake = Arc::new(KeepAwake::default());
+        keep_awake.set_enabled(loaded.settings.prevent_sleep_while_exporting);
+        let events: EventSink = {
+            let keep_awake = Arc::clone(&keep_awake);
+            Arc::new(move |event| {
+                keep_awake.on_event(event);
+                events(event);
+            })
+        };
         Self {
             config_dir,
             settings: Mutex::new(loaded.settings),
@@ -231,6 +244,7 @@ impl AppState {
             logs: AppLogs::new(genzo_api::logging::status().unwrap_or_default()),
             map: MapService::new(None),
             bundled_models_dir: None,
+            keep_awake,
         }
     }
 
@@ -238,6 +252,11 @@ impl AppState {
     pub fn with_logs(mut self, logs: AppLogs) -> Self {
         self.logs = logs;
         self
+    }
+
+    /// 書き出しの間のスリープの抑止（テストで確かめる）。
+    pub fn keep_awake(&self) -> &KeepAwake {
+        &self.keep_awake
     }
 
     /// ログとクラッシュレポート。
@@ -291,6 +310,8 @@ impl AppState {
             )
         })?;
         *s = next.clone();
+        self.keep_awake
+            .set_enabled(next.prevent_sleep_while_exporting);
         Ok(next)
     }
 
@@ -517,6 +538,15 @@ impl AppState {
     }
 
     fn close_locked(&self, discard_unsaved: bool) -> Result<(), CloseError> {
+        let result = self.close_session(discard_unsaved);
+        // 閉じたら、実行中だった書き出しはコアが取り消した（閉じた後はイベントが来ないので、ここで数え直す）。
+        if self.session.read().is_none() {
+            self.keep_awake.clear();
+        }
+        result
+    }
+
+    fn close_session(&self, discard_unsaved: bool) -> Result<(), CloseError> {
         let Some(session) = self.session.write().take() else {
             return Ok(());
         };

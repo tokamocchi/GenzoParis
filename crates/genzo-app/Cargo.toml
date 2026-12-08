@@ -70,5 +70,14 @@ genzo-worker.workspace = true
 # 結合テストで、現像設定の保存だけを失敗させる（genzo_catalog::testing。終了のときに保存できない場合の確認）。
 genzo-catalog = { workspace = true, features = ["test-support"] }
 
+# 書き出しの間、スリープしないようにする（keep_awake。電源の要求）。
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Power",
+    "Win32_System_SystemServices",
+    "Win32_System_Threading",
+] }
+
 [lints]
 workspace = true

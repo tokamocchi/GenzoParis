@@ -3240,6 +3240,8 @@ export interface AppSettings {
   ffmpeg_dir: string | null;
   gpu: GpuMode;
   backup_on_close: boolean;
+  /** 書き出しの間、PC がスリープしないようにするか（古いアプリでは無い。無いときは無効）。 */
+  prevent_sleep_while_exporting?: boolean;
   /** 取り込みのダイアログの設定（古いアプリでは無い）。 */
   import?: ImportPreferences;
   /** オンラインの地図の設定（LIB-21。古いアプリでは無い。無いときは無効とみなす）。 */
@@ -3414,6 +3416,8 @@ export interface AppSettingsUpdate {
   ffmpeg_dir: string | null;
   gpu: GpuMode;
   backup_on_close: boolean;
+  /** 省くと変えない（すぐに効く）。 */
+  prevent_sleep_while_exporting?: boolean;
 }
 
 /** 同梱したライセンスの文書（genzo-app の licenses.rs の `LicenseDocument`。DIST-05）。 */

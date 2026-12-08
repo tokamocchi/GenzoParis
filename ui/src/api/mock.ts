@@ -1035,6 +1035,7 @@ export function mockAppStatus(map?: MapPreferences): AppStatus {
       ffmpeg_dir: null,
       gpu: "auto",
       backup_on_close: false,
+      prevent_sleep_while_exporting: false,
       ...(map ? { map } : {}),
     },
     notice: null,

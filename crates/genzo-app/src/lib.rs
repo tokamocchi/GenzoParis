@@ -67,6 +67,7 @@
 pub mod catalog_file;
 pub mod commands;
 pub mod frames;
+pub mod keep_awake;
 pub mod licenses;
 pub mod logs;
 pub mod map;
