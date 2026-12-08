@@ -537,7 +537,7 @@ fn clear_pending(inner: &Inner, variant_id: VariantId) {
 /// 投入する前に、thumbs.db に作り直し待ちの印を付ける（作り直しの依頼は終了・異常終了で失われるため。
 /// 印は作り直して保存したときに外し、残っていれば次の起動で作り直す。[`regenerate_pending`]）。
 pub(crate) fn schedule_regenerate(inner: &Arc<Inner>, variant_id: VariantId) {
-    schedule_regenerate_with(inner, variant_id, Priority::P3);
+    schedule_regenerate_with(inner, variant_id, crate::jobs::PER_PHOTO_REGEN_PRIORITY);
 }
 
 /// 予約した L0 / L1 の作り直し（[`Inner`] の `regen_jobs`）。
@@ -549,8 +549,8 @@ pub(crate) struct RegenJob {
 }
 
 /// [`schedule_regenerate`] と同じだが、優先度を指定する。P2 より急ぐもの（表示に要る L1。表示中の写真は P1、
-/// 先読みは P2。[`Core::request_preview`]）は、表示に要る L1 の作成のスレッドに予約する（取り込みなどの長い P3
-/// のジョブが P3 のスレッドを占めていても待たせない）。
+/// 先読みは P2。[`Core::request_preview`]）は、表示に要る L1 の作成のスレッドに予約する（取り込みなどの長い
+/// ジョブがバックグラウンドのスレッドを占めていても待たせない）。
 fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority: Priority) {
     if let Err(e) = inner.with_cache(|c| c.thumbs.mark_regen_pending(&[variant_id])) {
         tracing::warn!(error = %e, "作り直し待ちの印を付けられない");

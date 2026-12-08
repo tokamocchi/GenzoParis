@@ -1,4 +1,4 @@
-//! コア API のジョブ（P3 のバックグラウンドの処理。04 の 6.1 節、SYS-02）の登録と進捗。
+//! コア API のジョブ（バックグラウンドの処理。04 の 6.1 節、SYS-02）の登録と進捗。
 //!
 //! genzo-jobs のスケジューラで実行し、状態・進捗・結果をここに記録する。UI へはイベント
 //! （[`crate::Event::JobProgress`]・[`crate::Event::JobFinished`]）で知らせ、結果は
@@ -326,7 +326,7 @@ impl JobResult {
 /// ジョブを実行するスケジューラ（[`spawn_job_on`]）。
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum JobQueue {
-    /// P3 のバックグラウンドのスケジューラ（取り込み・書き出し・プレビューの作り直しなど）。
+    /// バックグラウンドのスケジューラ（取り込み・書き出し・プレビューの作り直しなど）。
     Background,
     /// ファイルの内容のハッシュの計算の 1 本のスレッド（[`Inner`] の `maintenance`。`identity` の doc）。
     Maintenance,
@@ -334,7 +334,20 @@ pub(crate) enum JobQueue {
     Video,
 }
 
-/// P3 のジョブを投入する（[`Inner`] のバックグラウンドのスケジューラ）。ジョブの ID を返す。
+/// ジョブの一覧に出るジョブ（[`spawn_job_on`]）を投入する優先度。
+///
+/// 写真ごとの L0 / L1 の作り直し（[`crate::previews`] の `schedule_regenerate`。一覧に出ない）は
+/// [`PER_PHOTO_REGEN_PRIORITY`] で同じバックグラウンドのスケジューラに入る。同じ優先度だと先に頼んだものから
+/// 動くので、現像設定をまとめて保存した後（一括の自動補正など）に取り込みを始めると、何百枚もの作り直しが
+/// 終わるまで取り込みが「準備中…」のまま待っていた。利用者が始めて一覧で進み具合を見るジョブを、裏の作り直し
+/// より先に動かす（作り直しは、空いた枠でそのまま続く）。
+pub(crate) const LISTED_JOB_PRIORITY: genzo_jobs::Priority = genzo_jobs::Priority::P2;
+
+/// 写真ごとの L0 / L1 の作り直しを、バックグラウンドのスケジューラに予約する優先度
+/// （[`LISTED_JOB_PRIORITY`] の doc）。
+pub(crate) const PER_PHOTO_REGEN_PRIORITY: genzo_jobs::Priority = genzo_jobs::Priority::P3;
+
+/// ジョブを投入する（[`Inner`] のバックグラウンドのスケジューラ）。ジョブの ID を返す。
 pub(crate) fn spawn_job<F>(inner: &Arc<Inner>, kind: JobKind, label: &str, run: F) -> u64
 where
     F: FnOnce(&JobCtx<'_>) -> Result<JobResult, ApiError> + Send + 'static,
@@ -342,7 +355,7 @@ where
     spawn_job_on(inner, JobQueue::Background, kind, label, run)
 }
 
-/// P3 のジョブを、`queue` のスケジューラに投入する。ジョブの ID を返す。
+/// ジョブを、`queue` のスケジューラに [`LISTED_JOB_PRIORITY`] で投入する。ジョブの ID を返す。
 pub(crate) fn spawn_job_on<F>(
     inner: &Arc<Inner>,
     queue: JobQueue,
@@ -362,7 +375,7 @@ where
         JobQueue::Video => &inner.video,
     };
     let handle = scheduler.submit_with(
-        genzo_jobs::JobOptions::new(genzo_jobs::Priority::P3)
+        genzo_jobs::JobOptions::new(LISTED_JOB_PRIORITY)
             .parent(&token)
             .label(label),
         move |sctx| {
@@ -443,6 +456,40 @@ mod tests {
         assert!(r.progress(id, None, None, 2, 4).is_none());
         assert!(r.finish(id, JobState::Succeeded, None, None).is_none());
         assert_eq!(r.running_count(), 0);
+    }
+
+    #[test]
+    fn listed_jobs_run_before_per_photo_regeneration() {
+        // 一覧に出るジョブ（取り込みなど）は、先に予約された写真ごとの作り直しを待たない。
+        assert!(LISTED_JOB_PRIORITY.rank() < PER_PHOTO_REGEN_PRIORITY.rank());
+        let scheduler =
+            genzo_jobs::Scheduler::new(genzo_jobs::SchedulerConfig::new(1, 1 << 30)).unwrap();
+        let (release, gate) = std::sync::mpsc::channel::<()>();
+        let order = Arc::new(Mutex::new(Vec::new()));
+        // 1 本のスレッドを塞いでから、作り直し → 一覧に出るジョブの順に頼む。
+        let blocker = scheduler.submit(PER_PHOTO_REGEN_PRIORITY, move |_| {
+            let _ = gate.recv();
+            Ok(())
+        });
+        let handles: Vec<_> = [
+            ("regen", PER_PHOTO_REGEN_PRIORITY),
+            ("import", LISTED_JOB_PRIORITY),
+        ]
+        .into_iter()
+        .map(|(name, priority)| {
+            let order = Arc::clone(&order);
+            scheduler.submit(priority, move |_| {
+                order.lock().push(name);
+                Ok(())
+            })
+        })
+        .collect();
+        release.send(()).unwrap();
+        blocker.wait().unwrap();
+        for h in handles {
+            h.wait().unwrap();
+        }
+        assert_eq!(*order.lock(), ["import", "regen"]);
     }
 
     #[test]
