@@ -21,7 +21,8 @@
 // - スタック（LIB-12）の印（library/StackBadge.tsx。クリックで展開・折りたたみ）を出す。並びはグリッドと同じ
 //   （コアがスタックでまとめた検索結果）。
 // - 左端にフラグ・カラーラベルでの絞り込みの切り替えを置く（FilmstripFilter。ライブラリの絞り込みと同じ条件）。
-// - 右クリックで現像設定のコピー（写す項目を選ぶダイアログ）・貼り付けのメニューを出す（filmstripMenu）。
+// - 右クリックで、現像設定のコピー（写す項目を選ぶダイアログ）・貼り付けと、グリッドと同じ写真の操作（仮想コピー・
+//   スタック・現像・ファイル・書き出し・削除など。library/photoMenu.ts）のメニューを出す（filmstripMenu）。
 
 import { Icon } from "../components/Icon";
 import { elementScroll, observeElementOffset, useVirtualizer } from "@tanstack/react-virtual";
@@ -32,11 +33,12 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
 import { formatCount } from "../dialogs/dialogFormat";
 import { COLOR_LABEL_NAMES, formatCaptureTime } from "../format";
-import { type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
+import { MENU_SEPARATOR, type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
 import { pasteFromClipboard } from "../dialogs/CopySettingsDialog";
 import { filmstripPasteTargets } from "../dialogs/pasteLogic";
 import { comboLabel } from "../keyboard";
 import { FLAG_TOGGLES, LABEL_CHOICES, toggleFlag, toggleLabel } from "../library/filterLogic";
+import { photoMenuItems } from "../library/photoMenu";
 import { FastScrollDetector } from "../library/scrollMapper";
 import { StackBadgeButton } from "../library/StackBadge";
 import { actions, appStore, useApp } from "../state/app";
@@ -197,13 +199,18 @@ export function Filmstrip() {
   }, [viewStart, viewEnd]);
   useEffect(() => () => searchCache.clearView("filmstrip"), []);
 
-  // 右クリックのメニュー（現像設定のコピー・貼り付け。表示中の写真・選択は変えない）。
-  const [menu, setMenu] = useState<{ at: MenuAt; id: VariantId } | null>(null);
+  // 右クリックのメニュー（開くだけでは表示中の写真・選択は変えない。写真の操作を選んだときに、右クリックした写真が
+  // 選択になければ、その 1 枚を選んでから実行する。filmstripMenu）。
+  const [menu, setMenu] = useState<{ at: MenuAt; id: VariantId; index: number } | null>(null);
   const onContextMenu = (e: MouseEvent<HTMLDivElement>) => {
     const cell = (e.target as HTMLElement).closest<HTMLElement>("[data-variant-id]");
     if (!cell) return;
     e.preventDefault();
-    setMenu({ at: { x: e.clientX, y: e.clientY }, id: Number(cell.dataset.variantId) as VariantId });
+    setMenu({
+      at: { x: e.clientX, y: e.clientY },
+      id: Number(cell.dataset.variantId) as VariantId,
+      index: Number(cell.dataset.index),
+    });
   };
 
   return (
@@ -234,7 +241,7 @@ export function Filmstrip() {
       {menu && (
         <PopupMenu
           at={menu.at}
-          items={filmstripMenu(menu.id)}
+          items={filmstripMenu(menu.id, menu.index)}
           onClose={() => setMenu(null)}
           label="写真の操作"
         />
@@ -247,8 +254,11 @@ export function Filmstrip() {
  * フィルムストリップの右クリックのメニュー: 右クリックした写真 `id` の現像設定を、写す項目を選んでコピーする
  * （dialogs/CopySettingsDialog.tsx）。貼り付けは、右クリックした写真が選択に含まれていれば選択のすべて、
  * なければその 1 枚へ（pasteLogic.ts の filmstripPasteTargets）。
+ *
+ * 続けて、グリッドの右クリックと同じ写真の操作を出す（library/photoMenu.ts）。対象は、右クリックした写真が選択に
+ * 含まれていれば選択のすべて（グリッドと同じ）、なければその 1 枚（`index` の位置の写真を選んでから実行する）。
  */
-function filmstripMenu(id: VariantId): MenuEntry[] {
+function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
   const { clipboard, selection } = appStore.get();
   const item = searchCache.getLoadedById(id);
   const targets = filmstripPasteTargets(id, selection, actions.pasteTargets());
@@ -266,6 +276,14 @@ function filmstripMenu(id: VariantId): MenuEntry[] {
       disabled: !clipboard,
       onSelect: () => void pasteFromClipboard(targets),
     },
+    MENU_SEPARATOR,
+    ...(selection.ids.includes(id)
+      ? photoMenuItems()
+      : photoMenuItems({
+          targets: 1,
+          item,
+          before: () => actions.selectIndex(index, { expect: id }),
+        })),
   ];
 }
 
@@ -403,6 +421,7 @@ export const FilmstripCell = memo(function FilmstripCell(props: {
       style={{ transform: `translateX(${props.left}px)`, width: props.size, height: props.size }}
       onClick={onClick}
       data-variant-id={v?.variant_id}
+      data-index={props.index}
       title={v ? filmstripTitle(v) : undefined}
     >
       <div className="filmstrip-frame">
