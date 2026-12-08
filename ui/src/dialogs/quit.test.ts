@@ -4,10 +4,10 @@ import { installBridge } from "../api/bridge";
 import { MockBridge } from "../api/mock";
 import type { DevelopSettings, DevelopState } from "../api/types";
 import * as core from "../api/core";
-import { appStore } from "../state/app";
+import { actions, appStore } from "../state/app";
 import { applySettings, openDevelopFor } from "../state/develop";
 import { registerFlush } from "../state/flush";
-import { quitOnRequest } from "./catalogActions";
+import { quitConfirmed, quitOnRequest } from "./catalogActions";
 
 function settings(exposure: number): DevelopSettings {
   return { exposure_ev: exposure } as unknown as DevelopSettings;
@@ -106,5 +106,37 @@ describe("終了の要求", () => {
     await Promise.all([quitOnRequest(1), quitOnRequest(2)]);
     expect(mock.calls.filter((c) => c.command === "ack_quit_request").length).toBe(2);
     expect(mock.calls.filter((c) => c.command === "quit_app").length).toBe(1);
+  });
+  it("書き出しの途中なら、確かめるダイアログを出して終了しない（確かめたら終了する）", async () => {
+    appStore.set({
+      jobs: {
+        3: { jobId: 3, kind: "export", state: "running", done: 2, total: 10, message: null, label: "書き出し" },
+      },
+    });
+    try {
+      await quitOnRequest(21);
+      expect(mock.calls.some((c) => c.command === "ack_quit_request")).toBe(true);
+      expect(mock.calls.some((c) => c.command === "quit_app")).toBe(false);
+      expect(appStore.get().dialog).toEqual({ kind: "quit_while_exporting" });
+      actions.closeDialog();
+      await quitConfirmed();
+      expect(mock.calls.filter((c) => c.command === "quit_app").length).toBe(1);
+    } finally {
+      appStore.set({ jobs: {} });
+    }
+  });
+
+  it("書き出し以外のジョブの途中なら、確かめずに終了する", async () => {
+    appStore.set({
+      jobs: {
+        4: { jobId: 4, kind: "import", state: "running", done: 0, total: 1, message: null, label: "取り込み" },
+      },
+    });
+    try {
+      await quitOnRequest(22);
+      expect(mock.calls.filter((c) => c.command === "quit_app").length).toBe(1);
+    } finally {
+      appStore.set({ jobs: {} });
+    }
   });
 });

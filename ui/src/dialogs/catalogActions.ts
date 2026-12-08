@@ -7,7 +7,7 @@
 import * as app from "../api/app";
 import { toApiError } from "../api/errors";
 import type { CoreSettings, ErrorInfo, JobInfo } from "../api/types";
-import { actions, appStore } from "../state/app";
+import { actions, appStore, type JobView } from "../state/app";
 import { closeDevelopSession } from "../state/develop";
 import { FlushError, flushPendingWrites } from "../state/flush";
 import { isCloseSaveFailure, retryShouldCreate } from "./catalogLogic";
@@ -135,6 +135,8 @@ let quitInProgress = false;
  * 受け取ったとアプリに答えてから（答えがないと、アプリは画面を待たずに閉じる）、現像の送信待ちの設定をコアに
  * 送り切り（スライダーを動かした直後の最新の値を失わないように。DATA-03）、カタログを閉じて終わる。保存
  * できなければ、閉じられなかったときのダイアログを出す（決定事項ログ No.61）。
+ *
+ * 書き出しの途中なら、終わる前に確かめる（終了すると書き出しを取り消すため）。確かめたら quitConfirmed で終わる。
  */
 export async function quitOnRequest(id: number): Promise<void> {
   try {
@@ -142,6 +144,22 @@ export async function quitOnRequest(id: number): Promise<void> {
   } catch (e) {
     console.warn("終了の要求に答えられない", e);
   }
+  if (quitInProgress) return;
+  const exporting = runningExports();
+  if (exporting.length > 0) {
+    actions.openDialog({ kind: "quit_while_exporting" });
+    return;
+  }
+  await quitConfirmed();
+}
+
+/** 実行中の書き出し（終了すると取り消される）。 */
+export function runningExports(jobs: Record<number, JobView> = appStore.get().jobs): JobView[] {
+  return Object.values(jobs).filter((j) => j.kind === "export" && j.state === "running");
+}
+
+/** 終了する（書き出しの途中の確認を済ませた後。quitOnRequest の doc）。 */
+export async function quitConfirmed(): Promise<void> {
   if (quitInProgress) return;
   quitInProgress = true;
   try {
