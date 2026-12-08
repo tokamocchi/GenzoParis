@@ -145,6 +145,44 @@ fn batch_progress_names_the_photo_being_processed() {
     core.close().unwrap();
 }
 
+/// 保存した写真のサムネイル・プレビューの作り直し（ジョブではない）の進み具合を、BackgroundProgress で知らせる。
+/// 最後は済んだ数と全体の数がそろい、済んだ数は増えるだけ。
+#[test]
+fn batch_reports_background_regeneration_progress() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("A.jpg"), (96, 64), 8, None);
+    write_jpeg(&env.photos.join("B.jpg"), (96, 64), 200, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let ids: Vec<VariantId> = all_items(&core).iter().map(|i| i.variant_id).collect();
+
+    let events = core.subscribe();
+    let report = run(&core, &ids);
+    assert!(report.applied >= 1, "{report:?}");
+    // 作り直しが済むまで待つ（最後の知らせは done == total）。
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+    let mut seen: Vec<(u64, u64)> = Vec::new();
+    while std::time::Instant::now() < deadline {
+        seen.extend(drain(&events).into_iter().filter_map(|e| match e {
+            Event::BackgroundProgress { done, total } => Some((done, total)),
+            _ => None,
+        }));
+        if seen.last().is_some_and(|(d, t)| d == t) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+    let (done, total) = *seen.last().expect("作り直しの進み具合が届く");
+    assert_eq!(done, total, "{seen:?}");
+    assert!(total >= report.applied, "保存した写真の数以上: {seen:?}");
+    assert!(
+        seen.windows(2)
+            .all(|w| w[0].0 <= w[1].0 || w[0].0 == w[0].1),
+        "{seen:?}"
+    );
+    core.close().unwrap();
+}
+
 /// 動画は飛ばし、見つからない写真は失敗に数えて、ほかの写真は続ける。JSON のコマンドでも同じ形。
 #[test]
 fn batch_skips_videos_and_reports_missing_photos() {

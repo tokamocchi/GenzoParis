@@ -11,9 +11,11 @@ import { Progress } from "../components/Progress";
 import { type JobView, actions, useApp } from "../state/app";
 import "./dialogs.css";
 import {
+  BACKGROUND_PROGRESS_LABEL,
   JOB_KIND_LABEL,
   JOB_STAGE_LABEL,
   JOB_STATE_LABEL,
+  formatBackgroundProgress,
   formatCount,
   formatJobAmount,
   formatJobProgress,
@@ -67,6 +69,29 @@ function JobRow(props: { job: JobView }) {
   );
 }
 
+/**
+ * 写真ごとのサムネイル・プレビューの作り直しの行（現像設定を保存した写真の分。ジョブではないので取り消せない。
+ * 取り込みなど一覧に出るジョブが先に動き、作り直しは空いたときに続く）。
+ */
+function BackgroundRow(props: { progress: { done: number; total: number } }) {
+  const { done, total } = props.progress;
+  return (
+    <div className="jobs-item">
+      <div className="head">
+        <span className="label" title={BACKGROUND_PROGRESS_LABEL}>
+          {BACKGROUND_PROGRESS_LABEL}
+        </span>
+        <span className="state running">実行中</span>
+      </div>
+      <Progress done={done} total={total} />
+      <div className="message">
+        {`${formatCount(Math.min(done, total))} / ${formatCount(total)}`}
+        {"\n現像設定を保存した写真の分。取り込みなどの処理が先に進みます"}
+      </div>
+    </div>
+  );
+}
+
 /** 結果の詳細を写す（クリップボードに書けなければ、文字を選んで写すよう案内する）。 */
 async function copyText(text: string): Promise<void> {
   try {
@@ -104,6 +129,8 @@ function ResultRow(props: { entry: ResultEntry }) {
 
 export function JobsIndicator() {
   const jobs = useApp((s) => s.jobs);
+  // 写真ごとのサムネイル・プレビューの作り直し（ジョブではない。state/app.ts の background）。
+  const background = useApp((s) => s.background);
   const results = useResults();
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -130,7 +157,7 @@ export function JobsIndicator() {
     };
   }, [open]);
 
-  const empty = list.length === 0 && results.length === 0;
+  const empty = list.length === 0 && results.length === 0 && background === null;
   useEffect(() => {
     if (empty && open) setOpen(false);
   }, [empty, open]);
@@ -141,6 +168,7 @@ export function JobsIndicator() {
   const item = running[0]?.item ?? null;
   let text: string;
   if (running.length > 0) text = formatJobProgress(running[0]);
+  else if (background) text = formatBackgroundProgress(background);
   else if (head) text = `${JOB_KIND_LABEL[head.kind]}: ${JOB_STATE_LABEL[head.state]}`;
   else text = `結果（${formatCount(results.length)}）`;
   return (
@@ -151,17 +179,20 @@ export function JobsIndicator() {
         aria-expanded={open}
         title="バックグラウンドの処理と結果（押すと一覧・取り消し・結果の詳細）"
       >
-        {running.length > 0 && <span className="spinner" aria-hidden="true" />}
+        {(running.length > 0 || background) && <span className="spinner" aria-hidden="true" />}
         <span className="text">{text}</span>
         {item && (
           <span className="item" title={item}>
             {item}
           </span>
         )}
-        {running.length > 1 && <span className="muted">ほか {running.length - 1} 件</span>}
+        {running.length + (background ? 1 : 0) > 1 && (
+          <span className="muted">ほか {running.length + (background ? 1 : 0) - 1} 件</span>
+        )}
       </button>
       {open && (
         <div className="jobs-popover popover" role="dialog" aria-label="バックグラウンドの処理と結果">
+          {background && <BackgroundRow progress={background} />}
           {list.map((j) => (
             <JobRow key={j.jobId} job={j} />
           ))}

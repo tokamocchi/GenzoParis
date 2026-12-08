@@ -213,6 +213,11 @@ export interface AppState {
   toasts: Toast[];
   jobs: Record<number, JobView>;
   /**
+   * 写真ごとのサムネイル・プレビューの作り直し（ジョブではない。background_progress のイベント）の進み具合。
+   * 並んでいるものがなければ null。上の帯とジョブの一覧に出す（dialogs/JobsIndicator.tsx）。
+   */
+  background: { done: number; total: number } | null;
+  /**
    * サムネイルの新しい rev（thumbnail_updated のイベント）を id で引く、読み取り専用の見え方。中身は
    * state/search.ts の thumbRevs（Map）で、受け取るたびに複製しない（50 万件の取り込みで件数の 2 乗の手間に
    * しないため）。ルーペ（viewer/Loupe.tsx）が `s.thumbRevs[id]` で読む。
@@ -301,6 +306,7 @@ export const appStore = createStore<AppState>({
   dialog: null,
   toasts: [],
   jobs: {},
+  background: null,
   thumbRevs: thumbRevsView,
   thumbRevsVersion: 0,
   clipboard: null,
@@ -1289,6 +1295,10 @@ function handleEvent(e: CoreEvent): void {
         return { jobs: { ...s.jobs, [e.job_id]: next } };
       });
       break;
+    case "background_progress":
+      // 残りがなくなったら消す（done === total）。
+      appStore.set({ background: e.done >= e.total ? null : { done: e.done, total: e.total } });
+      break;
     case "job_finished": {
       appStore.set((s) => {
         const cur = s.jobs[e.job_id];
@@ -1440,6 +1450,7 @@ function catalogClosed(): void {
     dialog: null,
     clipboard: null,
     jobs: {},
+    background: null,
     targetCollection: null,
   });
   modeSeq++;

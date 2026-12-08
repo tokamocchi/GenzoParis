@@ -22,8 +22,10 @@
 //!   表示中の写真を P1 に上げ、ほか（通り過ぎた写真・その先読み）を P3 に下げる（写真を次々に送ると、
 //!   通り過ぎた写真の要求が先に並び、表示中の写真の L1 がいつまでもできなかった）。
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use genzo_catalog::{Catalog, PairClass, pair_class};
 use genzo_jobs::{CancellationToken, JobHandle, JobState, Priority};
@@ -548,6 +550,65 @@ pub(crate) struct RegenJob {
     display: bool,
 }
 
+/// バックグラウンドの L0 / L1 の作り直しの進み具合（[`Inner`] の `regen_progress`。[`Event::BackgroundProgress`]）。
+#[derive(Default)]
+pub(crate) struct RegenProgress {
+    /// この並びが始まってから並んだ数（残りがなくなったら 0 に戻す）。
+    total: u64,
+    /// 最後に送った時刻（短い間隔ではまとめる）。
+    last_sent: Option<Instant>,
+}
+
+/// 進み具合を送る間隔の下限（仮置き: 200 ms。何百枚もまとめて保存したときにイベントを送りすぎないように）。
+const REGEN_PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
+
+/// バックグラウンドの作り直しの残りを数えて、進み具合を送る（`jobs` は `regen_jobs` のロックの中身）。`added` は
+/// 新しく 1 つ並べたか。`finishing` は、いま終わろうとしている（実行中の）作り直しの variant（まだ終わった
+/// ことになっていないので、残りから除く。同じ variant の新しい要求が並んでいれば、そちらは数える）。
+fn report_regen_progress(
+    inner: &Inner,
+    jobs: &HashMap<VariantId, RegenJob>,
+    added: bool,
+    finishing: Option<VariantId>,
+) {
+    let remaining = jobs
+        .iter()
+        .filter(|(id, j)| {
+            !j.display
+                && !j.handle.is_finished()
+                && !(Some(**id) == finishing && j.handle.state() == JobState::Running)
+        })
+        .count() as u64;
+    let mut p = inner.regen_progress.lock();
+    if added {
+        p.total += 1;
+    }
+    p.total = p.total.max(remaining);
+    if p.total == 0 {
+        return;
+    }
+    let now = Instant::now();
+    let due = p
+        .last_sent
+        .is_none_or(|t| now.duration_since(t) >= REGEN_PROGRESS_INTERVAL);
+    if remaining > 0 && !due {
+        return;
+    }
+    let total = p.total;
+    if remaining == 0 {
+        // 終わった: 次に並んだときは 0 から数え直す（終わりは間隔によらず必ず送る）。
+        p.total = 0;
+        p.last_sent = None;
+    } else {
+        p.last_sent = Some(now);
+    }
+    drop(p);
+    inner.events.emit(Event::BackgroundProgress {
+        done: total - remaining,
+        total,
+    });
+}
+
 /// [`schedule_regenerate`] と同じだが、優先度を指定する。P2 より急ぐもの（表示に要る L1。表示中の写真は P1、
 /// 先読みは P2。[`Core::request_preview`]）は、表示に要る L1 の作成のスレッドに予約する（取り込みなどの長い
 /// ジョブがバックグラウンドのスレッドを占めていても待たせない）。
@@ -583,9 +644,17 @@ fn schedule_regenerate_with(inner: &Arc<Inner>, variant_id: VariantId, priority:
                     None,
                 );
             }
+            // バックグラウンドの作り直しが 1 つ済んだ（進み具合を送る。表示に要る L1 は数えない）。
+            if !display {
+                let jobs = inner.regen_jobs.lock();
+                report_regen_progress(&inner, &jobs, false, Some(variant_id));
+            }
             Ok(())
         });
+    // 同じ写真のバックグラウンドの作り直しがすでに並んでいれば、置き換えなので数を増やさない。
+    let added = !display && !jobs.get(&variant_id).is_some_and(|j| !j.display);
     jobs.insert(variant_id, RegenJob { handle, display });
+    report_regen_progress(inner, &jobs, added, None);
 }
 
 /// `variant_id` の L0 / L1 の作り直しが、予約中か実行中か。予約中なら優先度を `priority` まで上げる
