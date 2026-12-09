@@ -43,6 +43,8 @@ pub struct AppSettings {
     pub gpu: GpuMode,
     /// アプリの終了時に、前回からの経過時間によらずカタログをバックアップするか（DATA-04）。
     pub backup_on_close: bool,
+    /// 書き出しの間、PC がスリープしないようにするか（[`crate::keep_awake`]。すぐに効く）。
+    pub prevent_sleep_while_exporting: bool,
     /// 取り込みのダイアログの設定（次に取り込むときの既定。IMP-02・IMP-03・IMP-05）。
     pub import: ImportPreferences,
     /// オンラインの地図（地図のタイルと地名の検索。LIB-21）。保存は専用のコマンド（`save_map_preferences`）で
@@ -186,6 +188,7 @@ impl Default for AppSettings {
             ffmpeg_dir: None,
             gpu: GpuMode::Auto,
             backup_on_close: false,
+            prevent_sleep_while_exporting: false,
             import: ImportPreferences::default(),
             map: MapPreferences::default(),
         }

@@ -442,6 +442,9 @@ pub struct AppSettingsUpdate {
     pub gpu: GpuMode,
     /// 終了時に毎回バックアップするか。
     pub backup_on_close: bool,
+    /// 書き出しの間、スリープしないようにするか（省くと変えない。すぐに効く）。
+    #[serde(default)]
+    pub prevent_sleep_while_exporting: Option<bool>,
 }
 
 /// アプリの設定を変える。
@@ -456,6 +459,9 @@ pub async fn update_app_settings(
             s.ffmpeg_dir = update.ffmpeg_dir.filter(|p| !p.as_os_str().is_empty());
             s.gpu = update.gpu;
             s.backup_on_close = update.backup_on_close;
+            if let Some(v) = update.prevent_sleep_while_exporting {
+                s.prevent_sleep_while_exporting = v;
+            }
         })
     })
     .await

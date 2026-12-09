@@ -96,6 +96,8 @@ export type DialogState =
   // 撮影の統計（左のパネルの「カタログ」の「統計」）。
   | { kind: "stats" }
   | { kind: "close_failed"; failure: CloseFailure; quitting: boolean }
+  // 書き出しの途中に終了しようとしたときの確認（終了すると書き出しを取り消す）。
+  | { kind: "quit_while_exporting" }
   | { kind: "crash_reports"; reports: CrashReportSummary[] }
   // キーワード（LIB-09）: 作る（parentId の下）・名前の変更・移動・削除の確認。
   | { kind: "keyword"; mode: "create" | "rename" | "move"; keywordId?: KeywordId; parentId?: KeywordId | null }

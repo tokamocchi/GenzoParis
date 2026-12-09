@@ -47,6 +47,39 @@ fn icc_description(path: &Path) -> String {
         .to_owned()
 }
 
+/// スキップの設定で同じ名前のファイルがあれば、元のファイルを読む・現像する前に飛ばす（読めなくなった元の
+/// ファイルでも、失敗ではなくスキップになる）。
+#[test]
+fn skip_existing_before_rendering() {
+    let env = Env::new();
+    write_jpeg(&env.photos.join("IMG_0001.jpg"), (160, 120), 1, None);
+    let core = env.open();
+    import(&core, &env.photos);
+    let v1 = by_name(&all_items(&core), "IMG_0001.jpg").variant_id;
+    let out = env.dir.path().join("out");
+    let skip = ExportSettings {
+        on_conflict: ConflictPolicy::Skip,
+        ..ExportSettings::default()
+    };
+    let r = export(&core, &[v1], &skip, &out);
+    let written = written_path(&r, 0);
+    let before = std::fs::read(&written).unwrap();
+
+    // 元のファイルを消す（現像しようとすれば失敗する）。
+    std::fs::remove_file(env.photos.join("IMG_0001.jpg")).unwrap();
+    let r = export(&core, &[v1], &skip, &out);
+    assert_eq!((r.written, r.skipped, r.failed), (0, 1, 0), "{r:?}");
+    assert!(matches!(
+        &r.items[0].outcome,
+        ExportOutcome::Skipped { existing: Some(p), .. } if *p == written
+    ));
+    assert_eq!(
+        std::fs::read(&written).unwrap(),
+        before,
+        "既存のファイルは変えない"
+    );
+}
+
 /// テスト 5: JPEG / TIFF / PNG、色空間、長辺の指定、GPS の削除、原本と同じ場所・同じ名前への書き出しの
 /// 拒否、衝突時の連番。元ファイルは変わらない（DATA-01）。
 #[test]

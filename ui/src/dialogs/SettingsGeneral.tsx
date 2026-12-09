@@ -51,6 +51,7 @@ export function SettingsGeneral() {
   const [ffmpegDir, setFfmpegDir] = useState<string | null>(saved?.ffmpeg_dir ?? null);
   const [gpu, setGpu] = useState<GpuMode>(saved?.gpu ?? "auto");
   const [backupOnClose, setBackupOnClose] = useState(saved?.backup_on_close ?? false);
+  const [preventSleep, setPreventSleep] = useState(saved?.prevent_sleep_while_exporting ?? false);
   const [tools, setTools] = useState<ExternalTools | null>(status?.tools ?? null);
   const [checking, setChecking] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -78,7 +79,10 @@ export function SettingsGeneral() {
 
   const dirty =
     !!saved &&
-    ((saved.ffmpeg_dir ?? null) !== ffmpegDir || saved.gpu !== gpu || saved.backup_on_close !== backupOnClose);
+    ((saved.ffmpeg_dir ?? null) !== ffmpegDir ||
+      saved.gpu !== gpu ||
+      saved.backup_on_close !== backupOnClose ||
+      (saved.prevent_sleep_while_exporting ?? false) !== preventSleep);
 
   const choose = async () => {
     try {
@@ -93,7 +97,12 @@ export function SettingsGeneral() {
     setBusy(true);
     setError(null);
     try {
-      const settings = await app.updateAppSettings({ ffmpeg_dir: ffmpegDir, gpu, backup_on_close: backupOnClose });
+      const settings = await app.updateAppSettings({
+        ffmpeg_dir: ffmpegDir,
+        gpu,
+        backup_on_close: backupOnClose,
+        prevent_sleep_while_exporting: preventSleep,
+      });
       const cur = appStore.get().status;
       if (cur) actions.setStatus({ ...cur, settings, tools: tools ?? cur.tools });
       actions.notify("success", "設定を保存しました", whenEffective(appStore.get().catalog !== null));
@@ -162,6 +171,19 @@ export function SettingsGeneral() {
             アプリの終了時に毎回カタログをバックアップする
             <span className="desc">
               オフのときも、前回のバックアップから 1 日以上たっていれば、カタログを開いたときと終了時に自動でバックアップします（新しいものから 5 世代を残します）
+            </span>
+          </span>
+        </label>
+      </div>
+
+      <div className="dlg-section">
+        <h3>書き出し</h3>
+        <label className="dlg-check">
+          <input type="checkbox" checked={preventSleep} onChange={(e) => setPreventSleep(e.target.checked)} />
+          <span>
+            書き出し中は PC をスリープさせない
+            <span className="desc">
+              書き出しの間だけ、操作がなくてもスリープしないようにします（画面は消えます）。保存するとすぐに有効になります。ノート PC のふたを閉じたときや、電源ボタンでのスリープは止めません
             </span>
           </span>
         </label>

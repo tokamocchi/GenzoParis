@@ -38,6 +38,7 @@ import {
   KeywordDialog,
 } from "./OrganizeDialogs";
 import { PasteSettingsDialog, ResetDevelopDialog, UpgradeProcessDialog } from "./PasteSettingsDialog";
+import { QuitWhileExportingDialog } from "./QuitWhileExportingDialog";
 import { ExternalEditDialog } from "./ExternalEditDialog";
 import { SmartPreviewDialog } from "./SmartPreviewDialog";
 import { XmpSidecarDialog } from "./XmpSidecarDialog";
@@ -173,6 +174,9 @@ export function Dialogs() {
     case "close_failed":
       // 理由が変わったら出し直す（再試行の結果など）。
       body = <CloseFailedDialog key={JSON.stringify(dialog.failure)} failure={dialog.failure} quitting={dialog.quitting} />;
+      break;
+    case "quit_while_exporting":
+      body = <QuitWhileExportingDialog />;
       break;
     case "crash_reports":
       body = <CrashReportsDialog reports={dialog.reports} />;
