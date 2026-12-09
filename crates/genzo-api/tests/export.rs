@@ -73,7 +73,11 @@ fn skip_existing_before_rendering() {
         &r.items[0].outcome,
         ExportOutcome::Skipped { existing: Some(p), .. } if *p == written
     ));
-    assert_eq!(std::fs::read(&written).unwrap(), before, "既存のファイルは変えない");
+    assert_eq!(
+        std::fs::read(&written).unwrap(),
+        before,
+        "既存のファイルは変えない"
+    );
 }
 
 /// テスト 5: JPEG / TIFF / PNG、色空間、長辺の指定、GPS の削除、原本と同じ場所・同じ名前への書き出しの
