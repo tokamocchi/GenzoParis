@@ -72,6 +72,8 @@ import {
   isFullyVisible,
   MAX_RANGE,
   type NavKey,
+  wheelCellSize,
+  wheelPixels,
   navigateLayout,
   pageRows,
   revealOffset,
@@ -463,6 +465,27 @@ export function Grid() {
     setCellSize(v);
     save("cellSize", v);
   };
+  // Ctrl / ⌘ ＋ホイールでサムネイルの大きさを変える（gridMath の wheelCellSize。ブラウザの拡大縮小は止める）。
+  const cellSizeRef = useRef(cellSize);
+  cellSizeRef.current = cellSize;
+  const sizeWheelRest = useRef(0);
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.deltaY === 0) return;
+      e.preventDefault();
+      const px = wheelPixels(e.deltaY, e.deltaMode, el.clientHeight);
+      const r = wheelCellSize(cellSizeRef.current, sizeWheelRest.current, px);
+      sizeWheelRest.current = r.rest;
+      if (r.size === cellSizeRef.current) return;
+      cellSizeRef.current = r.size;
+      setCellSize(r.size);
+      save("cellSize", r.size);
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, []);
 
   // --- 描画 ---
   const selected = useMemo(() => new Set(selection.ids), [selection.ids]);
@@ -666,7 +689,7 @@ export function Grid() {
             if (SLIDER_KEYS.has(e.key)) e.stopPropagation();
           }}
           onDoubleClick={() => changeCellSize(CELL_SIZE.default)}
-          title="ダブルクリックで既定の大きさに戻す"
+          title="ダブルクリックで既定の大きさに戻す（グリッドの上で Ctrl / ⌘ ＋ホイールでも変えられます）"
         />
       </div>
     </div>

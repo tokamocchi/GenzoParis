@@ -414,6 +414,25 @@ export function anchoredOffset(
   return clampVirtual(newTop - rel, next, viewHeight);
 }
 
+/** Ctrl / ⌘ ＋ホイールでサムネイルの大きさを 1 段変えるのに要るホイールの量（px。仮置き）。 */
+export const CELL_SIZE_WHEEL_PX = 60;
+/** Ctrl / ⌘ ＋ホイールの 1 段で変えるサムネイルの大きさ（px）。 */
+export const CELL_SIZE_WHEEL_STEP = CELL_SIZE.step * 2;
+
+/**
+ * Ctrl / ⌘ ＋ホイールでのサムネイルの大きさ: たまった量 `rest` に `pixels` を足し、1 段ぶんたまるごとに大きさを
+ * 変える（上へ回すと大きく、下へ回すと小さく。トラックパッドのピンチは細かい量が続けて届くので、ためてから変える）。
+ * 端に当たったら、たまった量は捨てる（逆へ回したときにすぐ動くように）。
+ */
+export function wheelCellSize(size: number, rest: number, pixels: number): { size: number; rest: number } {
+  const total = rest + pixels;
+  const steps = Math.trunc(total / CELL_SIZE_WHEEL_PX);
+  if (steps === 0) return { size, rest: total };
+  const next = Math.min(CELL_SIZE.max, Math.max(CELL_SIZE.min, size - steps * CELL_SIZE_WHEEL_STEP));
+  const clamped = next === CELL_SIZE.min || next === CELL_SIZE.max;
+  return { size: next, rest: clamped ? 0 : total - steps * CELL_SIZE_WHEEL_PX };
+}
+
 /** ホイールの量（WheelEvent の deltaY・deltaMode）を px にする（行は 40 px・ページは表示の高さとみなす。仮置き）。 */
 export function wheelPixels(deltaY: number, deltaMode: number, viewHeight: number): number {
   if (deltaMode === 1) return deltaY * 40;
