@@ -33,10 +33,8 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot } from "../components/Marks";
 import { formatCount } from "../dialogs/dialogFormat";
 import { COLOR_LABEL_NAMES, formatCaptureTime } from "../format";
-import { MENU_SEPARATOR, type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
-import { pasteFromClipboard } from "../dialogs/CopySettingsDialog";
+import { type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
 import { filmstripPasteTargets } from "../dialogs/pasteLogic";
-import { comboLabel } from "../keyboard";
 import { FLAG_TOGGLES, LABEL_CHOICES, toggleFlag, toggleLabel } from "../library/filterLogic";
 import { photoMenuItems } from "../library/photoMenu";
 import { FastScrollDetector } from "../library/scrollMapper";
@@ -262,34 +260,18 @@ export function Filmstrip() {
  * 1 枚を選び直してから実行する。
  */
 function filmstripMenu(id: VariantId, index: number): MenuEntry[] {
-  const { clipboard, selection } = appStore.get();
+  const { selection } = appStore.get();
   const item = searchCache.getLoadedById(id);
-  const targets = filmstripPasteTargets(id, selection, actions.pasteTargets());
-  const n = targets.length > 1 ? `（${formatCount(targets.length)} 枚）` : "";
-  return [
-    {
-      label: "現像設定をコピー…",
-      disabled: item?.kind === "video",
-      onSelect: () => actions.openDialog({ kind: "copy_settings", variantId: id }),
+  return photoMenuItems({
+    targets: 1,
+    item,
+    pasteTargets: filmstripPasteTargets(id, selection, actions.pasteTargets()),
+    before: async () => {
+      const sel = appStore.get().selection;
+      const only = sel.current === id && (sel.ids.length === 0 || (sel.ids.length === 1 && sel.ids[0] === id));
+      return only || actions.selectIndex(index, { expect: id });
     },
-    {
-      // 項目を選んでコピーしていればそのまま写す。なければ貼り付けのダイアログで選ぶ（「…」を付ける）。
-      label: `現像設定を貼り付け${clipboard && !clipboard.groups ? "…" : ""}${n}`,
-      hint: comboLabel("mod+shift+v"),
-      disabled: !clipboard,
-      onSelect: () => void pasteFromClipboard(targets),
-    },
-    MENU_SEPARATOR,
-    ...photoMenuItems({
-      targets: 1,
-      item,
-      before: async () => {
-        const sel = appStore.get().selection;
-        const only = sel.current === id && (sel.ids.length === 0 || (sel.ids.length === 1 && sel.ids[0] === id));
-        return only || actions.selectIndex(index, { expect: id });
-      },
-    }),
-  ];
+  });
 }
 
 /**

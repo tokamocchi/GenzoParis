@@ -5,9 +5,10 @@
 //   プレビューのクリッピングの表示（J）を切り替える。
 // - 処理した側（GPU / CPU）と品質（簡易 / 最終）を小さく出す。
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { HistogramData } from "../api/types";
+import { type MenuAt, PopupMenu } from "../components/Menu";
 import { comboLabel } from "../keyboard";
 import { useDevelop } from "../state/develop";
 import { clipIndicators, formatRatio, histogramHeights, histogramScale } from "./pixels";
@@ -70,13 +71,35 @@ export function Histogram() {
     return () => ro.disconnect();
   }, [histogram]);
 
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const marks = clipIndicators(histogram);
   const total = histogram?.pixel_count ?? 0;
   const lowText = `黒つぶれ（いずれかのチャンネルが 0 の画素）: ${formatRatio(histogram?.clipped_low.any ?? 0, total)}`;
   const highText = `白飛び（いずれかのチャンネルが 255 の画素）: ${formatRatio(histogram?.clipped_high.any ?? 0, total)}`;
   const toggleTitle = `クリックでクリッピングの表示を${showClipping ? "やめる" : "出す"}（${comboLabel("j")}）`;
   return (
-    <div className="dp-histo">
+    <div
+      className="dp-histo"
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuAt({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {menuAt && (
+        <PopupMenu
+          at={menuAt}
+          label="ヒストグラム"
+          onClose={() => setMenuAt(null)}
+          items={[
+            {
+              label: "白飛び・黒つぶれを表示",
+              hint: comboLabel("j"),
+              checked: showClipping,
+              onSelect: toggleClipping,
+            },
+          ]}
+        />
+      )}
       <canvas ref={ref} role="img" aria-label="ヒストグラム" />
       <button
         className={`dp-clip-mark low${marks.low ? " on" : ""}${showClipping ? " active" : ""}`}

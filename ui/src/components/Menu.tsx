@@ -1,6 +1,7 @@
 // 小さなメニュー（行の「…」のボタン・右クリック。キーワード・コレクションの一覧、グリッドの写真で使う）。
 //
-// - 外をクリックする・Esc・項目を選ぶと閉じる。画面の端からはみ出さないように位置を寄せる。
+// - 外をクリックする・Esc・項目を選ぶと閉じる。画面の端からはみ出さないように位置を寄せる。画面の高さに
+//   入らないときは、中をスクロールする（スクロールしたら、開いているサブメニューは閉じる。位置がずれるので）。
 // - 項目は button（キーボードの Tab・Enter で選べる）。開いたら最初の項目にフォーカスを移す。
 // - 項目をまとめたサブメニュー（MenuSub。1 段だけ）: カーソルを載せる・クリック・→ で右に開き（右に入らなければ
 //   左）、← で閉じる。ほかの項目へカーソルを移すと少し待って切り替える（斜めに動かしても閉じないように）。
@@ -188,6 +189,11 @@ export function PopupMenu(props: { at: MenuAt | null; items: MenuEntry[]; onClos
       aria-label={props.label}
       style={{ left: (pos ?? at).x, top: (pos ?? at).y }}
       onKeyDown={(e) => e.stopPropagation()}
+      onScroll={(e) => {
+        if (e.target !== e.currentTarget) return;
+        cancelSwitch();
+        setOpen(null);
+      }}
     >
       {props.items.map((it, i) =>
         it === MENU_SEPARATOR ? (

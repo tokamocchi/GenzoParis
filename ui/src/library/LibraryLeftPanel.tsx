@@ -18,6 +18,7 @@
 import { Icon } from "../components/Icon";
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 
+import * as appApi from "../api/app";
 import * as core from "../api/core";
 import type { CatalogStats, FolderId, FolderInfo, VolumeInfo } from "../api/types";
 import { MENU_SEPARATOR, type MenuAt, MenuButton, type MenuEntry, PopupMenu } from "../components/Menu";
@@ -26,6 +27,7 @@ import { actions, useApp } from "../state/app";
 import { openMoveFiles, openRelink, refreshVolumes, showMissingOnly, startCheckMissing } from "../state/files";
 import { CollectionPanel } from "./CollectionPanel";
 import { folderMarks, offlineVolumesText } from "./fileOpsLogic";
+import { revealLabel } from "./stackLogic";
 import {
   ancestorKeys,
   buildFolderTree,
@@ -109,6 +111,8 @@ export function LibraryLeftPanel() {
   const [volumes, setVolumes] = useState<VolumeInfo[] | null>(null);
   const [folderError, setFolderError] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ at: MenuAt; folder: FolderInfo } | null>(null);
+  // フォルダの一覧の空いている所の右クリック（取り込み・すべてのフォルダの操作）。
+  const [areaMenu, setAreaMenu] = useState<MenuAt | null>(null);
   // 「…」を押して、まとめずにすべての区切りを出している行（行の鍵）。
   const [expanded, setExpanded] = useState<ReadonlySet<FolderId>>(() => new Set());
   const drag = usePhotoDrag();
@@ -269,6 +273,15 @@ export function LibraryLeftPanel() {
         label: "移動…",
         disabled: isRoot || !marks.droppable,
         onSelect: () => actions.openDialog({ kind: "move_folder", folderId: f.folder_id }),
+      },
+      MENU_SEPARATOR,
+      {
+        // フォルダを OS のファイル管理（エクスプローラー・Finder）で、選んだ状態で表示する（開かない・何も変えない）。
+        label: revealLabel(),
+        disabled: !f.path || marks.offline || marks.missing,
+        onSelect: () => {
+          if (f.path) void appApi.revealPath(f.path).catch((e) => actions.reportError(e, "フォルダを表示できません"));
+        },
       },
       MENU_SEPARATOR,
       {
@@ -454,6 +467,7 @@ export function LibraryLeftPanel() {
             <MenuButton label="…" title="フォルダの操作" items={allFoldersMenu} />
           </>
         }
+        onAreaMenu={setAreaMenu}
       >
         {folderError && (
           <div>
@@ -504,6 +518,18 @@ export function LibraryLeftPanel() {
       </Section>
 
       {menu && <PopupMenu at={menu.at} items={folderMenu(menu.folder)} onClose={() => setMenu(null)} label="フォルダの操作" />}
+      {areaMenu && (
+        <PopupMenu
+          at={areaMenu}
+          label="フォルダの操作"
+          onClose={() => setAreaMenu(null)}
+          items={[
+            { label: "フォルダを取り込む…", onSelect: () => actions.openDialog({ kind: "import" }) },
+            MENU_SEPARATOR,
+            ...allFoldersMenu(),
+          ]}
+        />
+      )}
       <CollectionPanel />
       <KeywordPanel />
     </div>

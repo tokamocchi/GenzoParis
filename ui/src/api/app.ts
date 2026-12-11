@@ -56,6 +56,8 @@ export const revealVariantFile = (variantId: VariantId) =>
   call<void>("reveal_variant_file", { variantId });
 export const openVariantFile = (variantId: VariantId) =>
   call<void>("open_variant_file", { variantId });
+/** メインウィンドウのフルスクリーンを切り替える（F11。切り替えた後がフルスクリーンなら true）。 */
+export const toggleFullscreen = () => call<boolean>("toggle_fullscreen");
 /** ファイル・フォルダを OS のファイル管理（エクスプローラー・Finder）で表示する（EXP-10。開かずに、場所を見せるだけ）。 */
 export const revealPath = (path: string) => call<void>("reveal_path", { path });
 

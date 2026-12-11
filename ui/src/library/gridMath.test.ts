@@ -21,6 +21,7 @@ import {
   rowTop,
   toPhysical,
   toVirtual,
+  wheelCellSize,
   wheelPixels,
 } from "./gridMath";
 
@@ -209,6 +210,26 @@ describe("キーボードの移動", () => {
     const l = gridLayout(900, 100, 160);
     expect(pageRows(l, 650)).toBe(4);
     expect(pageRows(l, 10)).toBe(1);
+  });
+});
+
+describe("Ctrl ＋ホイールでのサムネイルの大きさ", () => {
+  it("上へ回すと大きく、下へ回すと小さくする", () => {
+    expect(wheelCellSize(160, 0, -60)).toEqual({ size: 176, rest: 0 });
+    expect(wheelCellSize(160, 0, 120)).toEqual({ size: 128, rest: 0 });
+  });
+
+  it("細かい量はためてから変える", () => {
+    const a = wheelCellSize(160, 0, -25);
+    expect(a).toEqual({ size: 160, rest: -25 });
+    const b = wheelCellSize(a.size, a.rest, -25);
+    expect(b).toEqual({ size: 160, rest: -50 });
+    expect(wheelCellSize(b.size, b.rest, -25)).toEqual({ size: 176, rest: -15 });
+  });
+
+  it("端を越えない（たまった量は捨てる）", () => {
+    expect(wheelCellSize(312, 0, -600)).toEqual({ size: 320, rest: 0 });
+    expect(wheelCellSize(96, 0, 100)).toEqual({ size: 96, rest: 0 });
   });
 });
 

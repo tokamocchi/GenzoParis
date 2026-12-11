@@ -1,19 +1,31 @@
-// 上の帯（カタログ名・表示モード（グリッド・ルーペ・比較・選別・地図・現像）・取り込み・書き出し・ジョブ・設定）。
+// 上の帯（カタログ名・表示モード・取り込み・書き出し・ジョブ・設定）。
+//
+// 表示モードは、よく使う「グリッド・ルーペ・現像」をタブで並べ、「比較・選別・地図」は「ほかの表示」のメニューに
+// まとめる（表示している間は、ボタンにその名前を出して選択中の見た目にする。キーは C・N・Shift + M のまま）。
 //
 // 「書き出し」の横の「▾」は、すぐ書き出すメニュー（EXP-10）: 前回と同じ設定・同じ書き出し先か、書き出しプリセットの
 // 設定で、ダイアログを開かずに書き出す（dialogs/exportRun.ts）。
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+
+import * as appApi from "../api/app";
 
 import { exportMenuPresets } from "../dialogs/exportLogic";
 import { exportWithPrevious, exportWithPreset } from "../dialogs/exportRun";
 import { JobsIndicator } from "../dialogs/JobsIndicator";
 import { Icon } from "./Icon";
-import { MENU_SEPARATOR, MenuButton, type MenuEntry } from "./Menu";
+import { MENU_SEPARATOR, type MenuAt, MenuButton, type MenuEntry, PopupMenu } from "./Menu";
+import { copyText } from "../library/clipboard";
+import { revealLabel } from "../library/stackLogic";
 import { comboLabel } from "../keyboard";
-import { actions, useApp } from "../state/app";
+import { actions, type Mode, useApp } from "../state/app";
 import { openCompare, openSurvey } from "../state/compare";
 import { reloadPresets, usePresets } from "../state/presets";
+
+/** 「ほかの表示」のメニューにまとめる表示モードの名前（タブに出す 3 つは null）。 */
+export function otherModeLabel(mode: Mode): string | null {
+  return mode === "compare" ? "比較" : mode === "survey" ? "選別" : mode === "map" ? "地図" : null;
+}
 
 function baseName(p: string): string {
   return p.split(/[\\/]/).filter(Boolean).pop() ?? p;
@@ -30,6 +42,38 @@ export function TopBar() {
   useEffect(() => {
     if (catalogPath !== null) void reloadPresets("export");
   }, [catalogPath]);
+  // カタログ名の右クリック（カタログの場所を OS のファイル管理で表示・パスのコピー・設定）。
+  const [catalogMenu, setCatalogMenu] = useState<MenuAt | null>(null);
+  const catalogItems = (): MenuEntry[] => [
+    {
+      label: `カタログの場所を${revealLabel()}`,
+      disabled: catalogPath === null,
+      onSelect: () => {
+        if (catalogPath !== null) {
+          void appApi.revealPath(catalogPath).catch((e) => actions.reportError(e, "カタログの場所を表示できません"));
+        }
+      },
+    },
+    {
+      label: "カタログのパスをコピー",
+      disabled: catalogPath === null,
+      onSelect: () => catalogPath !== null && void copyText(catalogPath, "カタログのパス"),
+    },
+    MENU_SEPARATOR,
+    { label: "統計…", onSelect: () => actions.openDialog({ kind: "stats" }) },
+    { label: "設定…", hint: comboLabel("mod+,"), onSelect: () => actions.openDialog({ kind: "settings" }) },
+  ];
+  const other = otherModeLabel(mode);
+  const otherModes = (): MenuEntry[] => [
+    { label: "比較（選択と候補の 2 枚を並べる）", hint: comboLabel("c"), checked: mode === "compare", onSelect: () => void openCompare() },
+    { label: "選別（選んだ写真を並べる）", hint: comboLabel("n"), checked: mode === "survey", onSelect: () => openSurvey() },
+    {
+      label: "地図（撮影地に並べ、地図から探す）",
+      hint: comboLabel("shift+m"),
+      checked: mode === "map",
+      onSelect: () => actions.setMode("map"),
+    },
+  ];
   const exportMenu = (): MenuEntry[] => {
     const presets = exportMenuPresets(exportPresets);
     return [
@@ -61,10 +105,18 @@ export function TopBar() {
         Genzo<b>Paris</b>
       </span>
       {catalog && (
-        <span className="catalog-name" title={catalog.catalog_path}>
+        <span
+          className="catalog-name"
+          title={`${catalog.catalog_path}\n右クリックでカタログの場所を表示`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setCatalogMenu({ x: e.clientX, y: e.clientY });
+          }}
+        >
           {baseName(catalog.catalog_path)}
         </span>
       )}
+      {catalogMenu && <PopupMenu at={catalogMenu} items={catalogItems()} onClose={() => setCatalogMenu(null)} label="カタログ" />}
       <nav className="mode-tabs" aria-label="表示">
         <button className={mode === "grid" ? "on" : ""} onClick={() => actions.setMode("grid")} title={`グリッド（${comboLabel("g")}）`}>
           グリッド
@@ -72,30 +124,19 @@ export function TopBar() {
         <button className={mode === "loupe" ? "on" : ""} onClick={() => actions.setMode("loupe")} title={`ルーペ（${comboLabel("e")}）`}>
           ルーペ
         </button>
-        <button
-          className={mode === "compare" ? "on" : ""}
-          onClick={() => void openCompare()}
-          title={`比較表示: 選択と候補の 2 枚を並べる（${comboLabel("c")}）`}
-        >
-          比較
-        </button>
-        <button
-          className={mode === "survey" ? "on" : ""}
-          onClick={() => openSurvey()}
-          title={`選別表示: 選んだ写真を並べる（${comboLabel("n")}）`}
-        >
-          選別
-        </button>
-        <button
-          className={mode === "map" ? "on" : ""}
-          onClick={() => actions.setMode("map")}
-          title={`地図: 写真を撮影地に並べ、地図から探す（${comboLabel("shift+m")}）`}
-        >
-          地図
-        </button>
         <button className={mode === "develop" ? "on" : ""} onClick={() => actions.setMode("develop")} title={`現像（${comboLabel("d")}）`}>
           現像
         </button>
+        <span className={`mode-more${other ? " on" : ""}`}>
+          <MenuButton
+            label="ほかの表示"
+            title={`ほかの表示: 比較（${comboLabel("c")}）・選別（${comboLabel("n")}）・地図（${comboLabel("shift+m")}）`}
+            items={otherModes}
+          >
+            {other ?? "ほかの表示"}
+            <Icon name="chevronDown" size={12} />
+          </MenuButton>
+        </span>
       </nav>
       <span className="spacer" />
       <label className="btn ghost small" title="評価・フラグ・カラーラベルを付けたら次の写真へ進む">

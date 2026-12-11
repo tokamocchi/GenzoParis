@@ -19,7 +19,9 @@ import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from 
 
 import type { Rating, VariantId, VariantSummary } from "../api/types";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
+import { type MenuAt, PopupMenu } from "../components/Menu";
 import { comboLabel, isTyping, useHotkeys } from "../keyboard";
+import { photoMenuItems } from "../library/photoMenu";
 import { actions, appStore, useApp } from "../state/app";
 import { focusSurvey, removeSurveyPhoto, stepSurvey, surveyOf } from "../state/compare";
 import { searchCache, thumbRevs, useSearchVersion } from "../state/search";
@@ -281,6 +283,8 @@ function SurveyCell(props: {
   const cls = `survey-cell${props.active ? " active" : ""}`;
   // 取り消せるように、履歴に積む書き込みを使う（state/app.ts の setRatingOf）。
   const setRating = (r: Rating) => void actions.setRatingOf([id], r);
+  // 右クリックのメニュー（写真の操作。選んだら、この写真を作業中にしてから実行する。library/photoMenu.ts）。
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   const onDoubleClick = (e: ReactMouseEvent<HTMLDivElement>) => {
     const o = (summary && orientedSize(summary.width, summary.height, summary.orientation)) ?? { width: 3, height: 2 };
     const box = fitRect(o.width, o.height, rect.width, photoH, 4);
@@ -293,8 +297,29 @@ function SurveyCell(props: {
       className={cls}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
       onClick={() => focusSurvey(id)}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        setMenuAt({ x: e.clientX, y: e.clientY });
+      }}
       title={summary?.file_name}
     >
+      {menuAt && (
+        <PopupMenu
+          at={menuAt}
+          label="写真の操作"
+          onClose={() => setMenuAt(null)}
+          items={photoMenuItems({
+            targets: 1,
+            item: summary ?? undefined,
+            pasteTargets: [id],
+            before: async () => {
+              const sel = appStore.get().selection;
+              if (sel.current !== id) await actions.selectIds(sel.ids, id);
+              return appStore.get().selection.current === id;
+            },
+          })}
+        />
+      )}
       <div className="survey-photo" style={{ height: photoH }} onDoubleClick={onDoubleClick}>
         {summary ? (
           <SurveyPhoto key={id} summary={summary} width={rect.width} height={photoH} dpr={props.dpr} />

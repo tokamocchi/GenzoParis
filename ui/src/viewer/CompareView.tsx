@@ -23,7 +23,9 @@ import { type Frame, drawFrame } from "../api/frames";
 import type { RegionInfo, VariantSummary } from "../api/types";
 import { previewUrl } from "../api/uri";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
+import { type MenuAt, PopupMenu } from "../components/Menu";
 import { comboLabel, isTyping, useHotkeys } from "../keyboard";
+import { photoMenuItems } from "../library/photoMenu";
 import { actions, appStore, useApp } from "../state/app";
 import {
   makeCandidateSelect,
@@ -438,8 +440,34 @@ export interface PaneProps {
 
 function ComparePane(props: PaneProps) {
   const { summary, side } = props;
+  // 右クリックのメニュー（写真の操作。選んだら、この面を作業中にしてから実行する。library/photoMenu.ts）。
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
   return (
-    <div className={`compare-pane${props.active ? " active" : ""}`} aria-label={SIDE_LABEL[side]}>
+    <div
+      className={`compare-pane${props.active ? " active" : ""}`}
+      aria-label={SIDE_LABEL[side]}
+      onContextMenu={(e) => {
+        if (!summary) return;
+        e.preventDefault();
+        setMenuAt({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {menuAt && summary && (
+        <PopupMenu
+          at={menuAt}
+          label="写真の操作"
+          onClose={() => setMenuAt(null)}
+          items={photoMenuItems({
+            targets: 1,
+            item: summary,
+            pasteTargets: [summary.variant_id],
+            before: async () => {
+              await setCompareActive(side);
+              return appStore.get().selection.current === summary.variant_id;
+            },
+          })}
+        />
+      )}
       {summary ? (
         <PanePhoto key={summary.variant_id} {...props} summary={summary} />
       ) : (

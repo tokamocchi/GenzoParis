@@ -8,13 +8,14 @@
 // | 右 | グリッド・ルーペ・比較・選別・地図: MetadataPanel / 現像: DevelopPanel |
 // | 下 | ルーペ・比較・選別・地図・現像: Filmstrip、StatusBar |
 
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 import * as appApi from "./api/app";
 import "./styles/accent";
 import { inTauri } from "./api/bridge";
 import { onCloseFailed, onQuitRequested, startCoreEvents } from "./api/events";
 import { displayTarget } from "./api/frames";
+import { PanelHandle } from "./components/PanelHandle";
 import { StatusBar } from "./components/StatusBar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
@@ -28,18 +29,19 @@ import { Dialogs } from "./dialogs/Dialogs";
 import { exportWithPrevious } from "./dialogs/exportRun";
 import { uiErrorText } from "./dialogs/logsLogic";
 import { WelcomeScreen } from "./dialogs/WelcomeScreen";
-import { useHotkeys } from "./keyboard";
-import { FilterBar } from "./library/FilterBar";
+import { isTyping, useHotkeys } from "./keyboard";
+import { FilterBar, focusSearchInput } from "./library/FilterBar";
 import { Grid } from "./library/Grid";
 import { MapView } from "./library/MapView";
 import { LibraryLeftPanel } from "./library/LibraryLeftPanel";
 import { MetadataPanel } from "./library/MetadataPanel";
 import { PhotoDragGhost } from "./library/PhotoDragGhost";
 import { installAutoSync } from "./state/autoSync";
-import { actions, appStore, useApp } from "./state/app";
+import { actions, appStore, selectsMany, useApp } from "./state/app";
 import { openCompare, openSurvey } from "./state/compare";
 import { developStore, installDevelopEvents, redo, undo } from "./state/develop";
 import { openRenameFiles } from "./state/files";
+import { toggleBothPanels, togglePanel, useLayout } from "./state/layout";
 import { deleteKeyAction, focusKeywordInput, toggleTargetCollection } from "./state/organize";
 import { createVirtualCopyOf, groupIntoStack, setStackTop, toggleStack, unstackTargets } from "./state/stacks";
 import { CompareView } from "./viewer/CompareView";
@@ -164,6 +166,16 @@ function useGlobalHotkeys(enabled: boolean) {
         : {}),
       "mod+a": () => actions.selectAll(),
       "mod+d": () => actions.selectNone(),
+      // 選択の反転（グリッド・地図。ルーペ・現像は表示中の 1 枚が対象なので使わない）。
+      "mod+i": () => {
+        if (selectsMany(appStore.get().mode)) void actions.selectBy({ kind: "invert" });
+      },
+      // テキストの検索欄へ移る（絞り込みの帯。帯のない画面では、グリッドに切り替えてから移る）。
+      "mod+f": () => {
+        if (focusSearchInput()) return;
+        actions.setMode("grid");
+        requestAnimationFrame(() => focusSearchInput());
+      },
       "mod+shift+i": () => actions.openDialog({ kind: "import" }),
       "mod+shift+e": () => {
         const ids = actions.targets();
@@ -172,6 +184,11 @@ function useGlobalHotkeys(enabled: boolean) {
       // 前回と同じ設定・同じ書き出し先で、ダイアログを開かずに書き出す（EXP-10。Lightroom Classic と同じつもりのキー）。
       "mod+alt+shift+e": () => void exportWithPrevious(actions.targets()),
       "mod+,": () => actions.openDialog({ kind: "settings" }),
+      // 左右のパネルの開閉（state/layout.ts。境目のクリック・右クリックでも）と、フルスクリーン。
+      Tab: () => toggleBothPanels(),
+      F7: () => togglePanel("left"),
+      F8: () => togglePanel("right"),
+      F11: () => void toggleFullscreen(),
       "shift+?": () => actions.openDialog({ kind: "shortcuts" }),
       // 手動のコレクションを表示している間は、そのコレクションから外す（写真は消えない。state/organize.ts）。
       Delete: () => void deleteKeyAction(),
@@ -255,14 +272,30 @@ function useGlobalHotkeys(enabled: boolean) {
   );
 }
 
+/** フルスクリーンを切り替える（アプリのウィンドウ。ブラウザでの確認ではページの全画面表示）。 */
+async function toggleFullscreen(): Promise<void> {
+  try {
+    if (inTauri()) await appApi.toggleFullscreen();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch (e) {
+    actions.reportError(e, "フルスクリーンを切り替えられません");
+  }
+}
+
 function Workspace() {
   const mode = useApp((s) => s.mode);
   const dialog = useApp((s) => s.dialog);
+  const layout = useLayout((s) => s);
   useGlobalHotkeys(dialog === null);
+  const mainClass = `main${layout.leftHidden ? " no-left" : ""}${layout.rightHidden ? " no-right" : ""}`;
+  const mainStyle = { "--left-w": `${layout.leftWidth}px`, "--panel-w": `${layout.rightWidth}px` } as CSSProperties;
   return (
     <div className="app" data-mode={mode}>
       <TopBar />
-      <div className="main">
+      <div className={mainClass} style={mainStyle}>
+        <PanelHandle side="left" />
+        <PanelHandle side="right" />
         <aside className="left">{mode === "develop" ? <DevelopLeftPanel /> : <LibraryLeftPanel />}</aside>
         <section className="center">
           {mode === "grid" && (
@@ -291,7 +324,27 @@ function Workspace() {
   );
 }
 
+/**
+ * WebView の既定の右クリックのメニュー（再読み込み・印刷など）を出さない。アプリのメニューを出した所（既定を止めて
+ * ある）はそのまま。文字の入力欄と、文字を選んでいるとき（コピー）は、OS のメニューを残す。開発中は Shift を
+ * 押しながらの右クリックで既定のメニュー（検証）を出せる。
+ */
+function useNoDefaultContextMenu(): void {
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented || isTyping(e.target)) return;
+      if (import.meta.env.DEV && e.shiftKey) return;
+      const selected = window.getSelection()?.toString() ?? "";
+      if (selected.trim() !== "") return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
+    return () => window.removeEventListener("contextmenu", onMenu);
+  }, []);
+}
+
 export function App() {
+  useNoDefaultContextMenu();
   const status = useApp((s) => s.status);
   const catalog = useApp((s) => s.catalog);
   const catalogError = useApp((s) => s.catalogError);

@@ -875,8 +875,26 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   background: var(--bg-3);
   color: var(--fg-0);
 }
-.mode-tabs button.on {
+.mode-tabs button.on,
+.mode-tabs .mode-more.on > button {
   background: var(--accent-soft);
+  color: var(--accent-text);
+}
+/* 「ほかの表示」（比較・選別・地図のメニュー）: タブより控えめにし、左に細い区切りを入れる。 */
+.mode-tabs .mode-more {
+  display: flex;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line-strong);
+}
+.mode-tabs .mode-more > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: inherit;
+  color: var(--fg-2);
+}
+.mode-tabs .mode-more.on > button {
   color: var(--accent-text);
 }
 /* 左右のパネルは、すき間を空けて置いた角の丸い面にする（上端にごく薄い明るい線を入れて、浮いて見せる）。 */
@@ -887,11 +905,55 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   padding: 0 6px 6px;
   min-height: 0;
 }
+.main {
+  position: relative;
+}
 .main.no-left {
   grid-template-columns: 1fr var(--panel-w);
 }
-.main.no-left > .left {
+.main.no-right {
+  grid-template-columns: var(--left-w) 1fr;
+}
+.main.no-left.no-right {
+  grid-template-columns: 1fr;
+}
+/* パネルだけを隠す（境目の .panel-handle も left・right のクラスを持つので、一緒に消さない。隠している間は、
+   画面の端の帯として残り、クリックで出せる）。 */
+.main.no-left > .left:not(.panel-handle),
+.main.no-right > .right:not(.panel-handle) {
   display: none;
+}
+/* 左右のパネルの境目（components/PanelHandle.tsx。パネルと中央の間の 6px のすき間に置く。隠しているときは画面の端）。 */
+.panel-handle {
+  position: absolute;
+  top: 0;
+  bottom: 6px;
+  width: 6px;
+  z-index: 5;
+  border-radius: 3px;
+  cursor: col-resize;
+  touch-action: none;
+  transition: background 0.12s;
+}
+.panel-handle.left {
+  left: calc(6px + var(--left-w));
+}
+.panel-handle.right {
+  right: calc(6px + var(--panel-w));
+}
+.panel-handle.hidden {
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.05);
+}
+.panel-handle.left.hidden {
+  left: 0;
+}
+.panel-handle.right.hidden {
+  right: 0;
+}
+.panel-handle:hover,
+.panel-handle.dragging {
+  background: var(--accent);
 }
 .left,
 .right {
@@ -946,6 +1008,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   width: max-content;
   min-width: 200px;
   max-width: 360px;
+  /* 項目が多くて画面の高さに入らないときは、中をスクロールする（上下に 4px ずつ空ける。サブメニューは
+     position: fixed なので、ここで切り取られない）。 */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-lg);
@@ -953,6 +1020,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: var(--shadow-pop);
 }
 .menu-item {
+  flex: none;
   display: flex;
   align-items: center;
   width: 100%;

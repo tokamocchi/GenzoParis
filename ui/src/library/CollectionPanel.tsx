@@ -54,6 +54,8 @@ export function CollectionPanel() {
   const [reload, setReload] = useState(0);
   const [open, setOpen] = useState<OpenMap>(() => (openKey ? loadJson(openKey, {}, isOpenMap) : {}));
   const [menu, setMenu] = useState<{ at: MenuAt; node: CollectionInfo } | null>(null);
+  // 一覧の空いている所の右クリック（新しく作る）。
+  const [areaMenu, setAreaMenu] = useState<MenuAt | null>(null);
   const [keywordNames, setKeywordNames] = useState<Map<number, string>>(new Map());
   const [folderNames, setFolderNames] = useState<Map<number, string>>(new Map());
   const drag = usePhotoDrag();
@@ -174,6 +176,7 @@ export function CollectionPanel() {
       id="lib.collections"
       title={`コレクション${list ? `（${list.length.toLocaleString("ja-JP")}）` : ""}`}
       right={<MenuButton label="＋" title="コレクションを作る" items={() => createItems(null)} />}
+      onAreaMenu={setAreaMenu}
     >
       {error && (
         <div>
@@ -258,6 +261,7 @@ export function CollectionPanel() {
         </div>
       )}
       {menu && <PopupMenu at={menu.at} items={menuItems(menu.node)} onClose={() => setMenu(null)} label="コレクションの操作" />}
+      {areaMenu && <PopupMenu at={areaMenu} items={createItems(null)} onClose={() => setAreaMenu(null)} label="コレクションを作る" />}
     </Section>
   );
 }

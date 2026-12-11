@@ -88,6 +88,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "キーワード・コレクション",
     items: [
       { keys: ["b"], label: "ターゲットコレクションに入れる（すべて入っていれば外す。ターゲットを決めていなければクイックコレクション）" },
+      { keys: ["mod+f"], label: "テキストの検索欄へ（絞り込みの帯。ファイル名・キャプションで探す。Esc で消す）" },
       { keys: ["mod+k"], label: "キーワードの欄へ（グリッド・ルーペ。「場所 > 京都, 家族」の形で入れて Enter）" },
       { keys: ["mod+n"], label: "コレクションを作る（操作の対象の写真を入れられる）" },
     ],
@@ -115,6 +116,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Enter"], label: "ルーペで開く" },
       { keys: ["mod+a"], label: "すべて選ぶ（先頭の 10,000 件まで）" },
       { keys: ["mod+d"], label: "選択を表示中の 1 枚だけにする" },
+      { keys: ["mod+i"], label: "選択を反転（グリッド・地図。先頭の 10,000 件まで）" },
     ],
   },
   {
@@ -154,6 +156,9 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
         label:
           "削除（カタログから除去など。仮想コピーだけを選んでいれば仮想コピーの削除）。手動のコレクションを表示している間は、そのコレクションから外す（写真は消えない）",
       },
+      { keys: ["Tab"], label: "左右のパネルを隠す・出す（境目のドラッグで幅を変えられる）" },
+      { keys: ["F7", "F8"], label: "左のパネル・右のパネルを隠す・出す" },
+      { keys: ["F11"], label: "フルスクリーンの切り替え" },
       { keys: ["mod+,"], label: "設定" },
       { keys: ["shift+?"], label: "ショートカットの一覧" },
     ],

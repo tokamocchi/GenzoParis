@@ -8,11 +8,24 @@
 // - スライダーにフォーカスがあるときの矢印・Home・End・PageUp・PageDown は、スライダーの値を変えるだけに
 //   する（window の全体のショートカット（←→ の写真の移動など）まで届かないようにする。数字キーの評価などは
 //   全体に通す）。
+// - 右クリックで「この項目をリセット」「このパネルをリセット」のメニューを出す（パネルのリセットは、同じ区切り
+//   （.section）の中の「リセット」のボタンを押すのと同じ。ボタンがない・押せない区切りでは選べない）。
 // - 数値の入力欄は IME の全角の数字・記号（"１２"・"－０．５"）も読む。IME の変換中の Enter・Esc では何もしない。
 
 import { type CSSProperties, useEffect, useRef, useState } from "react";
 
 import { isRangeKey } from "../keyboard";
+import { type MenuAt, PopupMenu } from "./Menu";
+
+/** 同じ区切り（.section）の中の「リセット」のボタン（なければ null）。 */
+export function sectionResetButton(from: Element | null): HTMLButtonElement | null {
+  const section = from?.closest(".section");
+  if (!section) return null;
+  for (const b of section.querySelectorAll<HTMLButtonElement>(".section-body button")) {
+    if (b.textContent?.trim() === "リセット") return b;
+  }
+  return null;
+}
 
 /**
  * 入力欄の文字を読む前に整える（IME の全角の数字・記号（"１２"・"－０．５"・"＋"）を NFKC で半角にし、"+" を
@@ -74,6 +87,7 @@ export function Slider(p: SliderProps) {
   const onCommitRef = useRef(p.onCommit);
   onCommitRef.current = p.onCommit;
   const rangeRef = useRef<HTMLInputElement>(null);
+  const [menu, setMenu] = useState<{ at: MenuAt; sectionReset: HTMLButtonElement | null } | null>(null);
   // 待っている間に、このバー以外を押した・キーを押したときに終了をすぐに送る（取り消し・ほかのスライダー・
   // 写真の切り替えなどが、終了より先に動かないように）。
   const outsideRef = useRef<((e: Event) => void) | null>(null);
@@ -160,7 +174,36 @@ export function Slider(p: SliderProps) {
   };
 
   return (
-    <div className={`slider${changed ? " changed" : ""}${origin !== null ? " has-origin" : ""}`} title={p.title}>
+    <div
+      className={`slider${changed ? " changed" : ""}${origin !== null ? " has-origin" : ""}`}
+      title={p.title}
+      onContextMenu={(e) => {
+        // 数値の入力欄では、OS のメニュー（コピー・貼り付け）を出す。
+        if ((e.target as HTMLElement).classList.contains("slider-value")) return;
+        e.preventDefault();
+        setMenu({ at: { x: e.clientX, y: e.clientY }, sectionReset: sectionResetButton(e.currentTarget) });
+      }}
+    >
+      {menu && (
+        <PopupMenu
+          at={menu.at}
+          label={p.label}
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: `「${p.label}」をリセット`,
+              hint: "ダブルクリック",
+              disabled: p.disabled || !changed || (!p.onReset && p.defaultValue === undefined),
+              onSelect: reset,
+            },
+            {
+              label: "このパネルをリセット",
+              disabled: !menu.sectionReset || menu.sectionReset.disabled,
+              onSelect: () => menu.sectionReset?.click(),
+            },
+          ]}
+        />
+      )}
       <span className="slider-label" onDoubleClick={reset}>
         {p.swatch && <span className="slider-swatch" style={{ background: p.swatch }} aria-hidden="true" />}
         {p.label}

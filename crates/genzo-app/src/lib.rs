@@ -356,6 +356,7 @@ pub fn run() {
             commands::reveal_variant_file,
             commands::reveal_path,
             commands::open_variant_file,
+            commands::toggle_fullscreen,
             commands::quit_app,
             commands::ack_quit_request,
             commands::log_folder_info,

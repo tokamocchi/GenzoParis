@@ -55,6 +55,7 @@ import {
   steppedRating,
 } from "./markLogic";
 import { type CatalogChangeSet, searchCache, thumbRevs } from "./search";
+import { nothingToSelectText, pickIndexes, type SelectRule, selectedText } from "./selectLogic";
 import { createStore, useStore } from "./store";
 
 /**
@@ -1713,6 +1714,34 @@ export const actions = {
     appStore.set((s) => ({
       selection: { ...s.selection, ids: s.selection.current !== null ? [s.selection.current] : [] },
     }));
+  },
+  /**
+   * 選択の反転・同じ評価の写真を選ぶ・同じ撮影日の写真を選ぶ（state/selectLogic.ts。対象は selectAll と同じく、
+   * 検索結果の先頭の 10,000 件まで）。表示中の写真が選んだ中になければ、選んだ先頭の写真を表示中にする。
+   */
+  async selectBy(rule: SelectRule) {
+    const seq = ++selectSeq;
+    const n = Math.min(searchCache.count, 10_000);
+    const items = await searchCache.items(0, n);
+    if (seq !== selectSeq) return;
+    const sel = appStore.get().selection;
+    const now = new Set(sel.ids);
+    if (sel.current !== null) now.add(sel.current);
+    const picked = pickIndexes(items, rule, now);
+    if (picked.length === 0) {
+      notify("info", nothingToSelectText(rule));
+      return;
+    }
+    const chosen = picked.map((i) => items[i]);
+    rememberSelected(chosen);
+    const ids = chosen.map((v) => v.variant_id);
+    const keep = sel.current !== null && ids.includes(sel.current);
+    appStore.set((s) => ({
+      selection: keep
+        ? { ...s.selection, ids }
+        : { ids, current: ids[0], currentIndex: picked[0], anchorIndex: picked[0], anchorId: ids[0] },
+    }));
+    notify("info", selectedText(rule, ids.length, searchCache.count > n));
   },
   targets,
   pasteTargets,
