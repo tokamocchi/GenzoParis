@@ -917,8 +917,10 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
 .main.no-left.no-right {
   grid-template-columns: 1fr;
 }
-.main.no-left > .left,
-.main.no-right > .right {
+/* パネルだけを隠す（境目の .panel-handle も left・right のクラスを持つので、一緒に消さない。隠している間は、
+   画面の端の帯として残り、クリックで出せる）。 */
+.main.no-left > .left:not(.panel-handle),
+.main.no-right > .right:not(.panel-handle) {
   display: none;
 }
 /* 左右のパネルの境目（components/PanelHandle.tsx。パネルと中央の間の 6px のすき間に置く。隠しているときは画面の端）。 */
