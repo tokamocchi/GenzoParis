@@ -40,7 +40,10 @@ import {
 import { type Frame, drawFrame } from "../api/frames";
 import type { BeforeSource, CropRect, FrameInfo, RegionInfo, VariantId } from "../api/types";
 import { RANGES } from "../api/types";
+import { MENU_SEPARATOR, type MenuAt, PopupMenu } from "../components/Menu";
 import { comboLabel, isTyping, useHotkeys } from "../keyboard";
+import { photoMenuItems } from "../library/photoMenu";
+import { wheelZoomStep } from "../viewer/viewerMath";
 import { actions, appStore, useApp } from "../state/app";
 import {
   applySettings,
@@ -649,6 +652,37 @@ function Stage() {
     });
   };
 
+  // ホイール: 上へ回すとカーソルの点を等倍表示、下へ回すと全体表示（viewer/viewerMath.ts の wheelZoomStep。ルーペと同じ）。
+  const wheelRest = useRef(0);
+  const onWheelZoom = (e: WheelEvent) => {
+    if (e.deltaY === 0 || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const r = wheelZoomStep(wheelRest.current, e.deltaMode === 0 ? e.deltaY : e.deltaY * 40);
+    wheelRest.current = r.rest;
+    if (r.step === "in" && !zoomed && canZoom) {
+      const pt = pointToImage(e.clientX, e.clientY) ?? { fx: 0.5, fy: 0.5 };
+      setZoom({
+        centerX: clampCenter(outW, viewPxW, pt.fx * outW),
+        centerY: clampCenter(outH, viewPxH, pt.fy * outH),
+      });
+    } else if (r.step === "out" && zoomed) {
+      setZoom(null);
+    }
+  };
+  const onWheelRef = useRef(onWheelZoom);
+  onWheelRef.current = onWheelZoom;
+  useEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    // 既定のスクロールを止めるので、passive でない登録にする（React の onWheel は passive）。
+    const h = (e: WheelEvent) => onWheelRef.current(e);
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+  }, []);
+
+  // 右クリックのメニュー（表示の操作と、グリッドと同じ写真の操作。道具・切り抜きを使っている間は出さない）。
+  const [menu, setMenu] = useState<{ at: MenuAt; fx: number; fy: number } | null>(null);
+
   const cropReady = !!crop && uncropped && !!fit;
   const k = crop ? cropFractionAspect(crop.aspect, info) : null;
   const corners = crop && info ? rotatedImageCorners(info.ow, info.oh, angle, info.transform) : null;
@@ -714,6 +748,7 @@ function Stage() {
   const detailsVersion = useApp((s) => s.detailsVersion);
 
   return (
+    <>
     <div
       ref={rootRef}
       className={classes.join(" ")}
@@ -721,6 +756,12 @@ function Stage() {
       onPointerMove={onPointerMove}
       onPointerUp={onPointerUp}
       onPointerCancel={onPointerUp}
+      onContextMenu={(e) => {
+        e.preventDefault();
+        if (tool !== "none" || crop) return;
+        const pt = pointToImage(e.clientX, e.clientY) ?? { fx: 0.5, fy: 0.5 };
+        setMenu({ at: { x: e.clientX, y: e.clientY }, ...pt });
+      }}
     >
       {panes.map((pane) =>
         pane.target === "after" ? (
@@ -825,6 +866,67 @@ function Stage() {
       )}
       {hint && <div className="dv-hint">{hint}</div>}
     </div>
+      {menu && (
+        <PopupMenu
+          at={menu.at}
+          label="表示と写真の操作"
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: zoomed ? "全体表示" : "等倍表示（この位置）",
+              hint: comboLabel("z"),
+              disabled: !zoomed && !canZoom,
+              onSelect: () =>
+                setZoom(
+                  zoomed
+                    ? null
+                    : {
+                        centerX: clampCenter(outW, viewPxW, menu.fx * outW),
+                        centerY: clampCenter(outH, viewPxH, menu.fy * outH),
+                      },
+                ),
+            },
+            MENU_SEPARATOR,
+            {
+              label: "ビフォーだけを表示",
+              hint: comboLabel("\\"),
+              checked: compare === "before",
+              onSelect: () => toggleCompareMode("before"),
+            },
+            {
+              label: "ビフォー / アフターを左右に並べる",
+              hint: comboLabel("y"),
+              checked: compare === "side_by_side",
+              onSelect: () => toggleCompareMode("side_by_side"),
+            },
+            {
+              label: "ビフォー / アフターを分割して表示",
+              hint: comboLabel("shift+y"),
+              checked: compare === "split",
+              onSelect: () => toggleCompareMode("split"),
+            },
+            MENU_SEPARATOR,
+            {
+              label: "白飛び・黒つぶれを表示",
+              hint: comboLabel("j"),
+              checked: showClipping,
+              onSelect: () => toggleClipping(),
+            },
+            { label: "撮影情報の表示を切り替える", hint: comboLabel("i"), onSelect: () => void cycleInfoMode() },
+            MENU_SEPARATOR,
+            {
+              label: "スナップショットを作る…",
+              hint: comboLabel("mod+n"),
+              disabled: !hasState || variantId === null,
+              onSelect: () =>
+                variantId !== null && actions.openDialog({ kind: "snapshot_name", mode: "create", variantId }),
+            },
+            MENU_SEPARATOR,
+            ...photoMenuItems({ targets: 1, item: summary ?? undefined }),
+          ]}
+        />
+      )}
+    </>
   );
 }
 

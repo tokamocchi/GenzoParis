@@ -41,7 +41,9 @@ import { toApiError } from "../api/errors";
 import { type Frame, drawFrame } from "../api/frames";
 import type { RegionInfo, VariantDetails, VariantId, VariantSummary } from "../api/types";
 import { previewUrl } from "../api/uri";
-import { isTyping, useHotkeys } from "../keyboard";
+import { MENU_SEPARATOR, type MenuAt, PopupMenu } from "../components/Menu";
+import { comboLabel, isTyping, useHotkeys } from "../keyboard";
+import { photoMenuItems } from "../library/photoMenu";
 import { actions, appStore, useApp } from "../state/app";
 import { useDevelop } from "../state/develop";
 import { openRelink } from "../state/files";
@@ -72,6 +74,7 @@ import {
   regionUsable,
   sameRect,
   snapToDevicePixels,
+  wheelZoomStep,
   zoomOffset,
 } from "./viewerMath";
 import { VideoPlayer } from "./VideoPlayer";
@@ -470,6 +473,38 @@ function PhotoView(props: {
     props.hotkeysEnabled,
   );
 
+  // --- ホイール（上へ回すとカーソルの点を等倍表示、下へ回すと全体表示。viewerMath の wheelZoomStep） ---
+  const wheelRest = useRef(0);
+  const onWheelZoom = (e: WheelEvent) => {
+    if (e.deltaY === 0 || e.ctrlKey || e.metaKey) return;
+    e.preventDefault();
+    const r = wheelZoomStep(wheelRest.current, e.deltaMode === 0 ? e.deltaY : e.deltaY * 40);
+    wheelRest.current = r.rest;
+    if (r.step === "in" && zoom.kind === "fit") {
+      const b = (e.currentTarget as HTMLElement).getBoundingClientRect();
+      const n = normalizedPoint(e.clientX - b.left, e.clientY - b.top, box);
+      clearLoupeZoomRequest();
+      cancelPendingClick();
+      startZoom(n.inside ? n.u : 0.5, n.inside ? n.v : 0.5);
+    } else if (r.step === "out" && zoom.kind !== "fit") {
+      cancelPendingClick();
+      exitZoom();
+    }
+  };
+  const onWheelRef = useRef(onWheelZoom);
+  onWheelRef.current = onWheelZoom;
+  useEffect(() => {
+    const el = viewRef.current;
+    if (!el) return;
+    // 既定のスクロールを止めるので、passive でない登録にする（React の onWheel は passive）。
+    const h = (e: WheelEvent) => onWheelRef.current(e);
+    el.addEventListener("wheel", h, { passive: false });
+    return () => el.removeEventListener("wheel", h);
+  }, []);
+
+  // --- 右クリックのメニュー（表示の操作と、グリッドと同じ写真の操作。library/photoMenu.ts） ---
+  const [menu, setMenu] = useState<{ at: MenuAt; u: number; v: number } | null>(null);
+
   // 開いている写真の現像設定の、分かっている最新の世代（設定の貼り付け・Undo などで外から変わったら、
   // 描いてある範囲を描き直す）。コアの状態（reloadState などで更新）と現像のプレビューの大きい方。
   const devGeneration = useDevelop((s) => {
@@ -577,7 +612,7 @@ function PhotoView(props: {
   singleClickRef.current = singleClick;
 
   const drag = useRef<{ x0: number; y0: number; cx0: number; cy0: number; moved: boolean } | null>(null);
-  const localPoint = (e: ReactPointerEvent) => {
+  const localPoint = (e: { currentTarget: Element; clientX: number; clientY: number }) => {
     const r = e.currentTarget.getBoundingClientRect();
     return { x: e.clientX - r.left, y: e.clientY - r.top };
   };
@@ -687,6 +722,13 @@ function PhotoView(props: {
           hover.current = null;
           cancelPendingClick();
         }}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          cancelPendingClick();
+          const p = localPoint(e);
+          const n = normalizedPoint(p.x, p.y, box);
+          setMenu({ at: { x: e.clientX, y: e.clientY }, u: n.inside ? n.u : 0.5, v: n.inside ? n.v : 0.5 });
+        }}
       >
         <div
           className="loupe-photo"
@@ -738,7 +780,29 @@ function PhotoView(props: {
           </div>
         )}
       </div>
-      {zoomed && <div className="loupe-badge">等倍（Z・Esc で全体表示）</div>}
+      {zoomed && <div className="loupe-badge">等倍（Z・Esc・ホイールを下へ回すと全体表示）</div>}
+      {menu && (
+        <PopupMenu
+          at={menu.at}
+          label="写真の操作"
+          onClose={() => setMenu(null)}
+          items={[
+            {
+              label: zoom.kind === "fit" ? "等倍表示（この位置）" : "全体表示",
+              hint: comboLabel("z"),
+              onSelect: () => {
+                clearLoupeZoomRequest();
+                if (zoom.kind === "fit") startZoom(menu.u, menu.v);
+                else exitZoom();
+              },
+            },
+            { label: "撮影情報の表示を切り替える", hint: comboLabel("i"), onSelect: () => void cycleInfoMode() },
+            { label: "グリッドに戻る", hint: comboLabel("g"), onSelect: () => actions.setMode("grid") },
+            MENU_SEPARATOR,
+            ...photoMenuItems({ targets: 1, item: summary }),
+          ]}
+        />
+      )}
       {(status || message) && (
         <div className="loupe-status" role="status">
           {status && zoom.kind === "preparing" && <span className="spinner small" />}

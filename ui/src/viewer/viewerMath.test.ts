@@ -444,3 +444,19 @@ describe("isSecondClick", () => {
     expect(isSecondClick(a, { t: 900, x: 100, y: 100 })).toBe(false);
   });
 });
+
+describe("ホイールでのズーム", () => {
+  it("上へ回すと等倍表示、下へ回すと全体表示", async () => {
+    const { wheelZoomStep } = await import("./viewerMath");
+    expect(wheelZoomStep(0, -100)).toEqual({ step: "in", rest: 0 });
+    expect(wheelZoomStep(0, 100)).toEqual({ step: "out", rest: 0 });
+  });
+
+  it("細かい量はためてから切り替え、向きが変わったら捨てる", async () => {
+    const { wheelZoomStep } = await import("./viewerMath");
+    expect(wheelZoomStep(0, -15)).toEqual({ step: null, rest: -15 });
+    expect(wheelZoomStep(-15, -15)).toEqual({ step: null, rest: -30 });
+    expect(wheelZoomStep(-30, -15)).toEqual({ step: "in", rest: 0 });
+    expect(wheelZoomStep(-30, 10)).toEqual({ step: null, rest: 10 });
+  });
+});

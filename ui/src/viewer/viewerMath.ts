@@ -429,3 +429,17 @@ export function formatResolution(w: number | null | undefined, h: number | null 
 function clamp(v: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, v));
 }
+
+/** ホイールで全体表示と等倍表示を切り替えるのに要るホイールの量（px。トラックパッドの細かい量はためる。仮置き）。 */
+export const WHEEL_ZOOM_PX = 40;
+
+/**
+ * ホイールでのズーム（ルーペ・現像の画面。全体表示と等倍表示の 2 段）: たまった量 `rest` に `pixels`（下向きが正）を
+ * 足し、WHEEL_ZOOM_PX たまったら、上へ回したなら等倍表示（"in"）、下へ回したなら全体表示（"out"）にする。
+ * 向きが変わったら、たまった量は捨てる。
+ */
+export function wheelZoomStep(rest: number, pixels: number): { step: "in" | "out" | null; rest: number } {
+  const total = rest !== 0 && Math.sign(rest) !== Math.sign(pixels) ? pixels : rest + pixels;
+  if (Math.abs(total) < WHEEL_ZOOM_PX) return { step: null, rest: total };
+  return { step: total < 0 ? "in" : "out", rest: 0 };
+}
