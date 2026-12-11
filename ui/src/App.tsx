@@ -8,13 +8,14 @@
 // | 右 | グリッド・ルーペ・比較・選別・地図: MetadataPanel / 現像: DevelopPanel |
 // | 下 | ルーペ・比較・選別・地図・現像: Filmstrip、StatusBar |
 
-import { useEffect, useState } from "react";
+import { type CSSProperties, useEffect, useState } from "react";
 
 import * as appApi from "./api/app";
 import "./styles/accent";
 import { inTauri } from "./api/bridge";
 import { onCloseFailed, onQuitRequested, startCoreEvents } from "./api/events";
 import { displayTarget } from "./api/frames";
+import { PanelHandle } from "./components/PanelHandle";
 import { StatusBar } from "./components/StatusBar";
 import { Toasts } from "./components/Toasts";
 import { TopBar } from "./components/TopBar";
@@ -40,6 +41,7 @@ import { actions, appStore, selectsMany, useApp } from "./state/app";
 import { openCompare, openSurvey } from "./state/compare";
 import { developStore, installDevelopEvents, redo, undo } from "./state/develop";
 import { openRenameFiles } from "./state/files";
+import { toggleBothPanels, togglePanel, useLayout } from "./state/layout";
 import { deleteKeyAction, focusKeywordInput, toggleTargetCollection } from "./state/organize";
 import { createVirtualCopyOf, groupIntoStack, setStackTop, toggleStack, unstackTargets } from "./state/stacks";
 import { CompareView } from "./viewer/CompareView";
@@ -182,6 +184,11 @@ function useGlobalHotkeys(enabled: boolean) {
       // 前回と同じ設定・同じ書き出し先で、ダイアログを開かずに書き出す（EXP-10。Lightroom Classic と同じつもりのキー）。
       "mod+alt+shift+e": () => void exportWithPrevious(actions.targets()),
       "mod+,": () => actions.openDialog({ kind: "settings" }),
+      // 左右のパネルの開閉（state/layout.ts。境目のクリック・右クリックでも）と、フルスクリーン。
+      Tab: () => toggleBothPanels(),
+      F7: () => togglePanel("left"),
+      F8: () => togglePanel("right"),
+      F11: () => void toggleFullscreen(),
       "shift+?": () => actions.openDialog({ kind: "shortcuts" }),
       // 手動のコレクションを表示している間は、そのコレクションから外す（写真は消えない。state/organize.ts）。
       Delete: () => void deleteKeyAction(),
@@ -265,14 +272,30 @@ function useGlobalHotkeys(enabled: boolean) {
   );
 }
 
+/** フルスクリーンを切り替える（アプリのウィンドウ。ブラウザでの確認ではページの全画面表示）。 */
+async function toggleFullscreen(): Promise<void> {
+  try {
+    if (inTauri()) await appApi.toggleFullscreen();
+    else if (document.fullscreenElement) await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+  } catch (e) {
+    actions.reportError(e, "フルスクリーンを切り替えられません");
+  }
+}
+
 function Workspace() {
   const mode = useApp((s) => s.mode);
   const dialog = useApp((s) => s.dialog);
+  const layout = useLayout((s) => s);
   useGlobalHotkeys(dialog === null);
+  const mainClass = `main${layout.leftHidden ? " no-left" : ""}${layout.rightHidden ? " no-right" : ""}`;
+  const mainStyle = { "--left-w": `${layout.leftWidth}px`, "--panel-w": `${layout.rightWidth}px` } as CSSProperties;
   return (
     <div className="app" data-mode={mode}>
       <TopBar />
-      <div className="main">
+      <div className={mainClass} style={mainStyle}>
+        <PanelHandle side="left" />
+        <PanelHandle side="right" />
         <aside className="left">{mode === "develop" ? <DevelopLeftPanel /> : <LibraryLeftPanel />}</aside>
         <section className="center">
           {mode === "grid" && (

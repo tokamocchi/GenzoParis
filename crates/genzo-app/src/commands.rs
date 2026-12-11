@@ -662,6 +662,21 @@ pub async fn reveal_path(app: AppHandle, path: PathBuf) -> Result<(), ErrorInfo>
     .await
 }
 
+/// メインウィンドウのフルスクリーンを切り替える（F11。切り替えた後がフルスクリーンなら `true`）。
+#[tauri::command]
+pub async fn toggle_fullscreen(window: tauri::WebviewWindow) -> Result<bool, ErrorInfo> {
+    let failed = |e: tauri::Error| {
+        error(
+            ErrorKind::Internal,
+            format!("フルスクリーンを切り替えられません: {e}"),
+            None,
+        )
+    };
+    let on = !window.is_fullscreen().map_err(failed)?;
+    window.set_fullscreen(on).map_err(failed)?;
+    Ok(on)
+}
+
 /// OS の既定のアプリで開いてよいファイルか（取り込む対象の拡張子の写真・動画だけ）。
 ///
 /// カタログに記録されたパスは、ほかの人から受け取ったカタログでは任意の値になりうる。OS の既定の動作は、

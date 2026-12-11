@@ -887,11 +887,53 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   padding: 0 6px 6px;
   min-height: 0;
 }
+.main {
+  position: relative;
+}
 .main.no-left {
   grid-template-columns: 1fr var(--panel-w);
 }
-.main.no-left > .left {
+.main.no-right {
+  grid-template-columns: var(--left-w) 1fr;
+}
+.main.no-left.no-right {
+  grid-template-columns: 1fr;
+}
+.main.no-left > .left,
+.main.no-right > .right {
   display: none;
+}
+/* 左右のパネルの境目（components/PanelHandle.tsx。パネルと中央の間の 6px のすき間に置く。隠しているときは画面の端）。 */
+.panel-handle {
+  position: absolute;
+  top: 0;
+  bottom: 6px;
+  width: 6px;
+  z-index: 5;
+  border-radius: 3px;
+  cursor: col-resize;
+  touch-action: none;
+  transition: background 0.12s;
+}
+.panel-handle.left {
+  left: calc(6px + var(--left-w));
+}
+.panel-handle.right {
+  right: calc(6px + var(--panel-w));
+}
+.panel-handle.hidden {
+  cursor: pointer;
+  background: rgba(255, 255, 255, 0.05);
+}
+.panel-handle.left.hidden {
+  left: 0;
+}
+.panel-handle.right.hidden {
+  right: 0;
+}
+.panel-handle:hover,
+.panel-handle.dragging {
+  background: var(--accent);
 }
 .left,
 .right {
