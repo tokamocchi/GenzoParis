@@ -875,8 +875,26 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   background: var(--bg-3);
   color: var(--fg-0);
 }
-.mode-tabs button.on {
+.mode-tabs button.on,
+.mode-tabs .mode-more.on > button {
   background: var(--accent-soft);
+  color: var(--accent-text);
+}
+/* 「ほかの表示」（比較・選別・地図のメニュー）: タブより控えめにし、左に細い区切りを入れる。 */
+.mode-tabs .mode-more {
+  display: flex;
+  margin-left: 2px;
+  padding-left: 4px;
+  border-left: 1px solid var(--line-strong);
+}
+.mode-tabs .mode-more > button {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: inherit;
+  color: var(--fg-2);
+}
+.mode-tabs .mode-more.on > button {
   color: var(--accent-text);
 }
 /* 左右のパネルは、すき間を空けて置いた角の丸い面にする（上端にごく薄い明るい線を入れて、浮いて見せる）。 */
