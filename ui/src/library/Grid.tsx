@@ -43,13 +43,13 @@ import { thumbUrl } from "../api/uri";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
 import { MENU_SEPARATOR, type MenuAt, type MenuEntry, MenuButton, PopupMenu } from "../components/Menu";
 import { formatCaptureTime, formatDuration } from "../format";
-import { useHotkeys } from "../keyboard";
+import { comboLabel, useHotkeys } from "../keyboard";
 import { actions, appStore, type Selection, useApp } from "../state/app";
 import { dropPhotos } from "../state/organize";
 import { requestLoupeZoom } from "../viewer/zoomRequest";
 import { searchCache, thumbRevs, useSearchVersion } from "../state/search";
 import { addTargetsToStack, setAllStacksCollapsed } from "../state/stacks";
-import { photoMenuItems } from "./photoMenu";
+import { photoMenuItems, selectionMenu } from "./photoMenu";
 import {
   loadTimeline,
   setTimelineEnabled,
@@ -388,24 +388,23 @@ export function Grid() {
     return { index: Number(el.dataset.index), expect: id === undefined ? undefined : Number(id) };
   };
   // タイムラインの見出しのクリック: その日（日付の見出し）・イベントの写真を選ぶ（範囲の上限まで）。
-  const selectGroupOf = (el: HTMLElement) => {
+  const selectGroup = async (g: number, day: boolean): Promise<boolean> => {
     const tl = layout.timeline;
-    const g = Number(el.dataset.group);
-    if (!tl || !Number.isInteger(g) || g < 0 || g >= tl.groups.length) return;
+    if (!tl || !Number.isInteger(g) || g < 0 || g >= tl.groups.length) return false;
     let end = g + 1;
-    if (el.dataset.day === "1") while (end < tl.groups.length && !tl.dayStart[end]) end++;
+    if (day) while (end < tl.groups.length && !tl.dayStart[end]) end++;
     const first = tl.groups[g].start;
     const last = tl.groups[end - 1].start + tl.groups[end - 1].count - 1;
     const to = clampRange(last);
-    void (async () => {
-      clicked.current = { index: first, toggle: false, at: performance.now() };
-      if (!(await actions.selectIndex(first, {}))) return;
-      if (to > first) {
-        clicked.current = { index: to, toggle: false, at: performance.now() };
-        await actions.selectIndex(to, { extend: true });
-      }
-    })();
+    clicked.current = { index: first, toggle: false, at: performance.now() };
+    if (!(await actions.selectIndex(first, {}))) return false;
+    if (to > first) {
+      clicked.current = { index: to, toggle: false, at: performance.now() };
+      return actions.selectIndex(to, { extend: true });
+    }
+    return true;
   };
+  const selectGroupOf = (el: HTMLElement) => void selectGroup(Number(el.dataset.group), el.dataset.day === "1");
   const onClick = (e: MouseEvent) => {
     // 写真をドラッグした後のクリック（ボタンを離したとき）は、選択を変えない。
     if (consumeDragClick()) return;
@@ -445,12 +444,22 @@ export function Grid() {
     void actions.openInLoupe(c.index, c.expect);
   };
   // 写真の右クリックのメニュー（選んでいない写真なら、その 1 枚を選んでから出す）。
-  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
+  // 写真のない所では、選択・取り込みなどのメニュー、タイムラインの見出しでは、その日・まとまりのメニューを出す。
+  const [menu, setMenu] = useState<
+    { at: MenuAt; kind: "photo" | "empty" } | { at: MenuAt; kind: "group"; group: number; day: boolean } | null
+  >(null);
+  const setMenuAt = (at: MenuAt) => setMenu({ at, kind: "photo" });
   const onContextMenu = (e: MouseEvent) => {
     const c = cellOf(e);
-    if (c === null) return;
-    e.preventDefault();
     const at = { x: e.clientX, y: e.clientY };
+    if (c === null) {
+      e.preventDefault();
+      const head = (e.target as HTMLElement).closest<HTMLElement>("[data-group]");
+      if (head) setMenu({ at, kind: "group", group: Number(head.dataset.group), day: head.dataset.day === "1" });
+      else setMenu({ at, kind: "empty" });
+      return;
+    }
+    e.preventDefault();
     const sel = appStore.get().selection;
     void (async () => {
       if (c.expect === undefined || !sel.ids.includes(c.expect)) {
@@ -459,7 +468,52 @@ export function Grid() {
       setMenuAt(at);
     })();
   };
-  const menuItems = (): MenuEntry[] => photoMenuItems();
+  const menuItems = (): MenuEntry[] => {
+    if (menu?.kind === "group") {
+      const what = menu.day ? "この日" : "このまとまり";
+      const { group, day } = menu;
+      return [
+        { label: `${what}の写真を選ぶ`, onSelect: () => void selectGroup(group, day) },
+        {
+          label: `${what}の写真でコレクションを作る…`,
+          onSelect: () =>
+            void (async () => {
+              if (!(await selectGroup(group, day))) return;
+              actions.openDialog({
+                kind: "collection",
+                mode: "create",
+                collectionKind: "manual",
+                parentId: null,
+                variantIds: actions.targets(),
+              });
+            })(),
+        },
+        {
+          label: `${what}の写真を書き出す…`,
+          onSelect: () =>
+            void (async () => {
+              if (!(await selectGroup(group, day))) return;
+              actions.openDialog({ kind: "export", variantIds: actions.targets() });
+            })(),
+        },
+      ];
+    }
+    if (menu?.kind === "empty") {
+      const active = activeConditionCount(filter);
+      return [
+        ...selectionMenu(undefined).items.slice(0, 3),
+        MENU_SEPARATOR,
+        {
+          label: active > 0 ? `絞り込みの条件を解除（${active} 個）` : "絞り込みの条件を解除",
+          disabled: active === 0,
+          onSelect: () => actions.replaceFilter(clearConditions(appStore.get().filter)),
+        },
+        MENU_SEPARATOR,
+        { label: "取り込み…", hint: comboLabel("mod+shift+i"), onSelect: () => actions.openDialog({ kind: "import" }) },
+      ];
+    }
+    return photoMenuItems();
+  };
 
   const changeCellSize = (v: number) => {
     setCellSize(v);
@@ -616,7 +670,7 @@ export function Grid() {
           {sticky}
         </div>
       )}
-      {menuAt && <PopupMenu at={menuAt} items={menuItems()} onClose={() => setMenuAt(null)} label="写真の操作" />}
+      {menu && <PopupMenu at={menu.at} items={menuItems()} onClose={() => setMenu(null)} label="写真の操作" />}
       <div className="lib-grid-toolbar">
         <MenuButton
           label="スタック"

@@ -2,7 +2,9 @@
 //
 // 見出しの右クリックで、同じパネル（左・右の aside）の区切りをまとめて開く・閉じる・これだけ開くメニューを出す。
 
-import { type ReactNode, useEffect, useRef, useState } from "react";
+import { type MouseEvent, type ReactNode, useEffect, useRef, useState } from "react";
+
+import { isTyping } from "../keyboard";
 
 import { Icon } from "./Icon";
 import { type MenuAt, PopupMenu } from "./Menu";
@@ -46,6 +48,11 @@ export function Section(props: {
   children: ReactNode;
   defaultOpen?: boolean;
   right?: ReactNode;
+  /**
+   * 中身の空いている所の右クリック（行などが自分のメニューを出したとき・入力欄の上では呼ばない）。呼ぶ前に、既定の
+   * メニューは止めてある。
+   */
+  onAreaMenu?: (at: MenuAt) => void;
 }) {
   const [open, setOpen] = useState(() => load(props.id, props.defaultOpen ?? true));
   const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
@@ -83,7 +90,18 @@ export function Section(props: {
           <Icon name={open ? "chevronDown" : "chevronRight"} />
         </span>
       </div>
-      {open && <div className="section-body">{props.children}</div>}
+      {open && (
+        <div
+          className="section-body"
+          onContextMenu={(e: MouseEvent) => {
+            if (!props.onAreaMenu || e.defaultPrevented || isTyping(e.target)) return;
+            e.preventDefault();
+            props.onAreaMenu({ x: e.clientX, y: e.clientY });
+          }}
+        >
+          {props.children}
+        </div>
+      )}
       {menuAt && (
         <PopupMenu
           at={menuAt}

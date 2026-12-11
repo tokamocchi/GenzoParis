@@ -31,6 +31,8 @@ import type {
   SortKey,
 } from "../api/types";
 import { Icon } from "../components/Icon";
+import { type MenuAt, PopupMenu } from "../components/Menu";
+import { comboLabel, isTyping } from "../keyboard";
 import { COLOR_LABEL_NAMES } from "../format";
 import { actions, appStore, useApp } from "../state/app";
 import {
@@ -78,6 +80,18 @@ import "./library.css";
 
 /** テキストの入力から検索までの時間（ms）。 */
 const TEXT_DELAY_MS = 300;
+
+/** テキストの検索欄の id（Ctrl / ⌘ + F で移る。focusSearchInput）。 */
+const SEARCH_INPUT_ID = "lib-filter-search";
+
+/** テキストの検索欄にフォーカスを移して、中の文字を選ぶ（欄が出ていなければ false）。 */
+export function focusSearchInput(): boolean {
+  const el = typeof document === "undefined" ? null : document.getElementById(SEARCH_INPUT_ID);
+  if (!(el instanceof HTMLInputElement)) return false;
+  el.focus();
+  el.select();
+  return true;
+}
 /** 日付の入力から検索までの時間（ms。年の数字を打っている途中で検索しないように。仮置き）。 */
 const DATE_DELAY_MS = 600;
 /** 数値（長辺の画素数・動画の長さ・fps）の入力から検索までの時間（ms。仮置き）。 */
@@ -94,9 +108,35 @@ export function FilterBar() {
 
   const rating = ratingOption(filter);
   const flag = flagOption(filter.flags) ?? "other";
+  // 帯の空いている所の右クリック（条件の解除・検索欄へ）。入力欄の上では OS のメニューを出す。
+  const [menuAt, setMenuAt] = useState<MenuAt | null>(null);
 
   return (
-    <div className="lib-filterbar" role="search" aria-label="絞り込みと並べ替え">
+    <div
+      className="lib-filterbar"
+      role="search"
+      aria-label="絞り込みと並べ替え"
+      onContextMenu={(e) => {
+        if (e.defaultPrevented || isTyping(e.target)) return;
+        e.preventDefault();
+        setMenuAt({ x: e.clientX, y: e.clientY });
+      }}
+    >
+      {menuAt && (
+        <PopupMenu
+          at={menuAt}
+          label="絞り込み"
+          onClose={() => setMenuAt(null)}
+          items={[
+            {
+              label: active > 0 ? `条件を解除（${active} 個）` : "条件を解除",
+              disabled: active === 0,
+              onSelect: () => actions.replaceFilter(clearConditions(appStore.get().filter)),
+            },
+            { label: "検索欄へ移る", hint: comboLabel("mod+f"), onSelect: () => void focusSearchInput() },
+          ]}
+        />
+      )}
       <div className="lib-filter-main">
         <TextSearch value={filter.text ?? null} />
 
@@ -315,8 +355,10 @@ function TextSearch({ value }: { value: string | null }) {
   return (
     <input
       type="search"
+      id={SEARCH_INPUT_ID}
       className="lib-filter-search"
       placeholder="ファイル名・キャプション"
+      title={`ファイル名・キャプションで探す（${comboLabel("mod+f")} でここへ移る。Esc で消す）`}
       aria-label="テキストで検索（ファイル名・キャプション）"
       value={text}
       onChange={(e) => {

@@ -3,13 +3,17 @@
 // 「書き出し」の横の「▾」は、すぐ書き出すメニュー（EXP-10）: 前回と同じ設定・同じ書き出し先か、書き出しプリセットの
 // 設定で、ダイアログを開かずに書き出す（dialogs/exportRun.ts）。
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+
+import * as appApi from "../api/app";
 
 import { exportMenuPresets } from "../dialogs/exportLogic";
 import { exportWithPrevious, exportWithPreset } from "../dialogs/exportRun";
 import { JobsIndicator } from "../dialogs/JobsIndicator";
 import { Icon } from "./Icon";
-import { MENU_SEPARATOR, MenuButton, type MenuEntry } from "./Menu";
+import { MENU_SEPARATOR, type MenuAt, MenuButton, type MenuEntry, PopupMenu } from "./Menu";
+import { copyText } from "../library/clipboard";
+import { revealLabel } from "../library/stackLogic";
 import { comboLabel } from "../keyboard";
 import { actions, useApp } from "../state/app";
 import { openCompare, openSurvey } from "../state/compare";
@@ -30,6 +34,27 @@ export function TopBar() {
   useEffect(() => {
     if (catalogPath !== null) void reloadPresets("export");
   }, [catalogPath]);
+  // カタログ名の右クリック（カタログの場所を OS のファイル管理で表示・パスのコピー・設定）。
+  const [catalogMenu, setCatalogMenu] = useState<MenuAt | null>(null);
+  const catalogItems = (): MenuEntry[] => [
+    {
+      label: `カタログの場所を${revealLabel()}`,
+      disabled: catalogPath === null,
+      onSelect: () => {
+        if (catalogPath !== null) {
+          void appApi.revealPath(catalogPath).catch((e) => actions.reportError(e, "カタログの場所を表示できません"));
+        }
+      },
+    },
+    {
+      label: "カタログのパスをコピー",
+      disabled: catalogPath === null,
+      onSelect: () => catalogPath !== null && void copyText(catalogPath, "カタログのパス"),
+    },
+    MENU_SEPARATOR,
+    { label: "統計…", onSelect: () => actions.openDialog({ kind: "stats" }) },
+    { label: "設定…", hint: comboLabel("mod+,"), onSelect: () => actions.openDialog({ kind: "settings" }) },
+  ];
   const exportMenu = (): MenuEntry[] => {
     const presets = exportMenuPresets(exportPresets);
     return [
@@ -61,10 +86,18 @@ export function TopBar() {
         Genzo<b>Paris</b>
       </span>
       {catalog && (
-        <span className="catalog-name" title={catalog.catalog_path}>
+        <span
+          className="catalog-name"
+          title={`${catalog.catalog_path}\n右クリックでカタログの場所を表示`}
+          onContextMenu={(e) => {
+            e.preventDefault();
+            setCatalogMenu({ x: e.clientX, y: e.clientY });
+          }}
+        >
           {baseName(catalog.catalog_path)}
         </span>
       )}
+      {catalogMenu && <PopupMenu at={catalogMenu} items={catalogItems()} onClose={() => setCatalogMenu(null)} label="カタログ" />}
       <nav className="mode-tabs" aria-label="表示">
         <button className={mode === "grid" ? "on" : ""} onClick={() => actions.setMode("grid")} title={`グリッド（${comboLabel("g")}）`}>
           グリッド

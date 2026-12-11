@@ -51,6 +51,8 @@ export function KeywordPanel() {
   const [open, setOpen] = useState<OpenMap>(() => (openKey ? loadJson(openKey, {}, isOpenMap) : {}));
   const [summary, setSummary] = useState<VariantKeywords | null>(null);
   const [menu, setMenu] = useState<{ at: MenuAt; node: KeywordInfo } | null>(null);
+  // 一覧の空いている所の右クリック（新しく作る・絞り込みをやめる）。
+  const [areaMenu, setAreaMenu] = useState<MenuAt | null>(null);
   const drag = usePhotoDrag();
   const lastOpenKey = useRef(openKey);
   if (lastOpenKey.current !== openKey) {
@@ -151,6 +153,7 @@ export function KeywordPanel() {
           <Icon name="plus" />
         </button>
       }
+      onAreaMenu={setAreaMenu}
     >
       {error && (
         <div>
@@ -241,6 +244,21 @@ export function KeywordPanel() {
       )}
       {query !== "" && rows.length === 0 && list && list.length > 0 && <p className="hint">一致するキーワードはありません。</p>}
       {menu && <PopupMenu at={menu.at} items={menuItems(menu.node)} onClose={() => setMenu(null)} label="キーワードの操作" />}
+      {areaMenu && (
+        <PopupMenu
+          at={areaMenu}
+          label="キーワードの操作"
+          onClose={() => setAreaMenu(null)}
+          items={[
+            { label: "キーワードを作る…", onSelect: () => actions.openDialog({ kind: "keyword", mode: "create", parentId: null }) },
+            {
+              label: "キーワードでの絞り込みをやめる",
+              disabled: (filterKeywords?.length ?? 0) === 0,
+              onSelect: () => actions.setFilter({ keywords: [] }),
+            },
+          ]}
+        />
+      )}
     </Section>
   );
 }

@@ -16,13 +16,14 @@
 // - GPS の行（LIB-21）: 使う位置（後から付けた位置があればそれ、なければカメラの位置）。後から付けた位置なら注記に
 //   カメラの位置も出す。座標のコピー（"35.681236, 139.767125" の形）と「位置を付ける…」（GeotagDialog）。
 
-import { useEffect, useRef, useState } from "react";
+import { type MouseEvent as ReactMouseEvent, useEffect, useRef, useState } from "react";
 
 import * as appApi from "../api/app";
 import * as core from "../api/core";
 import { toApiError } from "../api/errors";
 import type { ColorLabel, Flag, GpsCoord, MetadataSummary, VariantDetails, VariantId, VariantSummary } from "../api/types";
 import { FlagMark, LabelDot, Stars } from "../components/Marks";
+import { MENU_SEPARATOR, type MenuAt, type MenuEntry, PopupMenu } from "../components/Menu";
 import { Section } from "../components/Section";
 import { COLOR_LABEL_NAMES, formatAperture, formatBytes, formatCaptureTime, formatFocal, formatShutter } from "../format";
 import { comboLabel } from "../keyboard";
@@ -38,7 +39,9 @@ import {
   toggleStack,
   unstackTargets,
 } from "../state/stacks";
+import { copyText } from "./clipboard";
 import { gpsSourceNote } from "./geotagLogic";
+import { filterMenu } from "./photoMenu";
 import { KeywordEditor, PhotoCollections } from "./KeywordEditor";
 import "./library.css";
 import { MetadataEditor, MetadataHelp } from "./MetadataEditor";
@@ -310,9 +313,45 @@ export function GpsValue(props: { details: VariantDetails; stale: boolean; multi
   );
 }
 
+/** 値の欄（dd）の文字（ボタン・注記を除く）。 */
+function valueText(dd: HTMLElement): string {
+  const c = dd.cloneNode(true) as HTMLElement;
+  c.querySelectorAll("button, .note").forEach((n) => n.remove());
+  return (c.textContent ?? "").trim();
+}
+
+/** 「この値で絞り込む」を出す項目（見出しの文字 → library/photoMenu.ts の filterMenu の項目の番号）。 */
+const FILTER_BY_ROW: Record<string, number> = { 撮影日時: 0, カメラ: 1, レンズ: 2, フォルダ: 3 };
+
 function Details(props: { details: VariantDetails; stale: boolean; multi: boolean; onReload: () => void }) {
   const { details, stale, multi } = props;
   const s = details.summary;
+  // 値の右クリック: 値をコピー、撮影日時・カメラ・レンズ・フォルダは、その値で絞り込む。文字を選んでいるときは
+  // OS のメニュー（コピー）に任せる。
+  const [valueMenu, setValueMenu] = useState<{ at: MenuAt; row: string; text: string } | null>(null);
+  const onValueMenu = (e: ReactMouseEvent<HTMLElement>) => {
+    const dd = (e.target as HTMLElement).closest<HTMLElement>("dd");
+    if (!dd || e.defaultPrevented) return;
+    if ((window.getSelection()?.toString() ?? "").trim() !== "") return;
+    e.preventDefault();
+    setValueMenu({
+      at: { x: e.clientX, y: e.clientY },
+      row: dd.previousElementSibling?.textContent?.trim() ?? "",
+      text: valueText(dd),
+    });
+  };
+  const valueItems = (m: { row: string; text: string }): MenuEntry[] => {
+    const by = FILTER_BY_ROW[m.row];
+    const filterItem = by === undefined ? undefined : filterMenu(s).items[by];
+    return [
+      {
+        label: "値をコピー",
+        disabled: m.text === "" || m.text === "—",
+        onSelect: () => void copyText(m.text, m.row || "値"),
+      },
+      ...(filterItem && filterItem !== MENU_SEPARATOR ? [{ ...filterItem, label: `この${m.row}で絞り込む` }] : []),
+    ];
+  };
   const primary = primaryFile(details.files);
   const note = captureNote(s.capture);
   const vc = virtualCopyLabel(s);
@@ -336,7 +375,7 @@ function Details(props: { details: VariantDetails; stale: boolean; multi: boolea
       </div>
 
       <Section id="lib.meta.info" title="情報">
-        <dl className="lib-kv selectable">
+        <dl className="lib-kv selectable" onContextMenu={onValueMenu}>
           <dt>フォルダ</dt>
           <dd>{dirName(primary?.path) ?? "（場所が分かりません）"}</dd>
           <dt>撮影日時</dt>
@@ -386,7 +425,7 @@ function Details(props: { details: VariantDetails; stale: boolean; multi: boolea
       {isVideo && (
         <Section id="lib.meta.video" title="動画">
           {hasVideoInfo(details.video) ? (
-            <dl className="lib-kv selectable">
+            <dl className="lib-kv selectable" onContextMenu={onValueMenu}>
               {videoRows(details.video).map(([k, v]) => (
                 <Row key={k} k={k} v={v} />
               ))}
@@ -413,6 +452,10 @@ function Details(props: { details: VariantDetails; stale: boolean; multi: boolea
             </div>
           )}
         </Section>
+      )}
+
+      {valueMenu && (
+        <PopupMenu at={valueMenu.at} items={valueItems(valueMenu)} onClose={() => setValueMenu(null)} label={valueMenu.row} />
       )}
 
       {!multi && <VersionsSection details={details} disabled={stale} />}
