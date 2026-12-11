@@ -1006,6 +1006,11 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   width: max-content;
   min-width: 200px;
   max-width: 360px;
+  /* 項目が多くて画面の高さに入らないときは、中をスクロールする（上下に 4px ずつ空ける。サブメニューは
+     position: fixed なので、ここで切り取られない）。 */
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 5px;
   border: 1px solid rgba(255, 255, 255, 0.09);
   border-radius: var(--radius-lg);
@@ -1013,6 +1018,7 @@ input[type="range"]:focus-visible::-webkit-slider-thumb {
   box-shadow: var(--shadow-pop);
 }
 .menu-item {
+  flex: none;
   display: flex;
   align-items: center;
   width: 100%;
