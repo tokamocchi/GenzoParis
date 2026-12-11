@@ -28,8 +28,8 @@ import { Dialogs } from "./dialogs/Dialogs";
 import { exportWithPrevious } from "./dialogs/exportRun";
 import { uiErrorText } from "./dialogs/logsLogic";
 import { WelcomeScreen } from "./dialogs/WelcomeScreen";
-import { useHotkeys } from "./keyboard";
-import { FilterBar } from "./library/FilterBar";
+import { isTyping, useHotkeys } from "./keyboard";
+import { FilterBar, focusSearchInput } from "./library/FilterBar";
 import { Grid } from "./library/Grid";
 import { MapView } from "./library/MapView";
 import { LibraryLeftPanel } from "./library/LibraryLeftPanel";
@@ -168,6 +168,12 @@ function useGlobalHotkeys(enabled: boolean) {
       "mod+i": () => {
         if (selectsMany(appStore.get().mode)) void actions.selectBy({ kind: "invert" });
       },
+      // テキストの検索欄へ移る（絞り込みの帯。帯のない画面では、グリッドに切り替えてから移る）。
+      "mod+f": () => {
+        if (focusSearchInput()) return;
+        actions.setMode("grid");
+        requestAnimationFrame(() => focusSearchInput());
+      },
       "mod+shift+i": () => actions.openDialog({ kind: "import" }),
       "mod+shift+e": () => {
         const ids = actions.targets();
@@ -295,7 +301,27 @@ function Workspace() {
   );
 }
 
+/**
+ * WebView の既定の右クリックのメニュー（再読み込み・印刷など）を出さない。アプリのメニューを出した所（既定を止めて
+ * ある）はそのまま。文字の入力欄と、文字を選んでいるとき（コピー）は、OS のメニューを残す。開発中は Shift を
+ * 押しながらの右クリックで既定のメニュー（検証）を出せる。
+ */
+function useNoDefaultContextMenu(): void {
+  useEffect(() => {
+    const onMenu = (e: MouseEvent) => {
+      if (e.defaultPrevented || isTyping(e.target)) return;
+      if (import.meta.env.DEV && e.shiftKey) return;
+      const selected = window.getSelection()?.toString() ?? "";
+      if (selected.trim() !== "") return;
+      e.preventDefault();
+    };
+    window.addEventListener("contextmenu", onMenu);
+    return () => window.removeEventListener("contextmenu", onMenu);
+  }, []);
+}
+
 export function App() {
+  useNoDefaultContextMenu();
   const status = useApp((s) => s.status);
   const catalog = useApp((s) => s.catalog);
   const catalogError = useApp((s) => s.catalogError);

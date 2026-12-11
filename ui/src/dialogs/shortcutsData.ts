@@ -88,6 +88,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     title: "キーワード・コレクション",
     items: [
       { keys: ["b"], label: "ターゲットコレクションに入れる（すべて入っていれば外す。ターゲットを決めていなければクイックコレクション）" },
+      { keys: ["mod+f"], label: "テキストの検索欄へ（絞り込みの帯。ファイル名・キャプションで探す。Esc で消す）" },
       { keys: ["mod+k"], label: "キーワードの欄へ（グリッド・ルーペ。「場所 > 京都, 家族」の形で入れて Enter）" },
       { keys: ["mod+n"], label: "コレクションを作る（操作の対象の写真を入れられる）" },
     ],
