@@ -36,7 +36,7 @@ import { LibraryLeftPanel } from "./library/LibraryLeftPanel";
 import { MetadataPanel } from "./library/MetadataPanel";
 import { PhotoDragGhost } from "./library/PhotoDragGhost";
 import { installAutoSync } from "./state/autoSync";
-import { actions, appStore, useApp } from "./state/app";
+import { actions, appStore, selectsMany, useApp } from "./state/app";
 import { openCompare, openSurvey } from "./state/compare";
 import { developStore, installDevelopEvents, redo, undo } from "./state/develop";
 import { openRenameFiles } from "./state/files";
@@ -164,6 +164,10 @@ function useGlobalHotkeys(enabled: boolean) {
         : {}),
       "mod+a": () => actions.selectAll(),
       "mod+d": () => actions.selectNone(),
+      // 選択の反転（グリッド・地図。ルーペ・現像は表示中の 1 枚が対象なので使わない）。
+      "mod+i": () => {
+        if (selectsMany(appStore.get().mode)) void actions.selectBy({ kind: "invert" });
+      },
       "mod+shift+i": () => actions.openDialog({ kind: "import" }),
       "mod+shift+e": () => {
         const ids = actions.targets();

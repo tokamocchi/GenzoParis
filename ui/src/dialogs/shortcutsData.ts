@@ -115,6 +115,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["Enter"], label: "ルーペで開く" },
       { keys: ["mod+a"], label: "すべて選ぶ（先頭の 10,000 件まで）" },
       { keys: ["mod+d"], label: "選択を表示中の 1 枚だけにする" },
+      { keys: ["mod+i"], label: "選択を反転（グリッド・地図。先頭の 10,000 件まで）" },
     ],
   },
   {
